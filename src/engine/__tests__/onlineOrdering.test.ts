@@ -27,18 +27,24 @@ import {
   isOnlineOrderInLocalPeriod,
   isOnlineOrderInRiderZone,
   isOnlineOrderPendingAlert,
+  isOrderAlertAudioUnlocked,
   latLngToMercatorPixel,
   matchesOnlineManagerStatusFilter,
   matchesOnlineOrderSearch,
   mercatorPixelToLatLng,
   ONLINE_CUSTOMER_CANCEL_WINDOW_MS,
   parseFirestoreRestDocument,
+  playIncomingOrderChime,
+  playOrderAlertTestChime,
+  playRiderJobChime,
+  resetOrderAudioForTesting,
   resolveAppMode,
   resolveNextReadyActionStatus,
   resolveOrderDestinationParam,
   resolveRiderOriginParam,
   sanitizeMenuForPublicStore,
   stripHtmlInstructions,
+  unlockOrderAlertAudio,
 } from '../onlineOrdering';
 import {
   deleteSavedCustomerAddress,
@@ -1547,7 +1553,120 @@ describe('Online Ordering Engine', () => {
     expect(overlaySource).toContain('launchExternalGoogleMapsNavigation');
     expect(overlaySource).toContain('watchPosition');
   });
-});
 
+  it('unlocks suspended AudioContext on user gesture, replays deferred chime, and integrates sound controls in POS & Rider', async () => {
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    let ctxConstructCount = 0;
+    let oscStartCount = 0;
+    let mockState: 'suspended' | 'running' = 'suspended';
+
+    class MockAudioContext {
+      state: 'suspended' | 'running' = mockState;
+      currentTime = 1.0;
+      destination = {};
+      constructor() {
+        ctxConstructCount += 1;
+      }
+      createBuffer() {
+        return {};
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          connect: () => {},
+          start: () => {},
+        };
+      }
+      createOscillator() {
+        return {
+          type: 'sine',
+          frequency: { setValueAtTime: () => {} },
+          connect: () => {},
+          start: () => {
+            oscStartCount += 1;
+          },
+          stop: () => {},
+        };
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: () => {},
+            linearRampToValueAtTime: () => {},
+            exponentialRampToValueAtTime: () => {},
+          },
+          connect: () => {},
+        };
+      }
+      resume() {
+        this.state = mockState;
+        return Promise.resolve();
+      }
+    }
+
+    try {
+      resetOrderAudioForTesting();
+      (globalThis as unknown as { window: Record<string, unknown> }).window = {
+        AudioContext: MockAudioContext,
+        addEventListener: () => {},
+      };
+
+      // 1. Order arrives before user interaction while AudioContext is suspended:
+      // creates 1 context, cannot emit oscillators yet, queues deferred chime.
+      playIncomingOrderChime('order');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(ctxConstructCount).toBe(1);
+      expect(oscStartCount).toBe(0);
+      expect(isOrderAlertAudioUnlocked()).toBe(false);
+
+      // 2. User interacts (pointerdown / taps Sound toggle): context resumes to running,
+      // queued order chime plays immediately, reusing the same AudioContext.
+      mockState = 'running';
+      unlockOrderAlertAudio();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(isOrderAlertAudioUnlocked()).toBe(true);
+      expect(ctxConstructCount).toBe(1);
+      expect(oscStartCount).toBeGreaterThanOrEqual(6);
+
+      // 3. Rider chime and explicit test chime reuse the same unlocked AudioContext.
+      const beforeRiderOsc = oscStartCount;
+      playRiderJobChime({ force: true });
+      await Promise.resolve();
+      expect(ctxConstructCount).toBe(1);
+      expect(oscStartCount).toBeGreaterThan(beforeRiderOsc);
+
+      const beforeTestOsc = oscStartCount;
+      playOrderAlertTestChime('rider');
+      await Promise.resolve();
+      expect(ctxConstructCount).toBe(1);
+      expect(oscStartCount).toBeGreaterThan(beforeTestOsc);
+    } finally {
+      resetOrderAudioForTesting();
+      if (prevWindow === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window: unknown }).window = prevWindow;
+      }
+    }
+
+    // Regression checks across POS (App + Navigation) and Rider (RiderAppPage)
+    const rootDir = path.resolve(__dirname, '../../..');
+    const appSource = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf-8');
+    const navSource = fs.readFileSync(path.join(rootDir, 'src/components/Navigation.tsx'), 'utf-8');
+    const riderSource = fs.readFileSync(path.join(rootDir, 'src/pages/RiderAppPage.tsx'), 'utf-8');
+
+    expect(appSource).toContain('installOrderAudioUnlockListeners');
+    expect(appSource).toContain('onlineSoundEnabled');
+    expect(appSource).toContain('playIncomingOrderChime');
+    expect(appSource).toContain('setInterval');
+    expect(navSource).toContain('onToggleOnlineSound');
+    expect(riderSource).toContain('installOrderAudioUnlockListeners');
+    expect(riderSource).toContain('playRiderJobChime');
+    expect(riderSource).toContain("o.status === 'ready_for_pickup' && prevStatus !== 'ready_for_pickup'");
+    expect(riderSource).toContain('handleToggleRiderSound');
+  });
+});
 
 

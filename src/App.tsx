@@ -34,8 +34,13 @@ import {
 import {
   buildOnlineOrderNumberingMap,
   getPendingOnlineOrders,
+  installOrderAudioUnlockListeners,
+  isOrderAlertAudioUnlocked,
   playIncomingOrderChime,
+  playOrderAlertTestChime,
   resolveAppMode,
+  subscribeOrderAudioUnlock,
+  unlockOrderAlertAudio,
 } from './engine/onlineOrdering';
 import { filterPosOwnedCategories } from './engine/posMenuHelpers';
 import { Navigation, AppPage } from './components/Navigation';
@@ -268,6 +273,9 @@ export default function App() {
       return true;
     }
   });
+  const [onlineAudioUnlocked, setOnlineAudioUnlocked] = useState<boolean>(() =>
+    isOrderAlertAudioUnlocked()
+  );
   const [acceptingOnlineOrderId, setAcceptingOnlineOrderId] = useState<string | null>(null);
   const [floatingAlertError, setFloatingAlertError] = useState<string | null>(null);
   const [cancelledOrderAlerts, setCancelledOrderAlerts] = useState<OnlineOrderDoc[]>([]);
@@ -278,13 +286,36 @@ export default function App() {
   const knownOnlineOrderIdsRef = useRef<Set<string>>(new Set());
   const prevOnlineOrderStatusMapRef = useRef<Map<string, OnlineOrderStatus>>(new Map());
 
+  useEffect(() => {
+    if (appMode !== 'owner') return;
+    installOrderAudioUnlockListeners();
+    setOnlineAudioUnlocked(isOrderAlertAudioUnlocked());
+    return subscribeOrderAudioUnlock(() => {
+      setOnlineAudioUnlocked(isOrderAlertAudioUnlocked());
+    });
+  }, [appMode]);
+
   const handleToggleOnlineSound = () => {
+    const wasUnlocked = isOrderAlertAudioUnlocked();
+    const unlockedNow = unlockOrderAlertAudio();
+    if (unlockedNow) {
+      setOnlineAudioUnlocked(true);
+    }
+
+    if (onlineSoundEnabledRef.current && !wasUnlocked) {
+      playOrderAlertTestChime('order');
+      return;
+    }
+
     setOnlineSoundEnabled((prev) => {
       const next = !prev;
       try {
         localStorage.setItem('kinpos_online_sound_enabled', String(next));
       } catch {
         // Ignore storage errors
+      }
+      if (next) {
+        playOrderAlertTestChime('order');
       }
       return next;
     });
@@ -473,10 +504,15 @@ export default function App() {
             if (!isMounted) return;
             if (!initialOnlineOrdersLoadedRef.current) {
               initialOnlineOrdersLoadedRef.current = true;
+              let hasInitialPending = false;
               list.forEach((o) => {
                 knownOnlineOrderIdsRef.current.add(o.id);
                 prevOnlineOrderStatusMapRef.current.set(o.id, o.status);
+                if (o.status === 'pending') hasInitialPending = true;
               });
+              if (hasInitialPending && onlineSoundEnabledRef.current) {
+                playIncomingOrderChime('order');
+              }
             } else {
               let hasNewPending = false;
               const newlyCancelled: OnlineOrderDoc[] = [];
@@ -495,8 +531,10 @@ export default function App() {
                 }
                 prevOnlineOrderStatusMapRef.current.set(o.id, o.status);
               }
-              if ((hasNewPending || newlyCancelled.length > 0) && onlineSoundEnabledRef.current) {
-                playIncomingOrderChime();
+              if (hasNewPending && onlineSoundEnabledRef.current) {
+                playIncomingOrderChime('order');
+              } else if (newlyCancelled.length > 0 && onlineSoundEnabledRef.current) {
+                playIncomingOrderChime('cancel');
               }
               if (newlyCancelled.length > 0) {
                 setCancelledOrderAlerts((prev) => {
@@ -590,6 +628,19 @@ export default function App() {
     () => getPendingOnlineOrders(onlineOrders),
     [onlineOrders]
   );
+
+  // Repeat alert chime every 10s while pending online orders await acceptance
+  useEffect(() => {
+    if (appMode !== 'owner' || !user || !onlineSoundEnabled || pendingOnlineOrders.length === 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (onlineSoundEnabledRef.current) {
+        playIncomingOrderChime('order');
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [appMode, user, onlineSoundEnabled, onlineAudioUnlocked, pendingOnlineOrders.length]);
 
   const handleAcceptPendingOnlineOrder = async (order: OnlineOrderDoc) => {
     setAcceptingOnlineOrderId(order.id);
@@ -814,6 +865,10 @@ export default function App() {
         onPosPublishMenu={() => posHeaderActionsRef.current?.publishMenu()}
         isPosPublishingMenu={isPosPublishingMenu}
         onPosAddDish={() => posHeaderActionsRef.current?.addDish()}
+        onlineSoundEnabled={onlineSoundEnabled}
+        onlineAudioUnlocked={onlineAudioUnlocked}
+        hasPendingOnlineOrders={pendingOnlineOrders.length > 0}
+        onToggleOnlineSound={handleToggleOnlineSound}
       />
 
       {/* Main Active Page Content */}

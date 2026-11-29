@@ -1084,30 +1084,353 @@ export function getActiveRiderZoneOrders(orders: OnlineOrderDoc[]): OnlineOrderD
     });
 }
 
-export function playIncomingOrderChime(): void {
+export type OrderAlertSoundKind = 'order' | 'rider' | 'cancel';
+
+let sharedAlertAudioCtx: AudioContext | null = null;
+let orderAudioUnlocked = false;
+let orderAudioUnlockListenersInstalled = false;
+let pendingDeferredChimeKind: OrderAlertSoundKind | null = null;
+let lastChimePlayedAtMs = 0;
+let cachedFallbackWavUri: string | null = null;
+const orderAudioUnlockListeners = new Set<() => void>();
+
+function notifyOrderAudioUnlockListeners(): void {
+  orderAudioUnlockListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // Ignore subscriber callback errors
+    }
+  });
+}
+
+function getSharedAlertAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (sharedAlertAudioCtx && sharedAlertAudioCtx.state !== 'closed') {
+    return sharedAlertAudioCtx;
+  }
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  try {
+    sharedAlertAudioCtx = new AudioCtx();
+    return sharedAlertAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function buildFallbackBellWavDataUri(): string | null {
+  if (cachedFallbackWavUri) return cachedFallbackWavUri;
+  if (typeof btoa !== 'function') return null;
+  try {
+    const sampleRate = 11025;
+    const durationSec = 0.56;
+    const totalSamples = Math.floor(sampleRate * durationSec);
+    const bufferSize = 44 + totalSamples * 2;
+    const buffer = new ArrayBuffer(bufferSize);
+    const view = new DataView(buffer);
+    const writeStr = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + totalSamples * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, totalSamples * 2, true);
+
+    for (let i = 0; i < totalSamples; i++) {
+      const t = i / sampleRate;
+      let sample = 0;
+      if (t < 0.22) {
+        const env = Math.exp(-t * 14);
+        sample = Math.sin(2 * Math.PI * 1046.5 * t) * 0.42 * env;
+      } else {
+        const dt = t - 0.22;
+        const env = Math.exp(-dt * 9);
+        sample = Math.sin(2 * Math.PI * 1318.5 * dt) * 0.45 * env;
+      }
+      const clamped = Math.max(-1, Math.min(1, sample));
+      view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+    }
+
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    cachedFallbackWavUri = `data:audio/wav;base64,${btoa(binary)}`;
+    return cachedFallbackWavUri;
+  } catch {
+    return null;
+  }
+}
+
+function playFallbackWavElement(): void {
+  try {
+    if (typeof Audio === 'undefined') return;
+    const uri = buildFallbackBellWavDataUri();
+    if (!uri) return;
+    const audio = new Audio(uri);
+    audio.volume = 0.85;
+    const p = audio.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {});
+    }
+  } catch {
+    // Fallback HTMLAudio blocked or unsupported
+  }
+}
+
+function scheduleChimeNotes(ctx: AudioContext, kind: OrderAlertSoundKind): void {
+  const now = ctx.currentTime + 0.02;
+  const notes: Array<{ freq: number; offset: number; duration: number; gain: number }> =
+    kind === 'rider'
+      ? [
+          { freq: 880, offset: 0.0, duration: 0.14, gain: 0.34 },
+          { freq: 1174.66, offset: 0.11, duration: 0.14, gain: 0.34 },
+          { freq: 1760, offset: 0.22, duration: 0.26, gain: 0.38 },
+          { freq: 880, offset: 0.54, duration: 0.14, gain: 0.34 },
+          { freq: 1174.66, offset: 0.65, duration: 0.14, gain: 0.34 },
+          { freq: 1760, offset: 0.76, duration: 0.32, gain: 0.4 },
+        ]
+      : kind === 'cancel'
+      ? [
+          { freq: 783.99, offset: 0.0, duration: 0.16, gain: 0.34 },
+          { freq: 523.25, offset: 0.16, duration: 0.24, gain: 0.34 },
+          { freq: 783.99, offset: 0.46, duration: 0.16, gain: 0.34 },
+          { freq: 523.25, offset: 0.62, duration: 0.26, gain: 0.36 },
+        ]
+      : [
+          { freq: 1046.5, offset: 0.0, duration: 0.14, gain: 0.34 },
+          { freq: 1318.51, offset: 0.11, duration: 0.15, gain: 0.36 },
+          { freq: 1567.98, offset: 0.22, duration: 0.26, gain: 0.38 },
+          { freq: 1046.5, offset: 0.54, duration: 0.14, gain: 0.34 },
+          { freq: 1318.51, offset: 0.65, duration: 0.15, gain: 0.36 },
+          { freq: 1567.98, offset: 0.76, duration: 0.32, gain: 0.4 },
+        ];
+
+  for (const n of notes) {
+    const osc = ctx.createOscillator();
+    const gainNode = ctx.createGain();
+    const startAt = now + n.offset;
+    const stopAt = startAt + n.duration;
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(n.freq, startAt);
+    gainNode.gain.setValueAtTime(0.0001, startAt);
+    gainNode.gain.linearRampToValueAtTime(n.gain, startAt + 0.015);
+    gainNode.gain.exponentialRampToValueAtTime(0.0008, stopAt);
+    osc.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    osc.start(startAt);
+    osc.stop(stopAt + 0.02);
+  }
+}
+
+function triggerDeviceVibration(kind: OrderAlertSoundKind): void {
+  try {
+    if (!orderAudioUnlocked) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const pattern =
+        kind === 'rider'
+          ? [260, 110, 260]
+          : kind === 'cancel'
+          ? [150, 80, 150, 80, 150]
+          : [200, 100, 200];
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Ignore vibration errors
+  }
+}
+
+export function isOrderAlertAudioUnlocked(): boolean {
+  if (sharedAlertAudioCtx && sharedAlertAudioCtx.state === 'running') {
+    orderAudioUnlocked = true;
+  }
+  return orderAudioUnlocked;
+}
+
+export function subscribeOrderAudioUnlock(listener: () => void): () => void {
+  orderAudioUnlockListeners.add(listener);
+  return () => {
+    orderAudioUnlockListeners.delete(listener);
+  };
+}
+
+export function unlockOrderAlertAudio(): boolean {
+  const ctx = getSharedAlertAudioContext();
+  if (!ctx) return false;
+
+  try {
+    // Silent 1-sample buffer unlocks iOS Safari / WebKit WebAudio inside user gesture
+    const silentBuffer = ctx.createBuffer(1, 1, 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = silentBuffer;
+    source.connect(ctx.destination);
+    source.start(0);
+  } catch {
+    // Ignore silent buffer priming failures
+  }
+
+  const markUnlocked = () => {
+    const wasUnlocked = orderAudioUnlocked;
+    orderAudioUnlocked = true;
+    if (!wasUnlocked) {
+      notifyOrderAudioUnlockListeners();
+    }
+    if (pendingDeferredChimeKind) {
+      const deferredKind = pendingDeferredChimeKind;
+      pendingDeferredChimeKind = null;
+      playIncomingOrderChime(deferredKind, { force: true });
+    }
+  };
+
+  if (ctx.state === 'running') {
+    markUnlocked();
+    return true;
+  }
+
+  if (typeof ctx.resume === 'function') {
+    try {
+      const resumeResult = ctx.resume();
+      if (resumeResult && typeof resumeResult.then === 'function') {
+        resumeResult
+          .then(() => {
+            if (ctx.state === 'running') {
+              markUnlocked();
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore resume error outside gesture
+    }
+  }
+
+  return orderAudioUnlocked;
+}
+
+export function installOrderAudioUnlockListeners(): void {
+  if (orderAudioUnlockListenersInstalled || typeof window === 'undefined') return;
+  orderAudioUnlockListenersInstalled = true;
+
+  const handleGesture = () => {
+    unlockOrderAlertAudio();
+  };
+
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      const ctx = sharedAlertAudioCtx;
+      if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
+    }
+  };
+
+  window.addEventListener('pointerdown', handleGesture, { capture: true, passive: true });
+  window.addEventListener('touchstart', handleGesture, { capture: true, passive: true });
+  window.addEventListener('click', handleGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', handleGesture, { capture: true, passive: true });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+}
+
+export function resetOrderAudioForTesting(): void {
+  sharedAlertAudioCtx = null;
+  orderAudioUnlocked = false;
+  orderAudioUnlockListenersInstalled = false;
+  pendingDeferredChimeKind = null;
+  lastChimePlayedAtMs = 0;
+  orderAudioUnlockListeners.clear();
+}
+
+export function playIncomingOrderChime(
+  kind: OrderAlertSoundKind = 'order',
+  options?: { force?: boolean }
+): void {
   try {
     if (typeof window === 'undefined') return;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
+    installOrderAudioUnlockListeners();
 
-    const osc1 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(660, now);
-    osc1.frequency.setValueAtTime(880, now + 0.14);
-    gain1.gain.setValueAtTime(0.18, now);
-    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-    osc1.connect(gain1);
-    gain1.connect(ctx.destination);
-    osc1.start(now);
-    osc1.stop(now + 0.46);
+    const nowMs = Date.now();
+    if (!options?.force && nowMs - lastChimePlayedAtMs < 900) {
+      return;
+    }
+
+    const ctx = getSharedAlertAudioContext();
+    if (!ctx) {
+      lastChimePlayedAtMs = nowMs;
+      playFallbackWavElement();
+      return;
+    }
+
+    if (ctx.state === 'running') {
+      lastChimePlayedAtMs = nowMs;
+      orderAudioUnlocked = true;
+      pendingDeferredChimeKind = null;
+      scheduleChimeNotes(ctx, kind);
+      triggerDeviceVibration(kind);
+      return;
+    }
+
+    // Attempt resume (succeeds if browser allows autoplay or within gesture)
+    if (typeof ctx.resume === 'function') {
+      try {
+        const res = ctx.resume();
+        if (res && typeof res.then === 'function') {
+          res
+            .then(() => {
+              if (ctx.state === 'running') {
+                lastChimePlayedAtMs = Date.now();
+                const wasUnlocked = orderAudioUnlocked;
+                orderAudioUnlocked = true;
+                if (!wasUnlocked) notifyOrderAudioUnlockListeners();
+                pendingDeferredChimeKind = null;
+                scheduleChimeNotes(ctx, kind);
+                triggerDeviceVibration(kind);
+              } else {
+                pendingDeferredChimeKind = kind;
+                playFallbackWavElement();
+              }
+            })
+            .catch(() => {
+              pendingDeferredChimeKind = kind;
+              playFallbackWavElement();
+            });
+          return;
+        }
+      } catch {
+        // Continue to deferred queue + fallback below
+      }
+    }
+
+    pendingDeferredChimeKind = kind;
+    playFallbackWavElement();
   } catch {
     // Audio playback blocked by browser autoplay policy before user gesture
   }
+}
+
+export function playRiderJobChime(options?: { force?: boolean }): void {
+  playIncomingOrderChime('rider', options);
+}
+
+export function playOrderAlertTestChime(kind: OrderAlertSoundKind = 'order'): void {
+  unlockOrderAlertAudio();
+  playIncomingOrderChime(kind, { force: true });
 }
 
 const MAX_MERCATOR_LAT = 85.05112878;

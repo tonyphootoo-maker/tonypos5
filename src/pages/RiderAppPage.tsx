@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bike,
   MapPin,
@@ -14,8 +14,10 @@ import {
   PackageCheck,
   ChevronDown,
   ChevronUp,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { Language, OnlineOrderDoc, PublicStoreDoc } from '../types';
+import { Language, OnlineOrderDoc, OnlineOrderStatus, PublicStoreDoc } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
   fetchPublicStoreOnce,
@@ -32,9 +34,16 @@ import {
   buildOnlineOrderNumberingMap,
   getMillisUntilNextBangkokMidnight,
   groupRiderCompletedOrders,
+  installOrderAudioUnlockListeners,
+  isOrderAlertAudioUnlocked,
   loadPrunedRiderCompletedOrderIds,
+  playIncomingOrderChime,
+  playOrderAlertTestChime,
+  playRiderJobChime,
   savePrunedRiderCompletedOrderIds,
+  subscribeOrderAudioUnlock,
   toDateSafe,
+  unlockOrderAlertAudio,
 } from '../engine/onlineOrdering';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { OfflineIndicator } from '../components/OfflineIndicator';
@@ -73,10 +82,58 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
   const [bangkokNow, setBangkokNow] = useState<Date>(() => new Date());
   const [prunedCompletedIds, setPrunedCompletedIds] = useState<string[]>([]);
   const [optimisticCompletedAt, setOptimisticCompletedAt] = useState<Record<string, string>>({});
+  const [riderSoundEnabled, setRiderSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kinpos_rider_sound_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [riderAudioUnlocked, setRiderAudioUnlocked] = useState<boolean>(() =>
+    isOrderAlertAudioUnlocked()
+  );
+  const riderSoundEnabledRef = useRef(riderSoundEnabled);
+  riderSoundEnabledRef.current = riderSoundEnabled;
+  const initialRiderOrdersLoadedRef = useRef(false);
+  const prevRiderOrderStatusMapRef = useRef<Map<string, OnlineOrderStatus>>(new Map());
 
   useEffect(() => {
     saveRiderName(riderName);
   }, [riderName]);
+
+  useEffect(() => {
+    installOrderAudioUnlockListeners();
+    setRiderAudioUnlocked(isOrderAlertAudioUnlocked());
+    return subscribeOrderAudioUnlock(() => {
+      setRiderAudioUnlocked(isOrderAlertAudioUnlocked());
+    });
+  }, []);
+
+  const handleToggleRiderSound = () => {
+    const wasUnlocked = isOrderAlertAudioUnlocked();
+    const unlockedNow = unlockOrderAlertAudio();
+    if (unlockedNow) {
+      setRiderAudioUnlocked(true);
+    }
+
+    if (riderSoundEnabledRef.current && !wasUnlocked) {
+      playOrderAlertTestChime('rider');
+      return;
+    }
+
+    setRiderSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('kinpos_rider_sound_enabled', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      if (next) {
+        playOrderAlertTestChime('rider');
+      }
+      return next;
+    });
+  };
 
   // Keep dedicated Rider PWA manifest & iOS touch icon synchronized in document head
   useEffect(() => {
@@ -187,6 +244,43 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
               if (!mounted) return;
               resolvedInitial = true;
               clearTimeout(bootTimeout);
+
+              if (!initialRiderOrdersLoadedRef.current) {
+                initialRiderOrdersLoadedRef.current = true;
+                let hasInitialReadyJob = false;
+                list.forEach((o) => {
+                  prevRiderOrderStatusMapRef.current.set(o.id, o.status);
+                  if (o.status === 'ready_for_pickup') {
+                    hasInitialReadyJob = true;
+                  }
+                });
+                if (hasInitialReadyJob && riderSoundEnabledRef.current) {
+                  playRiderJobChime();
+                }
+              } else {
+                let hasNewReadyJob = false;
+                let hasCancelledActiveJob = false;
+                for (const o of list) {
+                  const prevStatus = prevRiderOrderStatusMapRef.current.get(o.id);
+                  if (o.status === 'ready_for_pickup' && prevStatus !== 'ready_for_pickup') {
+                    hasNewReadyJob = true;
+                  } else if (
+                    o.status === 'cancelled' &&
+                    (prevStatus === 'ready_for_pickup' || prevStatus === 'out_for_delivery')
+                  ) {
+                    hasCancelledActiveJob = true;
+                  }
+                  prevRiderOrderStatusMapRef.current.set(o.id, o.status);
+                }
+                if (riderSoundEnabledRef.current) {
+                  if (hasNewReadyJob) {
+                    playRiderJobChime();
+                  } else if (hasCancelledActiveJob) {
+                    playIncomingOrderChime('cancel');
+                  }
+                }
+              }
+
               setOrders(list);
               setLoading(false);
             },
@@ -271,6 +365,22 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
       ),
     [orders]
   );
+
+  const readyForPickupJobs = useMemo(
+    () => activeJobs.filter((o) => o.status === 'ready_for_pickup'),
+    [activeJobs]
+  );
+
+  // Repeat delivery job chime every 10s while ready-for-pickup jobs await Rider pickup
+  useEffect(() => {
+    if (!riderSoundEnabled || readyForPickupJobs.length === 0) return;
+    const timer = window.setInterval(() => {
+      if (riderSoundEnabledRef.current) {
+        playRiderJobChime();
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [riderSoundEnabled, riderAudioUnlocked, readyForPickupJobs.length]);
 
   const completedSections = useMemo(
     () =>
@@ -392,6 +502,51 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleRiderSound}
+                title={
+                  !riderSoundEnabled
+                    ? lang === 'th'
+                      ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
+                      : 'Job alert sound muted (tap to enable)'
+                    : !riderAudioUnlocked
+                    ? lang === 'th'
+                      ? 'แตะเพื่อเปิดใช้งานและทดสอบเสียงแจ้งเตือนงานเข้า'
+                      : 'Tap to enable & test delivery job sound'
+                    : lang === 'th'
+                    ? 'เสียงแจ้งเตือนงานเข้าเปิดอยู่ (กดเพื่อปิดเสียง)'
+                    : 'Delivery job sound is ON (tap to mute)'
+                }
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                  !riderSoundEnabled
+                    ? 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                    : !riderAudioUnlocked
+                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-300 hover:bg-amber-500/30'
+                    : readyForPickupJobs.length > 0
+                    ? 'bg-orange-500/25 border-orange-400 text-orange-200 animate-pulse'
+                    : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/30'
+                }`}
+              >
+                {riderSoundEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className={!riderAudioUnlocked && riderSoundEnabled ? 'inline' : 'hidden sm:inline'}>
+                  {!riderSoundEnabled
+                    ? lang === 'th'
+                      ? 'ปิดเสียง'
+                      : 'Muted'
+                    : !riderAudioUnlocked
+                    ? lang === 'th'
+                      ? 'เปิดเสียง'
+                      : 'Enable Sound'
+                    : lang === 'th'
+                    ? 'เสียงเปิด'
+                    : 'Sound'}
+                </span>
+              </button>
               <PWAInstallButton lang={lang} variant="button" appName="Tony's Kit Rider" theme="emerald" />
               <LanguageToggle variant="dark" lang={lang} onToggleLang={toggleLang} />
             </div>

@@ -56,6 +56,8 @@ import {
   OnlineManagerStatusFilter,
   OnlinePeriodFilter,
   playIncomingOrderChime,
+  playOrderAlertTestChime,
+  unlockOrderAlertAudio,
 } from '../engine/onlineOrdering';
 import {
   ONLINE_STATUS_META,
@@ -561,7 +563,18 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
-            onClick={() => (onToggleSound ? onToggleSound() : setLocalSoundEnabled((s) => !s))}
+            onClick={() => {
+              if (onToggleSound) {
+                onToggleSound();
+              } else {
+                unlockOrderAlertAudio();
+                setLocalSoundEnabled((s) => {
+                  const next = !s;
+                  if (next) playOrderAlertTestChime('order');
+                  return next;
+                });
+              }
+            }}
             className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               soundEnabled
                 ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
