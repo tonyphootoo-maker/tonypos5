@@ -256,6 +256,8 @@ export default function App() {
   const [centralRecipeTarget, setCentralRecipeTarget] = useState<CentralRecipeTarget | null>(null);
   const [navResetNonce, setNavResetNonce] = useState<number>(0);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [isPosPublishingMenu, setIsPosPublishingMenu] = useState(false);
+  const posHeaderActionsRef = useRef<{ publishMenu: () => void; addDish: () => void } | null>(null);
 
   // Global Owner Real-Time Online Orders + Persistent Floating Alert State
   const [onlineOrders, setOnlineOrders] = useState<OnlineOrderDoc[]>([]);
@@ -809,6 +811,9 @@ export default function App() {
         onOpenShiftModal={() => setIsShiftModalOpen(true)}
         storeLogoDataUrl={storeLogoDataUrl}
         shopName={settings.shopName}
+        onPosPublishMenu={() => posHeaderActionsRef.current?.publishMenu()}
+        isPosPublishingMenu={isPosPublishingMenu}
+        onPosAddDish={() => posHeaderActionsRef.current?.addDish()}
       />
 
       {/* Main Active Page Content */}
@@ -828,6 +833,10 @@ export default function App() {
             onSettingsUpdated={handleSettingsUpdated}
             onOpenOnlineOrdersPage={() => setCurrentPage('online_orders')}
             onOpenFloorPlan={() => setCurrentPage('floor_plan')}
+            onRegisterHeaderActions={(actions) => {
+              posHeaderActionsRef.current = actions;
+            }}
+            onPublishingChange={setIsPosPublishingMenu}
             onEditDish={(dish, categoryId) => {
               setPendingEditDish({
                 dishId: dish.id,

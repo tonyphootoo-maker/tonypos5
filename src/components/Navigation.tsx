@@ -20,6 +20,9 @@ import {
   Layers,
   ShoppingBag,
   Users,
+  UploadCloud,
+  Plus,
+  Loader2,
 } from 'lucide-react';
 import { Language, ShiftDoc } from '../types';
 import { translations } from '../i18n/translations';
@@ -98,6 +101,9 @@ interface Props {
   onOpenShiftModal: () => void;
   storeLogoDataUrl?: string | null;
   shopName?: string;
+  onPosPublishMenu?: () => void;
+  isPosPublishingMenu?: boolean;
+  onPosAddDish?: () => void;
 }
 
 type NavMenuActionId = AppPage | 'customer_database';
@@ -125,6 +131,9 @@ export const Navigation: React.FC<Props> = ({
   onOpenShiftModal,
   storeLogoDataUrl,
   shopName,
+  onPosPublishMenu,
+  isPosPublishingMenu = false,
+  onPosAddDish,
 }) => {
   const activeStoreLogoSrc = storeLogoDataUrl || DEFAULT_STORE_LOGO_SRC;
   const activeStoreLogoKey = storeLogoDataUrl ? 'custom' : 'default';
@@ -451,7 +460,7 @@ export const Navigation: React.FC<Props> = ({
     <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-xl border-b border-slate-200/90 shadow-[inset_0_1px_0_rgba(255,255,255,1),0_6px_20px_-8px_rgba(15,23,42,0.1)]">
       <div className="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2">
         {/* Left: Hamburger & Brand */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             onClick={() => setIsOpen(true)}
             aria-label={lang === 'th' ? 'เปิดแถบเมนูด้านข้าง' : 'Open Sidebar Menu'}
@@ -474,7 +483,7 @@ export const Navigation: React.FC<Props> = ({
                 className="w-full h-full object-contain"
               />
             </div>
-            <div className="leading-tight">
+            <div className="leading-tight hidden md:block">
               <div className="font-extrabold text-slate-900 tracking-tight flex items-center gap-1.5">
                 <span>Tony&apos;s Kit</span>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-orange-100 text-orange-700 border border-orange-200">
@@ -485,18 +494,45 @@ export const Navigation: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Right: Quick actions, Status, Lang Switcher */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        {/* Right: POS Publish/Add Dish, Shift Button, Status, Lang Switcher */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto scrollbar-none py-0.5">
+          {currentPage === 'pos' && onPosPublishMenu && (
+            <button
+              type="button"
+              onClick={onPosPublishMenu}
+              disabled={isPosPublishingMenu}
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap disabled:opacity-60 shrink-0"
+            >
+              {isPosPublishingMenu ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}</span>
+            </button>
+          )}
+
+          {currentPage === 'pos' && onPosAddDish && (
+            <button
+              type="button"
+              onClick={onPosAddDish}
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>{t.menuCost.addDish}</span>
+            </button>
+          )}
+
           {/* Shift Button */}
           <button
             onClick={onOpenShiftModal}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer active:translate-y-[1px] ${
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer active:translate-y-[1px] whitespace-nowrap shrink-0 ${
               activeShift
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
                 : 'bg-amber-50 text-amber-900 border-amber-200 shadow-[0_2px_0_#fde68a] hover:bg-amber-100'
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
+            <Clock className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">
               {activeShift ? t.nav.shiftActive : t.nav.openShift}
             </span>

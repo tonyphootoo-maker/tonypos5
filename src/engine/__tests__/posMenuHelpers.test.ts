@@ -294,13 +294,16 @@ describe('posMenuHelpers', () => {
       expect(navSource).toContain("id: 'floor_plan'");
       expect(navSource).toContain("id: 'customer_database'");
       expect(navSource).toContain('ฐานข้อมูลลูกค้า');
+      expect(navSource).toContain('onPosPublishMenu');
+      expect(navSource).toContain('เผยแพร่เมนูขึ้นเว็บ');
+      expect(navSource).toContain('onPosAddDish');
 
       const posSource = fs.readFileSync(
         path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
         'utf-8'
       );
       expect(posSource).toContain('handlePublishStorefrontFromPos');
-      expect(posSource).toContain('เผยแพร่เมนูขึ้นเว็บ');
+      expect(posSource).toContain('onRegisterHeaderActions');
       expect(posSource).toContain('handleOpenPosAddCategoryModal');
       expect(posSource).toContain('+ เพิ่มหมวดหมู่');
       expect(posSource).not.toContain("<span>{lang === 'th' ? 'ฐานข้อมูลลูกค้า' : 'Customers'}</span>");
@@ -368,13 +371,20 @@ describe('posMenuHelpers', () => {
       expect(posBridgeSource).toContain("saveDocumentAuto('dishes',");
     });
 
-    it('renders Publish Menu inside POS category views and supports 0.5s hold on any table to open Floor Plan', () => {
+    it('places Publish Menu and Add Dish on the same header row as active shift, removes Bill/Zone from category header, and supports 0.5s hold on any table to open Floor Plan', () => {
+      const navSource = fs.readFileSync(
+        path.resolve(__dirname, '../../components/Navigation.tsx'),
+        'utf-8'
+      );
+      expect(navSource).toContain('onPosPublishMenu');
+      expect(navSource).toContain('onPosAddDish');
+      expect(navSource).toContain('onOpenShiftModal');
+
       const posSource = fs.readFileSync(
         path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
         'utf-8'
       );
-      const publishMatches = posSource.match(/onClick=\{handlePublishStorefrontFromPos\}/g) || [];
-      expect(publishMatches.length).toBeGreaterThanOrEqual(2);
+      expect(posSource).not.toContain('← {t.pos.billCard}');
       expect(posSource).toContain('startTableFloorHoldTimer');
       expect(posSource).toContain('clearTableFloorHoldTimer');
       expect(posSource).toContain('onOpenFloorPlan()');

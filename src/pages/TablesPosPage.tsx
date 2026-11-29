@@ -182,6 +182,8 @@ interface Props {
   onOpenOnlineOrdersPage?: () => void;
   onEditDish?: (dish: DishDoc, categoryId?: string | null) => void;
   onOpenCentralRecipe?: (target: { variantId?: string; menuId?: string }) => void;
+  onRegisterHeaderActions?: (actions: { publishMenu: () => void; addDish: () => void } | null) => void;
+  onPublishingChange?: (publishing: boolean) => void;
 }
 
 export const TablesPosPage: React.FC<Props> = ({
@@ -194,6 +196,8 @@ export const TablesPosPage: React.FC<Props> = ({
   onOpenOnlineOrdersPage,
   onEditDish,
   onOpenCentralRecipe,
+  onRegisterHeaderActions,
+  onPublishingChange,
 }) => {
   const t = translations[lang];
 
@@ -2183,6 +2187,30 @@ export const TablesPosPage: React.FC<Props> = ({
     }
   };
 
+  useEffect(() => {
+    onPublishingChange?.(isPublishingStorefront);
+  }, [isPublishingStorefront, onPublishingChange]);
+
+  const headerActionsLatestRef = useRef<{ publishMenu: () => void; addDish: () => void }>({
+    publishMenu: () => {},
+    addDish: () => {},
+  });
+  headerActionsLatestRef.current = {
+    publishMenu: handlePublishStorefrontFromPos,
+    addDish: () => handleOpenPosAddDish(selectedCategoryId),
+  };
+
+  useEffect(() => {
+    if (!onRegisterHeaderActions) return;
+    onRegisterHeaderActions({
+      publishMenu: () => headerActionsLatestRef.current.publishMenu(),
+      addDish: () => headerActionsLatestRef.current.addDish(),
+    });
+    return () => {
+      onRegisterHeaderActions(null);
+    };
+  }, [onRegisterHeaderActions]);
+
   const handleOpenPosAddCategoryModal = () => {
     posTranslationScheduler.cancelAll();
     setNewPosCategoryInput('');
@@ -2896,23 +2924,6 @@ export const TablesPosPage: React.FC<Props> = ({
               )}
             </button>
           </div>
-
-          {/* Publish Menu to Public Storefront Quick Button (replaces Floor Plan / Customers moved to Hamburger Menu) */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handlePublishStorefrontFromPos}
-              disabled={isPublishingStorefront}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap disabled:opacity-60"
-            >
-              {isPublishingStorefront ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              ) : (
-                <UploadCloud className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}</span>
-            </button>
-          </div>
         </div>
       )}
 
@@ -2940,39 +2951,6 @@ export const TablesPosPage: React.FC<Props> = ({
                     </span>
                   )}
                 </h3>
-                <div className="flex items-center gap-2 flex-wrap shrink-0 ml-auto">
-                  <button
-                    type="button"
-                    onClick={handlePublishStorefrontFromPos}
-                    disabled={isPublishingStorefront}
-                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap disabled:opacity-60 shrink-0"
-                  >
-                    {isPublishingStorefront ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    ) : (
-                      <UploadCloud className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span>{lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategoryId(null);
-                      setTopViewMode('bills');
-                    }}
-                    className="px-3 py-1.5 bg-white hover:bg-neutral-50 text-neutral-700 rounded-xl text-xs font-bold border border-neutral-300 shadow-2xs cursor-pointer shrink-0"
-                  >
-                    ← {t.pos.billCard}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenPosAddDish(selectedCategoryId)}
-                    className="px-3.5 py-1.5 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl text-xs font-black shadow-md shadow-orange-500/20 flex items-center gap-1.5 cursor-pointer hover:brightness-105 active:scale-95 shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t.menuCost.addDish}</span>
-                  </button>
-                </div>
               </div>
 
               {/* Dish Cards (~30% smaller): Photo + Name, Draggable (Mouse & Touch) + Double-click Name to Edit */}

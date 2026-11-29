@@ -593,7 +593,7 @@ describe('Online Ordering Engine', () => {
         deliveryAddress: 'Siam',
       })
     ).toBe(
-      'https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=13.7563,100.5018'
+      'https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&dir_action=navigate&destination=13.7563,100.5018'
     );
 
     expect(
@@ -601,7 +601,7 @@ describe('Online Ordering Engine', () => {
         deliveryAddress: '99 Rama 9 Bangkok',
       })
     ).toBe(
-      'https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=99%20Rama%209%20Bangkok'
+      'https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&dir_action=navigate&destination=99%20Rama%209%20Bangkok'
     );
   });
 
@@ -1365,14 +1365,14 @@ describe('Online Ordering Engine', () => {
     expect(resolveAppMode('?store=abc', '/order.html')).toBe('customer');
     expect(resolveAppMode('', '/subpath/order.html')).toBe('customer');
 
-    // Native Android Google Maps turn-by-turn navigation URIs
+    // Native Android Google Maps turn-by-turn navigation URIs (two-wheeler/motorcycle default mode=l)
     expect(
       buildAndroidGoogleNavigationUri({
         deliveryLat: 13.7563,
         deliveryLng: 100.5018,
         deliveryAddress: 'Bangkok',
       })
-    ).toBe('google.navigation:q=13.7563,100.5018&mode=d');
+    ).toBe('google.navigation:q=13.7563,100.5018&mode=l');
 
     expect(
       buildAndroidGoogleNavigationUri({
@@ -1380,7 +1380,7 @@ describe('Online Ordering Engine', () => {
         deliveryLng: null,
         deliveryAddress: '99 Rama 9 Bangkok',
       })
-    ).toBe('google.navigation:q=99%20Rama%209%20Bangkok&mode=d');
+    ).toBe('google.navigation:q=99%20Rama%209%20Bangkok&mode=l');
   });
 
   it('groups Rider completed orders into today/yesterday/past in Asia/Bangkok, handles legacy orders, and prunes >15 days', () => {
@@ -1510,7 +1510,7 @@ describe('Online Ordering Engine', () => {
       destination: '99/1 สุขุมวิท 55 กรุงเทพฯ',
     });
     expect(embedUrl).toBe(
-      'https://maps.google.com/maps?saddr=13.74%2C100.52&daddr=99%2F1%20%E0%B8%AA%E0%B8%B8%E0%B8%82%E0%B8%B8%E0%B8%A1%E0%B8%A7%E0%B8%B4%E0%B8%97%2055%20%E0%B8%81%E0%B8%A3%E0%B8%B8%E0%B8%87%E0%B9%80%E0%B8%97%E0%B8%9E%E0%B8%AF&output=embed'
+      'https://maps.google.com/maps?saddr=13.74%2C100.52&daddr=99%2F1%20%E0%B8%AA%E0%B8%B8%E0%B8%82%E0%B8%B8%E0%B8%A1%E0%B8%A7%E0%B8%B4%E0%B8%97%2055%20%E0%B8%81%E0%B8%A3%E0%B8%B8%E0%B8%87%E0%B9%80%E0%B8%97%E0%B8%9E%E0%B8%AF&dirflg=l&output=embed'
     );
 
     const externalLink = buildGoogleMapsDirectionsLink({
@@ -1519,7 +1519,7 @@ describe('Online Ordering Engine', () => {
       deliveryAddress: 'Bangkok',
     });
     expect(externalLink).toBe(
-      'https://www.google.com/maps/dir/?api=1&destination=13.7563%2C100.5018&travelmode=driving'
+      'https://www.google.com/maps/dir/?api=1&destination=13.7563%2C100.5018&travelmode=two-wheeler'
     );
 
     const turnByTurnWithOrigin = buildExternalGoogleMapsUrl(
@@ -1531,7 +1531,7 @@ describe('Online Ordering Engine', () => {
       '13.74,100.52'
     );
     expect(turnByTurnWithOrigin).toBe(
-      'https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&origin=13.74%2C100.52&destination=13.7563,100.5018'
+      'https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&dir_action=navigate&origin=13.74%2C100.52&destination=13.7563,100.5018'
     );
 
     // Ensure RiderNavigationOverlay never requires a Google Maps API key and includes live GPS + Turn-by-Turn

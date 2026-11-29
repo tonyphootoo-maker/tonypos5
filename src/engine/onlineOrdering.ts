@@ -691,8 +691,8 @@ export function extractLatLngLiteral(input: unknown): LatLngLiteralSimple | null
 }
 
 /**
- * Builds an external Google Maps turn-by-turn URL with `dir_action=navigate`
- * so mobile Google Maps starts voice/turn-by-turn navigation immediately.
+ * Builds an external Google Maps turn-by-turn URL with `dir_action=navigate` and
+ * `travelmode=two-wheeler` so motorcycle navigation starts immediately.
  */
 export function buildExternalGoogleMapsUrl(
   order: Pick<OnlineOrderDoc, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress'>,
@@ -706,15 +706,15 @@ export function buildExternalGoogleMapsUrl(
     Number.isFinite(order.deliveryLat) &&
     Number.isFinite(order.deliveryLng)
   ) {
-    return `https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate${originQuery}&destination=${order.deliveryLat},${order.deliveryLng}`;
+    return `https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&dir_action=navigate${originQuery}&destination=${order.deliveryLat},${order.deliveryLng}`;
   }
   const addr = encodeURIComponent((order.deliveryAddress || '').trim());
-  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate${originQuery}&destination=${addr}`;
+  return `https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&dir_action=navigate${originQuery}&destination=${addr}`;
 }
 
 /**
- * Builds native Android Google Maps Turn-by-Turn Navigation URI (`google.navigation:q=...&mode=d`)
- * so Android opens Google Maps directly in active GPS driving navigation rather than route preview.
+ * Builds native Android Google Maps Turn-by-Turn Navigation URI (`google.navigation:q=...&mode=l`)
+ * so Android opens Google Maps directly in active GPS two-wheeler/motorcycle navigation.
  */
 export function buildAndroidGoogleNavigationUri(
   order: Pick<OnlineOrderDoc, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress'>
@@ -725,10 +725,10 @@ export function buildAndroidGoogleNavigationUri(
     Number.isFinite(order.deliveryLat) &&
     Number.isFinite(order.deliveryLng)
   ) {
-    return `google.navigation:q=${order.deliveryLat},${order.deliveryLng}&mode=d`;
+    return `google.navigation:q=${order.deliveryLat},${order.deliveryLng}&mode=l`;
   }
   const addr = encodeURIComponent((order.deliveryAddress || '').trim());
-  return `google.navigation:q=${addr}&mode=d`;
+  return `google.navigation:q=${addr}&mode=l`;
 }
 
 /**
@@ -1449,8 +1449,8 @@ export function resolveRiderOriginParam(params: {
 }
 
 /**
- * Builds an API-key-free Google Maps directions embed iframe URL:
- * https://maps.google.com/maps?saddr=<origin>&daddr=<destination>&output=embed
+ * Builds an API-key-free Google Maps directions embed iframe URL with two-wheeler/motorcycle flag (`dirflg=l`):
+ * https://maps.google.com/maps?saddr=<origin>&daddr=<destination>&dirflg=l&output=embed
  */
 export function buildGoogleMapsNoKeyEmbedUrl(params: {
   origin: string;
@@ -1458,18 +1458,18 @@ export function buildGoogleMapsNoKeyEmbedUrl(params: {
 }): string {
   const saddr = encodeURIComponent((params.origin || '').trim());
   const daddr = encodeURIComponent((params.destination || '').trim());
-  return `https://maps.google.com/maps?saddr=${saddr}&daddr=${daddr}&output=embed`;
+  return `https://maps.google.com/maps?saddr=${saddr}&daddr=${daddr}&dirflg=l&output=embed`;
 }
 
 /**
  * Builds the external Google Maps fallback directions URL (`<a target="_blank" rel="noopener noreferrer">`):
- * https://www.google.com/maps/dir/?api=1&destination=...&travelmode=driving
+ * https://www.google.com/maps/dir/?api=1&destination=...&travelmode=two-wheeler
  */
 export function buildGoogleMapsDirectionsLink(
   order: Pick<OnlineOrderDoc, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress'>
 ): string {
   const dest = encodeURIComponent(resolveOrderDestinationParam(order));
-  return `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=two-wheeler`;
 }
 
 
