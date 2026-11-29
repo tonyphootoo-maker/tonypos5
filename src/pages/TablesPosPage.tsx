@@ -446,6 +446,13 @@ export const TablesPosPage: React.FC<Props> = ({
     startX: number;
     startY: number;
   } | null>(null);
+  const tableFloorHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tableFloorHoldOriginRef = useRef<{
+    tableId: string;
+    startX: number;
+    startY: number;
+  } | null>(null);
+  const suppressTableClickRef = useRef<boolean>(false);
 
   // Dish Options Modal: Primary Option (Variant) Drag-and-Drop Reorder State
   const [draggingVariantId, setDraggingVariantId] = useState<string | null>(null);
@@ -657,6 +664,8 @@ export const TablesPosPage: React.FC<Props> = ({
       if (billTouchTimerRef.current) clearTimeout(billTouchTimerRef.current);
       if (dishTouchTimerRef.current) clearTimeout(dishTouchTimerRef.current);
       if (dishEditHoldTimerRef.current) clearTimeout(dishEditHoldTimerRef.current);
+      if (catEditHoldTimerRef.current) clearTimeout(catEditHoldTimerRef.current);
+      if (tableFloorHoldTimerRef.current) clearTimeout(tableFloorHoldTimerRef.current);
       if (touchDragTimerRef.current) clearTimeout(touchDragTimerRef.current);
       if (variantTouchTimerRef.current) clearTimeout(variantTouchTimerRef.current);
       if (savedNoticeTimerRef.current) clearTimeout(savedNoticeTimerRef.current);
@@ -2433,6 +2442,36 @@ export const TablesPosPage: React.FC<Props> = ({
     }, 500);
   };
 
+  const clearTableFloorHoldTimer = () => {
+    if (tableFloorHoldTimerRef.current) {
+      clearTimeout(tableFloorHoldTimerRef.current);
+      tableFloorHoldTimerRef.current = null;
+    }
+    tableFloorHoldOriginRef.current = null;
+  };
+
+  const startTableFloorHoldTimer = (clientX: number, clientY: number, tableId: string) => {
+    clearTableFloorHoldTimer();
+    if (!onOpenFloorPlan) return;
+    tableFloorHoldOriginRef.current = {
+      tableId,
+      startX: clientX,
+      startY: clientY,
+    };
+    tableFloorHoldTimerRef.current = setTimeout(() => {
+      tableFloorHoldTimerRef.current = null;
+      tableFloorHoldOriginRef.current = null;
+      suppressTableClickRef.current = true;
+      setTimeout(() => {
+        suppressTableClickRef.current = false;
+      }, 380);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(25);
+      }
+      onOpenFloorPlan();
+    }, 500);
+  };
+
   const updateDishTouchTargetFromPoint = (
     clientX: number,
     clientY: number,
@@ -2901,7 +2940,20 @@ export const TablesPosPage: React.FC<Props> = ({
                     </span>
                   )}
                 </h3>
-                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                <div className="flex items-center gap-2 flex-wrap shrink-0 ml-auto">
+                  <button
+                    type="button"
+                    onClick={handlePublishStorefrontFromPos}
+                    disabled={isPublishingStorefront}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap disabled:opacity-60 shrink-0"
+                  >
+                    {isPublishingStorefront ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -3776,8 +3828,61 @@ export const TablesPosPage: React.FC<Props> = ({
                     return (
                       <div
                         key={tbl.id}
-                        onClick={() => handleSelectTable(tbl)}
-                        style={{ left: `${tbl.x}px`, top: `${tbl.y}px` }}
+                        data-pos-table-id={tbl.id}
+                        onMouseDown={(e) => {
+                          if (e.button === 0) {
+                            startTableFloorHoldTimer(e.clientX, e.clientY, tbl.id);
+                          }
+                        }}
+                        onMouseMove={(e) => {
+                          const origin = tableFloorHoldOriginRef.current;
+                          if (
+                            origin &&
+                            Math.hypot(e.clientX - origin.startX, e.clientY - origin.startY) > 8
+                          ) {
+                            clearTableFloorHoldTimer();
+                          }
+                        }}
+                        onMouseUp={clearTableFloorHoldTimer}
+                        onMouseLeave={clearTableFloorHoldTimer}
+                        onTouchStart={(e) => {
+                          if (e.touches.length === 1) {
+                            const touch = e.touches[0];
+                            startTableFloorHoldTimer(touch.clientX, touch.clientY, tbl.id);
+                          } else {
+                            clearTableFloorHoldTimer();
+                          }
+                        }}
+                        onTouchMove={(e) => {
+                          const origin = tableFloorHoldOriginRef.current;
+                          if (!origin || e.touches.length !== 1) return;
+                          const touch = e.touches[0];
+                          if (
+                            Math.hypot(touch.clientX - origin.startX, touch.clientY - origin.startY) > 8
+                          ) {
+                            clearTableFloorHoldTimer();
+                          }
+                        }}
+                        onTouchEnd={clearTableFloorHoldTimer}
+                        onTouchCancel={clearTableFloorHoldTimer}
+                        onContextMenu={(e) => {
+                          if (tableFloorHoldTimerRef.current || suppressTableClickRef.current) {
+                            e.preventDefault();
+                          }
+                        }}
+                        onClick={() => {
+                          if (suppressTableClickRef.current) {
+                            suppressTableClickRef.current = false;
+                            return;
+                          }
+                          handleSelectTable(tbl);
+                        }}
+                        title={
+                          lang === 'th'
+                            ? 'แตะเพื่อเปิดบิลโต๊ะ • กดค้าง 0.5 วินาทีเพื่อเข้าจัดการผังโต๊ะ'
+                            : 'Tap to open table • Hold 0.5s to manage Floor Plan'
+                        }
+                        style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: 'none' }}
                         className={`absolute cursor-pointer select-none ${
                           isSelected ? 'z-20' : 'z-10'
                         }`}

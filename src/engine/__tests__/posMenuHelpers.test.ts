@@ -367,6 +367,18 @@ describe('posMenuHelpers', () => {
       );
       expect(posBridgeSource).toContain("saveDocumentAuto('dishes',");
     });
+
+    it('renders Publish Menu inside POS category views and supports 0.5s hold on any table to open Floor Plan', () => {
+      const posSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
+        'utf-8'
+      );
+      const publishMatches = posSource.match(/onClick=\{handlePublishStorefrontFromPos\}/g) || [];
+      expect(publishMatches.length).toBeGreaterThanOrEqual(2);
+      expect(posSource).toContain('startTableFloorHoldTimer');
+      expect(posSource).toContain('clearTableFloorHoldTimer');
+      expect(posSource).toContain('onOpenFloorPlan()');
+    });
   });
 });
 
