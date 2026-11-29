@@ -550,7 +550,7 @@ export async function propagateCostMenuDescriptionToPos(costMenu: CostMenuItem):
       ...dish,
       categoryId: nextCategoryId,
       updatedAt: now,
-      version: (dish.version || 0) + 1,
+      version: dish.version || 1,
     };
     if (nextImageId) updatedDish.imageId = nextImageId;
     else delete updatedDish.imageId;

@@ -985,6 +985,13 @@ export const MenuFoodCostPage: React.FC<Props> = ({
         }) || (finalDescTh ? translateThaiDescriptionToEnglish(finalDescTh) : '');
     const finalDescEn = containsThaiCharacters(computedDescEn) ? '' : computedDescEn.trim();
 
+    const latestDishVersion =
+      !isNew && editingDish.id
+        ? Math.max(
+            editingDish.version || 0,
+            dishes.find((d) => d.id === editingDish.id)?.version || 0
+          ) || 1
+        : 1;
     const dishToSave: DishDoc = {
       id: editingDish.id || `dish_${Date.now()}`,
       name: finalDishEn || finalDishTh,
@@ -1011,7 +1018,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
       order: editingDish.order || dishes.length + 1,
       createdAt: editingDish.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      version: editingDish.version || 1,
+      version: latestDishVersion,
     };
 
     try {
@@ -1094,8 +1101,11 @@ export const MenuFoodCostPage: React.FC<Props> = ({
       setDishMoveNotice(null);
     }, 2600);
 
+    const preMoveVersion =
+      dishes.find((d) => d.id === dishId)?.version ||
+      Math.max(1, (movedDish.version || 1) - 1);
     try {
-      await saveDocument('dishes', movedDish, false);
+      await saveDocument('dishes', { ...movedDish, version: preMoveVersion }, false);
       syncLinkedCostMenuCategoryFromPos(movedDish, targetCat, costMenus).catch((err) =>
         console.warn('Sync moved dish category to Costing warning:', err)
       );
@@ -3924,7 +3934,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                         ...d,
                         categoryId: fallbackCat.id,
                         updatedAt: nowIso,
-                        version: (d.version || 0) + 1,
+                        version: d.version || 1,
                       },
                       false
                     );

@@ -691,7 +691,7 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             ...dish,
             categoryId: fallbackCategoryId,
             updatedAt: now,
-            version: (dish.version || 0) + 1,
+            version: dish.version || 1,
           },
           false
         );

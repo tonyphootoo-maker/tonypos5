@@ -19,6 +19,7 @@ import {
   FileSpreadsheet,
   Layers,
   ShoppingBag,
+  Users,
 } from 'lucide-react';
 import { Language, ShiftDoc } from '../types';
 import { translations } from '../i18n/translations';
@@ -89,6 +90,7 @@ function handleStoreLogoError(e: React.SyntheticEvent<HTMLImageElement>) {
 interface Props {
   currentPage: AppPage;
   onSelectPage: (page: AppPage) => void;
+  onOpenCustomerDatabase?: () => void;
   lang?: Language;
   onToggleLang?: () => void;
   userEmail?: string | null;
@@ -98,8 +100,10 @@ interface Props {
   shopName?: string;
 }
 
+type NavMenuActionId = AppPage | 'customer_database';
+
 interface MenuItemDef {
-  id: AppPage;
+  id: NavMenuActionId;
   label: string;
   desc: { en: string; th: string };
   icon: React.ReactNode;
@@ -113,6 +117,7 @@ interface MenuGroupDef {
 export const Navigation: React.FC<Props> = ({
   currentPage,
   onSelectPage,
+  onOpenCustomerDatabase,
   lang: propLang,
   onToggleLang: propOnToggleLang,
   userEmail,
@@ -163,6 +168,19 @@ export const Navigation: React.FC<Props> = ({
           },
           icon: <Layers className="w-5 h-5 text-amber-600" />,
         },
+        ...(onOpenCustomerDatabase
+          ? [
+              {
+                id: 'customer_database' as const,
+                label: lang === 'th' ? 'ฐานข้อมูลลูกค้า' : 'Customers',
+                desc: {
+                  th: 'จัดการรายชื่อลูกค้า ที่อยู่ และเบอร์โทรจัดส่ง',
+                  en: 'Manage customer directory & delivery addresses',
+                },
+                icon: <Users className="w-5 h-5 text-orange-600" />,
+              },
+            ]
+          : []),
         {
           id: 'option_groups',
           label: t.nav.optionGroups,
@@ -340,14 +358,20 @@ export const Navigation: React.FC<Props> = ({
               </div>
               {group.items.map((item) => {
                 const isActive =
-                  item.id === 'finance_hub'
+                  item.id === 'customer_database'
+                    ? false
+                    : item.id === 'finance_hub'
                     ? UNIFIED_FINANCE_PAGES.includes(currentPage)
                     : currentPage === item.id;
                 return (
                   <button
                     key={item.id}
                     onClick={() => {
-                      onSelectPage(item.id);
+                      if (item.id === 'customer_database') {
+                        onOpenCustomerDatabase?.();
+                      } else {
+                        onSelectPage(item.id);
+                      }
                       setIsOpen(false);
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-all cursor-pointer group ${

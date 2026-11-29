@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { User } from 'firebase/auth';
 import {
   CategoryDoc,
+  CustomerDoc,
   DishDoc,
   OnlineOrderDoc,
   OnlineOrderStatus,
@@ -45,6 +46,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { LanguageToggle } from './components/LanguageToggle';
 import { ShiftModal } from './components/ShiftModal';
+import { CustomerManagerModal } from './components/CustomerManagerModal';
 import { TablesPosPage } from './pages/TablesPosPage';
 import { FloorPlanPage } from './pages/FloorPlanPage';
 import { MenuFoodCostPage } from './pages/MenuFoodCostPage';
@@ -243,6 +245,8 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState<AppPage>('pos');
   const [activeShift, setActiveShift] = useState<ShiftDoc | null>(null);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
+  const [customers, setCustomers] = useState<CustomerDoc[]>([]);
+  const [isGlobalCustomerModalOpen, setIsGlobalCustomerModalOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [pendingEditDish, setPendingEditDish] = useState<{
     dishId: string;
@@ -343,6 +347,7 @@ export default function App() {
     let isMounted = true;
     let unsubSettings: (() => void) | null = null;
     let unsubShifts: (() => void) | null = null;
+    let unsubCustomers: (() => void) | null = null;
     let unsubOnlineOrders: (() => void) | null = null;
     let unsubGlossaryCloud: (() => void) | null = null;
     let unsubGlossaryLocal: (() => void) | null = null;
@@ -370,6 +375,10 @@ export default function App() {
       if (unsubShifts) {
         unsubShifts();
         unsubShifts = null;
+      }
+      if (unsubCustomers) {
+        unsubCustomers();
+        unsubCustomers = null;
       }
       if (unsubOnlineOrders) {
         unsubOnlineOrders();
@@ -442,6 +451,17 @@ export default function App() {
           },
           (err) => {
             console.error('Error subscribing shifts:', err);
+          }
+        );
+
+        unsubCustomers = subscribeCollection<CustomerDoc>(
+          'customers',
+          (loadedCustomers) => {
+            if (!isMounted) return;
+            setCustomers(loadedCustomers);
+          },
+          (err) => {
+            console.warn('Error subscribing customers:', err);
           }
         );
 
@@ -781,6 +801,7 @@ export default function App() {
           setNavResetNonce((n) => n + 1);
           setCurrentPage(p);
         }}
+        onOpenCustomerDatabase={() => setIsGlobalCustomerModalOpen(true)}
         lang={lang}
         onToggleLang={handleToggleLanguage}
         userEmail={user.email}
@@ -800,9 +821,11 @@ export default function App() {
       >
         {currentPage === 'pos' && (
           <TablesPosPage
+            storeId={user.uid}
             settings={settings}
             lang={lang}
             onlineOrders={onlineOrders}
+            onSettingsUpdated={handleSettingsUpdated}
             onOpenOnlineOrdersPage={() => setCurrentPage('online_orders')}
             onOpenFloorPlan={() => setCurrentPage('floor_plan')}
             onEditDish={(dish, categoryId) => {
@@ -962,6 +985,15 @@ export default function App() {
           lang={lang}
           onClose={() => setIsShiftModalOpen(false)}
           onShiftUpdated={(shift) => setActiveShift(shift)}
+        />
+      )}
+
+      {/* Customer Database Modal (Opened from Hamburger Menu) */}
+      {isGlobalCustomerModalOpen && (
+        <CustomerManagerModal
+          customers={customers}
+          lang={lang}
+          onClose={() => setIsGlobalCustomerModalOpen(false)}
         />
       )}
 

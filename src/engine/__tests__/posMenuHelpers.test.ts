@@ -284,5 +284,53 @@ describe('posMenuHelpers', () => {
       expect(source).toContain('menuImagesMap');
     });
   });
+
+  describe('POS storefront quick actions, Hamburger menu & VERSION_CONFLICT prevention', () => {
+    it('moves Customers & Floor Plan into Hamburger menu and exposes Publish Menu & unified + Add Category on POS', () => {
+      const navSource = fs.readFileSync(
+        path.resolve(__dirname, '../../components/Navigation.tsx'),
+        'utf-8'
+      );
+      expect(navSource).toContain("id: 'floor_plan'");
+      expect(navSource).toContain("id: 'customer_database'");
+      expect(navSource).toContain('ฐานข้อมูลลูกค้า');
+
+      const posSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
+        'utf-8'
+      );
+      expect(posSource).toContain('handlePublishStorefrontFromPos');
+      expect(posSource).toContain('เผยแพร่เมนูขึ้นเว็บ');
+      expect(posSource).toContain('handleOpenPosAddCategoryModal');
+      expect(posSource).toContain('+ เพิ่มหมวดหมู่');
+      expect(posSource).not.toContain("<span>{lang === 'th' ? 'ฐานข้อมูลลูกค้า' : 'Customers'}</span>");
+    });
+
+    it('never pre-increments version before saveDocument(..., false) in POS, MenuFoodCostPage, or Costing category edit', () => {
+      const posSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
+        'utf-8'
+      );
+      expect(posSource).not.toContain('version: isNew ? 1 : (editingDishInPos.version || 0) + 1');
+
+      const foodCostSource = fs.readFileSync(
+        path.resolve(__dirname, '../../costing/components/FoodCostView.tsx'),
+        'utf-8'
+      );
+      expect(foodCostSource).not.toContain('version: (existingPosCat.version || 0) + 1');
+
+      const costingWorkspaceSource = fs.readFileSync(
+        path.resolve(__dirname, '../../costing/CostingWorkspace.tsx'),
+        'utf-8'
+      );
+      expect(costingWorkspaceSource).not.toContain('version: (dish.version || 0) + 1');
+
+      const posBridgeSource = fs.readFileSync(
+        path.resolve(__dirname, '../../costing/services/posBridge.ts'),
+        'utf-8'
+      );
+      expect(posBridgeSource).not.toContain('version: (dish.version || 0) + 1');
+    });
+  });
 });
 

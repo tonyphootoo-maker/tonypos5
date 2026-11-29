@@ -831,7 +831,18 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
         version: 1,
       };
       if (onSavePosCategory) {
-        await onSavePosCategory(newPosCat, true);
+        try {
+          await onSavePosCategory(newPosCat, true);
+        } catch (err) {
+          setCategoryError(
+            err instanceof Error
+              ? err.message
+              : isEn
+              ? 'Failed to save category'
+              : 'บันทึกหมวดหมู่ไม่สำเร็จ'
+          );
+          return;
+        }
       }
       if (trimmed && finalEn) {
         learnShopTranslation(trimmed, finalEn, { isManual: isManualEn });
@@ -923,10 +934,21 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
           nameEnManual: isManualEn,
           nameTh: trimmed,
           updatedAt: now,
-          version: (existingPosCat.version || 0) + 1,
+          version: existingPosCat.version || 1,
         };
         if (onSavePosCategory) {
-          await onSavePosCategory(updatedPosCat, false);
+          try {
+            await onSavePosCategory(updatedPosCat, false);
+          } catch (err) {
+            setEditCategoryError(
+              err instanceof Error
+                ? err.message
+                : isEn
+                ? 'Failed to save category changes'
+                : 'บันทึกการแก้ไขหมวดหมู่ไม่สำเร็จ'
+            );
+            return;
+          }
         }
 
         if (trimmed !== editingCategoryOldName) {

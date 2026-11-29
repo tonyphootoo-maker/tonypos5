@@ -51,8 +51,10 @@ import {
   saveImageDoc,
   getImageDoc,
   getCurrentUid,
+  updateSettings,
 } from '../data/db';
 import {
+  publishMenuToPublicStore,
   syncCompletedOnlineOrdersToPnl,
   updateOnlineOrderByOwner,
 } from '../data/onlineDb';
@@ -162,13 +164,18 @@ import {
   ExternalLink,
   Store,
   User,
+  UploadCloud,
+  Loader2,
+  FolderPlus,
 } from 'lucide-react';
 import { CENTRAL_RECIPE_BUTTON_LABELS } from '../costing/utils/centralRecipeNav';
 
 interface Props {
+  storeId?: string;
   settings: SettingsDoc;
   lang: Language;
   onlineOrders?: OnlineOrderDoc[];
+  onSettingsUpdated?: (newSettings: SettingsDoc) => void;
   onOpenFloorPlan?: () => void;
   onOpenOnlineOrdersPage?: () => void;
   onEditDish?: (dish: DishDoc, categoryId?: string | null) => void;
@@ -176,9 +183,11 @@ interface Props {
 }
 
 export const TablesPosPage: React.FC<Props> = ({
+  storeId,
   settings,
   lang,
   onlineOrders = [],
+  onSettingsUpdated,
   onOpenFloorPlan,
   onOpenOnlineOrdersPage,
   onEditDish,
@@ -210,6 +219,22 @@ export const TablesPosPage: React.FC<Props> = ({
   const [printingOnlineOrderAutoPrint, setPrintingOnlineOrderAutoPrint] = useState(false);
   const [completingOnlineOrderId, setCompletingOnlineOrderId] = useState<string | null>(null);
   const [onlineZoneError, setOnlineZoneError] = useState<string | null>(null);
+
+  // Storefront quick publish button state in POS top bar
+  const [isPublishingStorefront, setIsPublishingStorefront] = useState(false);
+  const [storefrontPublishToast, setStorefrontPublishToast] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const storefrontPublishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Unified Add Category modal state (connected to Costing / POS unified categories)
+  const [isPosAddCategoryModalOpen, setIsPosAddCategoryModalOpen] = useState(false);
+  const [newPosCategoryInput, setNewPosCategoryInput] = useState('');
+  const [newPosCategoryEnglishInput, setNewPosCategoryEnglishInput] = useState('');
+  const [posCategoryError, setPosCategoryError] = useState<string | null>(null);
+  const [isSavingPosCategory, setIsSavingPosCategory] = useState(false);
+  const posPrevAddCatThaiRef = useRef<string>('');
 
   // Active Order / Bill being created or edited
   const [activeBill, setActiveBill] = useState<BillDoc | null>(null);
@@ -1020,7 +1045,12 @@ export const TablesPosPage: React.FC<Props> = ({
       order: idx + 1,
     }));
 
-    setCategories(updated);
+    setCategories(
+      updated.map((cat) => ({
+        ...cat,
+        version: (cat.version || 0) + 1,
+      }))
+    );
     try {
       await saveCategoriesOrder(updated);
     } catch (err) {
@@ -1101,17 +1131,27 @@ export const TablesPosPage: React.FC<Props> = ({
     const [moved] = list.splice(sourceIdx, 1);
     list.splice(targetIdx, 0, moved);
 
-    const updatedDish: DishDoc = {
+    const baseVersion =
+      dishes.find((d) => d.id === selectedDishForOptions.id)?.version ||
+      selectedDishForOptions.version ||
+      1;
+    const nowIso = new Date().toISOString();
+    const updatedDishForSave: DishDoc = {
       ...selectedDishForOptions,
       variants: list,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
+      version: baseVersion,
+    };
+    const updatedDishOptimistic: DishDoc = {
+      ...updatedDishForSave,
+      version: baseVersion + 1,
     };
 
-    setSelectedDishForOptions(updatedDish);
-    setDishes((prev) => prev.map((d) => (d.id === updatedDish.id ? updatedDish : d)));
+    setSelectedDishForOptions(updatedDishOptimistic);
+    setDishes((prev) => prev.map((d) => (d.id === updatedDishOptimistic.id ? updatedDishOptimistic : d)));
 
     try {
-      await saveDocument('dishes', updatedDish, false);
+      await saveDocument('dishes', updatedDishForSave, false);
     } catch (err) {
       console.error('Save primary options order error:', err);
     }
@@ -1809,6 +1849,13 @@ export const TablesPosPage: React.FC<Props> = ({
           }) || (finalDescTh ? translateThaiDescriptionToEnglish(finalDescTh) : '');
       const finalDescEn = containsThaiCharacters(computedDescEn) ? '' : computedDescEn.trim();
 
+      const latestDishVersion = !isNew
+        ? Math.max(
+            editingDishInPos.version || 0,
+            dishes.find((d) => d.id === editingDishInPos.id)?.version || 0
+          ) || 1
+        : 1;
+
       const dishToSave: DishDoc = {
         ...editingDishInPos,
         id: editingDishInPos.id || `dish_${Date.now()}`,
@@ -1834,7 +1881,7 @@ export const TablesPosPage: React.FC<Props> = ({
         order: isNew ? dishes.length + 1 : editingDishInPos.order || dishes.length + 1,
         createdAt: editingDishInPos.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        version: isNew ? 1 : (editingDishInPos.version || 0) + 1,
+        version: latestDishVersion,
       };
       if (finalDescEn) dishToSave.description = finalDescEn;
       else delete dishToSave.description;
@@ -1847,8 +1894,12 @@ export const TablesPosPage: React.FC<Props> = ({
       }
 
       await saveDocument('dishes', dishToSave, isNew);
+      const savedDishState: DishDoc = {
+        ...dishToSave,
+        version: isNew ? 1 : latestDishVersion + 1,
+      };
       const savedCategoryDoc = categories.find((c) => c.id === dishToSave.categoryId);
-      syncLinkedCostMenuCategoryFromPos(dishToSave, savedCategoryDoc, costMenus).catch((err) =>
+      syncLinkedCostMenuCategoryFromPos(savedDishState, savedCategoryDoc, costMenus).catch((err) =>
         console.warn('Sync dish category to Costing warning:', err)
       );
       if (finalDishTh && dishToSave.name) {
@@ -1863,8 +1914,8 @@ export const TablesPosPage: React.FC<Props> = ({
       }
       setDishes((prev) =>
         isNew
-          ? [...prev, dishToSave].sort((a, b) => (a.order || 0) - (b.order || 0))
-          : prev.map((d) => (d.id === dishToSave.id ? dishToSave : d))
+          ? [...prev, savedDishState].sort((a, b) => (a.order || 0) - (b.order || 0))
+          : prev.map((d) => (d.id === savedDishState.id ? savedDishState : d))
       );
       if (posEditPreviewUrl && dishToSave.imageId) {
         loadedDishImageIdsRef.current.set(dishToSave.id, dishToSave.imageId);
@@ -1878,7 +1929,7 @@ export const TablesPosPage: React.FC<Props> = ({
         });
       }
       closePosDishModalCleanly();
-      return { ok: true, savedDish: dishToSave };
+      return { ok: true, savedDish: savedDishState };
     } catch (err) {
       console.error('POS save dish error:', err);
       setPosDishModalError(
@@ -1929,9 +1980,14 @@ export const TablesPosPage: React.FC<Props> = ({
       order: idx + 1,
     }));
 
-    setDishes(updatedWithOrder);
-
     const changedDishes = updatedWithOrder.filter((d) => prevOrderById.get(d.id) !== d.order);
+    const changedIdSet = new Set(changedDishes.map((d) => d.id));
+    setDishes(
+      updatedWithOrder.map((d) =>
+        changedIdSet.has(d.id) ? { ...d, version: (d.version || 0) + 1 } : d
+      )
+    );
+
     try {
       await saveDishesOrder(
         changedDishes.map((d) => ({
@@ -1946,6 +2002,7 @@ export const TablesPosPage: React.FC<Props> = ({
   };
 
   const moveDishToCategory = async (dishId: string, targetCategoryId: string) => {
+    const preMoveVersion = dishes.find((d) => d.id === dishId)?.version;
     const result = moveDishToCategoryList({
       dishes,
       dishId,
@@ -1977,12 +2034,157 @@ export const TablesPosPage: React.FC<Props> = ({
     }, 2600);
 
     try {
-      await saveDocument('dishes', movedDish, false);
+      await saveDocument(
+        'dishes',
+        {
+          ...movedDish,
+          version: preMoveVersion ?? Math.max(1, (movedDish.version || 1) - 1),
+        },
+        false
+      );
       syncLinkedCostMenuCategoryFromPos(movedDish, targetCat, costMenus).catch((err) =>
         console.warn('Sync moved dish category to Costing warning:', err)
       );
     } catch (err) {
       console.error('Move dish to category error:', err);
+    }
+  };
+
+  const showStorefrontPublishToast = (type: 'success' | 'error', text: string) => {
+    if (storefrontPublishTimerRef.current) clearTimeout(storefrontPublishTimerRef.current);
+    setStorefrontPublishToast({ type, text });
+    storefrontPublishTimerRef.current = setTimeout(() => {
+      setStorefrontPublishToast(null);
+    }, 3500);
+  };
+
+  const handlePublishStorefrontFromPos = async () => {
+    if (isPublishingStorefront) return;
+    setIsPublishingStorefront(true);
+    try {
+      const targetStoreId = storeId || getCurrentUid();
+      const pubRes = await publishMenuToPublicStore({
+        storeId: targetStoreId,
+        settings,
+        categories,
+        dishes,
+        optionGroups,
+        costMenus,
+      });
+
+      try {
+        await updateSettings(
+          {
+            onlineLastPublishedAt: pubRes.publishedAt,
+          },
+          settings.version
+        );
+        onSettingsUpdated?.({
+          ...settings,
+          onlineLastPublishedAt: pubRes.publishedAt,
+          version: settings.version + 1,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (settingsErr) {
+        console.warn('Non-fatal settings timestamp update warning after publish:', settingsErr);
+      }
+
+      showStorefrontPublishToast(
+        'success',
+        lang === 'th'
+          ? `เผยแพร่เมนูขึ้นเว็บสำเร็จ (${pubRes.dishCount} เมนู · รูปภาพ ${pubRes.imageCount} รูป)`
+          : `Published menu (${pubRes.dishCount} dishes · ${pubRes.imageCount} photos)`
+      );
+    } catch (err) {
+      showStorefrontPublishToast(
+        'error',
+        err instanceof Error
+          ? err.message
+          : lang === 'th'
+          ? 'เผยแพร่เมนูขึ้นเว็บไม่สำเร็จ'
+          : 'Failed to publish menu'
+      );
+    } finally {
+      setIsPublishingStorefront(false);
+    }
+  };
+
+  const handleOpenPosAddCategoryModal = () => {
+    posTranslationScheduler.cancelAll();
+    setNewPosCategoryInput('');
+    setNewPosCategoryEnglishInput('');
+    posPrevAddCatThaiRef.current = '';
+    setPosCategoryError(null);
+    setIsPosAddCategoryModalOpen(true);
+  };
+
+  const handleCreatePosCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingPosCategory) return;
+    posTranslationScheduler.flush('posAddCat');
+    const trimmed = newPosCategoryInput.trim();
+    if (!trimmed) {
+      setPosCategoryError(lang === 'th' ? 'กรุณากรอกชื่อหมวดหมู่' : 'Please enter a category name');
+      return;
+    }
+
+    const lower = trimmed.toLowerCase();
+    const duplicate = categories.some(
+      (c) =>
+        (c.nameTh && c.nameTh.trim().toLowerCase() === lower) ||
+        (c.name && c.name.trim().toLowerCase() === lower)
+    );
+    if (duplicate) {
+      setPosCategoryError(lang === 'th' ? 'มีหมวดหมู่นี้อยู่ในระบบแล้ว' : 'This category already exists');
+      return;
+    }
+
+    const trimmedEn = (newPosCategoryEnglishInput || '').trim();
+    const finalEn = trimmedEn || translateThaiToEnglish(trimmed) || trimmed;
+    const isManualEn = Boolean(trimmedEn) && !containsThaiCharacters(trimmedEn);
+    const maxOrder = categories.reduce((max, c) => Math.max(max, Number(c.order) || 0), 0);
+    const now = new Date().toISOString();
+    const newPosCat: CategoryDoc = {
+      id: `cat_${Date.now()}`,
+      name: finalEn,
+      nameEnManual: isManualEn,
+      nameTh: trimmed,
+      order: maxOrder + 1,
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+    };
+
+    setIsSavingPosCategory(true);
+    try {
+      await saveDocument('categories', newPosCat, true);
+      if (trimmed && finalEn) {
+        learnShopTranslation(trimmed, finalEn, { isManual: isManualEn });
+      }
+      setCategories((prev) =>
+        prev.some((c) => c.id === newPosCat.id)
+          ? prev
+          : [...prev, newPosCat].sort((a, b) => (a.order || 0) - (b.order || 0))
+      );
+      if (editingDishInPos) {
+        setEditingDishInPos((prev) => (prev ? { ...prev, categoryId: newPosCat.id } : prev));
+      } else {
+        setSelectedCategoryId(newPosCat.id);
+      }
+      setNewPosCategoryInput('');
+      setNewPosCategoryEnglishInput('');
+      setPosCategoryError(null);
+      setIsPosAddCategoryModalOpen(false);
+    } catch (err) {
+      setPosCategoryError(
+        err instanceof Error
+          ? err.message
+          : lang === 'th'
+          ? 'บันทึกหมวดหมู่ไม่สำเร็จ'
+          : 'Failed to save category'
+      );
+    } finally {
+      setIsSavingPosCategory(false);
     }
   };
 
@@ -2449,37 +2651,21 @@ export const TablesPosPage: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Customer Directory & Floor Plan Studio quick buttons */}
+          {/* Publish Menu to Public Storefront Quick Button (replaces Floor Plan / Customers moved to Hamburger Menu) */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setCustomerModalInitialOpenForm(false);
-                setCustomerModalInitialQuery('');
-                setCustomerModalEditTarget(null);
-                setCustomerSelectionCallbackMode(false);
-                setIsCustomerModalOpen(true);
-              }}
-              className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-orange-50 text-orange-800 border border-orange-200 hover:bg-orange-100 shadow-[0_2px_0_#fed7aa] cursor-pointer flex items-center gap-1.5 active:translate-y-[1px]"
+              onClick={handlePublishStorefrontFromPos}
+              disabled={isPublishingStorefront}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap disabled:opacity-60"
             >
-              <Users className="w-3.5 h-3.5 text-orange-600" />
-              <span>{lang === 'th' ? 'ฐานข้อมูลลูกค้า' : 'Customers'}</span>
-              {customers.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-white text-orange-700 border border-orange-200 text-[10px] leading-none font-black tabular-nums">
-                  {customers.length}
-                </span>
+              {isPublishingStorefront ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <UploadCloud className="w-3.5 h-3.5 shrink-0" />
               )}
+              <span>{lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}</span>
             </button>
-            {onOpenFloorPlan && (
-              <button
-                type="button"
-                onClick={onOpenFloorPlan}
-                className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 shadow-[0_2px_0_#fde68a] cursor-pointer flex items-center gap-1.5 active:translate-y-[1px]"
-              >
-                <Layers className="w-3.5 h-3.5 text-orange-600" />
-                <span>{t.nav.floorPlan}</span>
-              </button>
-            )}
           </div>
         </div>
       )}
@@ -3961,7 +4147,42 @@ export const TablesPosPage: React.FC<Props> = ({
             </button>
           );
         })}
+
+        {/* Unified + Add Category Button (Connected directly with Costing Food Cost / Menu categories) */}
+        <button
+          type="button"
+          onClick={handleOpenPosAddCategoryModal}
+          className="h-12 px-3.5 rounded-xl flex items-center gap-1.5 font-extrabold text-xs cursor-pointer transition-all shrink-0 active:translate-y-[1px] bg-orange-50 hover:bg-orange-100 text-orange-800 border border-dashed border-orange-300 shadow-[0_2px_0_#fed7aa]"
+          title={
+            lang === 'th'
+              ? 'เพิ่มหมวดหมู่ใหม่ (เชื่อมกับหน้าต้นทุนอาหาร / เมนู โดยอัตโนมัติ)'
+              : 'Add new category (unified with Food Cost / Menu)'
+          }
+        >
+          <FolderPlus className="w-4 h-4 text-orange-600 shrink-0" />
+          <span className="whitespace-nowrap">
+            {lang === 'th' ? '+ เพิ่มหมวดหมู่' : '+ Add Category'}
+          </span>
+        </button>
       </div>
+
+      {/* Storefront Publish Confirmation Toast */}
+      {storefrontPublishToast && (
+        <div
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[76] px-4 py-2 rounded-2xl text-white text-xs font-extrabold shadow-lg flex items-center gap-1.5 pointer-events-none ${
+            storefrontPublishToast.type === 'success'
+              ? 'bg-emerald-600 shadow-emerald-600/25'
+              : 'bg-rose-600 shadow-rose-600/25'
+          }`}
+        >
+          {storefrontPublishToast.type === 'success' ? (
+            <Check className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          )}
+          <span>{storefrontPublishToast.text}</span>
+        </div>
+      )}
 
       {/* Cross-Category Dish Move Confirmation Toast */}
       {dishMoveNotice && (
@@ -5762,6 +5983,168 @@ export const TablesPosPage: React.FC<Props> = ({
           }
         }}
       />
+
+      {/* Unified Add Category Modal (Shares unified categories collection with Food Cost / Menu) */}
+      {isPosAddCategoryModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-sm">
+          <div className="modal-panel bg-[#FFFDF9] rounded-3xl max-w-md w-full shadow-2xl border border-[#EAE4D9] text-[#1C1917]">
+            <div className="modal-header flex items-center justify-between border-b border-[#EAE4D9]">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-[#F27D26]/10 text-[#F27D26] flex items-center justify-center font-bold">
+                  <FolderPlus className="w-4 h-4" />
+                </span>
+                <h3 className="font-bold text-[#1C1917] text-base">
+                  {lang === 'th' ? 'เพิ่มหมวดหมู่อาหารใหม่' : 'Add New Food Category'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPosAddCategoryModalOpen(false);
+                  setPosCategoryError(null);
+                  setNewPosCategoryInput('');
+                  setNewPosCategoryEnglishInput('');
+                }}
+                className="p-1 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreatePosCategory} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="modal-body space-y-4">
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-stone-700 mb-1.5 font-semibold">
+                      {lang === 'th' ? 'ชื่อหมวดหมู่ใหม่ (ไทย)' : 'New Category Name (Thai)'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      placeholder={
+                        lang === 'th'
+                          ? 'เช่น ของหวาน, เครื่องดื่ม, กับแกล้ม, สเต็ก'
+                          : 'e.g. Desserts, Beverages, Steaks'
+                      }
+                      value={newPosCategoryInput}
+                      onChange={(e) => {
+                        const nextTh = e.target.value;
+                        setNewPosCategoryInput(nextTh);
+                        if (posCategoryError) setPosCategoryError(null);
+                        posTranslationScheduler.schedule('posAddCat', () => {
+                          setNewPosCategoryEnglishInput((currEn) => {
+                            const nextEn = computeAutoEnglishName({
+                              previousThai: posPrevAddCatThaiRef.current,
+                              nextThai: nextTh,
+                              currentEnglish: currEn,
+                            });
+                            posPrevAddCatThaiRef.current = nextTh;
+                            return nextEn;
+                          });
+                        });
+                      }}
+                      onBlur={() => posTranslationScheduler.flush('posAddCat')}
+                      className="w-full p-2.5 bg-white border border-[#D6CEBE] rounded-xl text-stone-900 focus:outline-none focus:border-[#F27D26] font-medium text-xs"
+                    />
+                    {posCategoryError && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-semibold">
+                        {posCategoryError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-stone-700 font-semibold">
+                        {lang === 'th'
+                          ? 'ชื่อหมวดหมู่ภาษาอังกฤษ (แปลอัตโนมัติ)'
+                          : 'Category Name (English — Auto-translated)'}
+                      </label>
+                      {needsEnglishReview(newPosCategoryInput, newPosCategoryEnglishInput) && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>{lang === 'th' ? 'รอตรวจสอบ EN' : 'Needs EN'}</span>
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      placeholder={
+                        lang === 'th'
+                          ? 'ชื่อหมวดหมู่ภาษาอังกฤษที่แปลอัตโนมัติ'
+                          : 'Auto-translated category name'
+                      }
+                      value={newPosCategoryEnglishInput}
+                      onChange={(e) => {
+                        posTranslationScheduler.cancel('posAddCat');
+                        setNewPosCategoryEnglishInput(e.target.value);
+                      }}
+                      className="w-full p-2.5 bg-amber-50/40 border border-[#D6CEBE] rounded-xl text-stone-800 focus:outline-none focus:border-[#F27D26] font-medium text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Quick Suggestions Chips */}
+                <div>
+                  <span className="text-[10px] text-stone-500 font-semibold block mb-1.5">
+                    {lang === 'th' ? 'หรือเลือกจากหมวดหมู่แนะนำ:' : 'Or choose from suggested categories:'}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      'ของหวานและไอศกรีม',
+                      'เครื่องดื่มและกาแฟ',
+                      'สเต็กและจานร้อน',
+                      'ยำและส้มตำ',
+                      'ของทานเล่น/กับแกล้ม',
+                      'อาหารจานด่วน',
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setNewPosCategoryInput(preset);
+                          setNewPosCategoryEnglishInput(translateThaiToEnglish(preset));
+                          if (posCategoryError) setPosCategoryError(null);
+                        }}
+                        className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg text-[11px] text-stone-700 font-medium transition-colors cursor-pointer"
+                      >
+                        + {getLocalizedText(lang, preset)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-footer bg-[#FFFDF9] flex justify-end gap-2.5 border-t border-[#EAE4D9]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPosAddCategoryModalOpen(false);
+                    setPosCategoryError(null);
+                    setNewPosCategoryInput('');
+                    setNewPosCategoryEnglishInput('');
+                  }}
+                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 rounded-xl text-stone-700 font-semibold cursor-pointer"
+                >
+                  {lang === 'th' ? 'ยกเลิก' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPosCategory}
+                  className="px-5 py-2 bg-[#F27D26] hover:bg-[#d96817] text-white font-bold rounded-xl shadow-md shadow-[#F27D26]/20 cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingPosCategory
+                    ? t.common.loading
+                    : lang === 'th'
+                    ? 'บันทึกหมวดหมู่'
+                    : 'Save Category'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Customer Directory & Add/Edit Modal */}
       {isCustomerModalOpen && (
