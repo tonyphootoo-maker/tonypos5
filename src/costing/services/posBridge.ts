@@ -33,6 +33,18 @@ import {
 
 export { resolveCostVariantLabel, resolveCostVariantDisplayNames };
 
+export function resolveSyncedPosDishImageId(
+  costMenuImageId: string | undefined,
+  existingDishImageId: string | undefined
+): string | undefined {
+  if (typeof costMenuImageId === 'string') {
+    const trimmed = costMenuImageId.trim();
+    return trimmed || undefined;
+  }
+  const existingTrimmed = (existingDishImageId || '').trim();
+  return existingTrimmed || undefined;
+}
+
 function mapUnitToPosPurchaseUnit(unit: string): {
   purchaseUnit: string;
   baseUnit: 'g' | 'ml' | 'piece';
@@ -431,6 +443,8 @@ async function syncSingleMenuWithContext(
     ? resolveBilingualDescriptionFields(existingDish?.description, existingDish?.descriptionTh)
     : resolveBilingualDescriptionFields(costMenu.description, costMenu.descriptionTh);
 
+  const resolvedImageId = resolveSyncedPosDishImageId(costMenu.imageId, existingDish?.imageId);
+
   const dishDoc: DishDoc = {
     id: existingDish ? existingDish.id : targetDishId,
     name: existingDish?.nameEnManual
@@ -446,7 +460,7 @@ async function syncSingleMenuWithContext(
         : existingDish?.categoryId && isPosOwnedCategory({ id: existingDish.categoryId })
         ? existingDish.categoryId
         : resolvedFallbackCategoryId,
-    ...(existingDish?.imageId ? { imageId: existingDish.imageId } : {}),
+    ...(resolvedImageId ? { imageId: resolvedImageId } : {}),
     costMenuId: costMenu.id,
     ...(syncedDesc.description ? { description: syncedDesc.description } : {}),
     ...(syncedDesc.descriptionTh ? { descriptionTh: syncedDesc.descriptionTh } : {}),
@@ -521,11 +535,13 @@ export async function propagateCostMenuDescriptionToPos(costMenu: CostMenuItem):
     const nextDescTh = resolvedDesc.descriptionTh || '';
     const nextManual = Boolean(costMenu.descriptionEnManual && nextDesc);
     const nextCategoryId = matchedCat ? matchedCat.id : dish.categoryId;
+    const nextImageId = resolveSyncedPosDishImageId(costMenu.imageId, dish.imageId);
     if (
       (dish.description || '') === nextDesc &&
       (dish.descriptionTh || '') === nextDescTh &&
       Boolean(dish.descriptionEnManual) === nextManual &&
-      dish.categoryId === nextCategoryId
+      dish.categoryId === nextCategoryId &&
+      (dish.imageId || undefined) === nextImageId
     ) {
       continue;
     }
@@ -536,6 +552,8 @@ export async function propagateCostMenuDescriptionToPos(costMenu: CostMenuItem):
       updatedAt: now,
       version: (dish.version || 0) + 1,
     };
+    if (nextImageId) updatedDish.imageId = nextImageId;
+    else delete updatedDish.imageId;
     if (nextDesc) updatedDish.description = nextDesc;
     else delete updatedDish.description;
     if (nextDescTh) updatedDish.descriptionTh = nextDescTh;

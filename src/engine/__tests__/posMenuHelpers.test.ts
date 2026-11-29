@@ -13,6 +13,7 @@ import {
   buildInitialOptionSelections,
   findMissingRequiredOptionGroups,
 } from '../posMenuHelpers';
+import { resolveSyncedPosDishImageId } from '../../costing/services/posBridge';
 import { CategoryDoc, DishDoc, OptionChoice } from '../../types';
 
 const makeCategory = (
@@ -257,6 +258,30 @@ describe('posMenuHelpers', () => {
       // Main menu grid dish cards no longer display heart favorite buttons; favorite action lives inside the dish modal
       expect(source).not.toContain('handleToggleFavoriteDish(dish.id)');
       expect(source).toContain('handleSaveCurrentDishFavorite');
+    });
+  });
+
+  describe('Costing menu dish photo upload & POS sync resolution', () => {
+    it('prefers explicit Costing imageId, clears removed imageId, and preserves legacy POS imageId when undefined', () => {
+      // Uploaded in Costing
+      expect(resolveSyncedPosDishImageId('img_new', undefined)).toBe('img_new');
+      expect(resolveSyncedPosDishImageId('img_new', 'img_old')).toBe('img_new');
+      // Explicitly deleted in Costing -> clears POS imageId
+      expect(resolveSyncedPosDishImageId('', 'img_old')).toBeUndefined();
+      // Never set/touched in Costing -> preserves legacy POS photo
+      expect(resolveSyncedPosDishImageId(undefined, 'img_pos_legacy')).toBe('img_pos_legacy');
+      // Neither has photo
+      expect(resolveSyncedPosDishImageId(undefined, undefined)).toBeUndefined();
+    });
+
+    it('wires dish photo upload and preview directly inside FoodCostView add/edit menu modal', () => {
+      const foodCostPath = path.resolve(__dirname, '../../costing/components/FoodCostView.tsx');
+      const source = fs.readFileSync(foodCostPath, 'utf-8');
+      expect(source).toContain('handleMenuPhotoUpload');
+      expect(source).toContain('compressImage');
+      expect(source).toContain('saveImageDoc');
+      expect(source).toContain('getImageDoc');
+      expect(source).toContain('menuImagesMap');
     });
   });
 });

@@ -56,6 +56,7 @@ import { upsertDailySalesRecord, normalizeUpsertChannelId } from './engine/calcu
 import { formatPeriodCalculationLabel, normalizeToMonthly } from '../engine/calculations';
 import {
   syncAllCostingToPOS,
+  syncCostingMenuToPOS,
   propagateCostMenuDescriptionToPos,
 } from './services/posBridge';
 import { AppIconService } from './services/appIconService';
@@ -627,6 +628,7 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
   }, []);
 
   const handleSaveMenu = (menu: MenuItem) => {
+    const isBrandNewMenu = !menus.some((m) => m.id === menu.id);
     pendingMenuSyncUntilRef.current = Date.now() + 1500;
     setMenus((prev) => {
       const exists = prev.some((m) => m.id === menu.id);
@@ -642,9 +644,15 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
       menuSingleSaveTimersRef.current.delete(menu.id);
       pendingMenuSyncUntilRef.current = Date.now() + 1200;
       FirebaseSyncService.saveUserDoc(user.uid, COST_COLLECTIONS.MENUS, menu.id, menu);
-      propagateCostMenuDescriptionToPos(menu).catch((err) => {
-        console.warn('Propagate menu description to POS warning:', err);
-      });
+      if (isBrandNewMenu) {
+        syncCostingMenuToPOS(menu, ingredients, sauces).catch((err) => {
+          console.warn('Auto-sync new menu to POS warning:', err);
+        });
+      } else {
+        propagateCostMenuDescriptionToPos(menu).catch((err) => {
+          console.warn('Propagate menu description & photo to POS warning:', err);
+        });
+      }
     }, 250);
     menuSingleSaveTimersRef.current.set(menu.id, timer);
   };

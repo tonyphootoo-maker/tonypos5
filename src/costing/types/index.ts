@@ -238,6 +238,7 @@ export interface MenuItem {
   isOutOfStock?: boolean;
   availableChannels?: string[];
   displayOrder?: number;
+  imageId?: string;
   variants: MenuVariant[];
   thaiName?: string;
   englishName?: string;

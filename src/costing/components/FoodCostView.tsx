@@ -22,6 +22,8 @@ import {
   Trash2,
   GripVertical,
   BookOpen,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 import {
   CENTRAL_RECIPE_BUTTON_LABELS,
@@ -80,7 +82,9 @@ import {
   loadCustomPurchaseUnits,
   mergeUniqueUnits,
 } from '../utils/customUnits';
-import { CategoryDoc } from '../../types';
+import { CategoryDoc, DishDoc } from '../../types';
+import { saveImageDoc, getImageDoc, fetchCollection } from '../../data/db';
+import { compressImage } from '../../utils/imageCompressor';
 import {
   filterPosOwnedCategories,
   getPosCategoryLabel,
@@ -594,9 +598,46 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
     breakdown: RecipeCostBreakdown;
   } | null>(null);
 
-  // Edit Menu Modal
+  // Edit Menu Modal & Dish Photo Management
   const [isMenuModalOpen, setIsMenuModalOpen] = useState(false);
   const [editingMenu, setEditingMenu] = useState<Partial<MenuItem> | null>(null);
+  const [menuImagesMap, setMenuImagesMap] = useState<Map<string, string>>(new Map());
+  const loadedMenuImageIdsRef = React.useRef<Map<string, string>>(new Map());
+  const editingMenuTargetIdRef = React.useRef<string | null>(null);
+  const [editingMenuPreviewUrl, setEditingMenuPreviewUrl] = useState<string | null>(null);
+  const [editingMenuImageSizeKb, setEditingMenuImageSizeKb] = useState<number | null>(null);
+  const [isUploadingMenuImage, setIsUploadingMenuImage] = useState(false);
+  const [menuImageUploadError, setMenuImageUploadError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    menus.forEach((m) => {
+      if (m.imageId) {
+        if (loadedMenuImageIdsRef.current.get(m.id) !== m.imageId) {
+          loadedMenuImageIdsRef.current.set(m.id, m.imageId);
+          getImageDoc(m.imageId)
+            .then((imgDoc) => {
+              if (cancelled) return;
+              if (imgDoc?.dataUrl) {
+                setMenuImagesMap((prev) => new Map(prev).set(m.id, imgDoc.dataUrl));
+              }
+            })
+            .catch(() => {});
+        }
+      } else if (loadedMenuImageIdsRef.current.has(m.id)) {
+        loadedMenuImageIdsRef.current.delete(m.id);
+        setMenuImagesMap((prev) => {
+          if (!prev.has(m.id)) return prev;
+          const next = new Map(prev);
+          next.delete(m.id);
+          return next;
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [menus]);
 
   // Suggested Price custom sliders inside modal
   const [customTargetFcPercent, setCustomTargetFcPercent] = useState<number>(
@@ -1244,6 +1285,11 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+    editingMenuTargetIdRef.current = newMenu.id || null;
+    setEditingMenuPreviewUrl(null);
+    setEditingMenuImageSizeKb(null);
+    setMenuImageUploadError(null);
+    setIsUploadingMenuImage(false);
     setEditingMenu(newMenu);
     setIsMenuModalOpen(true);
   };
@@ -1282,13 +1328,103 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
     cloned.descriptionTh = resolvedDesc.descriptionTh;
     cloned.descriptionEnManual = hasManualEnDesc;
     prevMenuDescThaiRef.current = resolvedDesc.descriptionTh;
+
+    editingMenuTargetIdRef.current = menu.id;
+    const cachedUrl = menuImagesMap.get(menu.id) || null;
+    setEditingMenuPreviewUrl(cachedUrl);
+    setEditingMenuImageSizeKb(null);
+    setMenuImageUploadError(null);
+    setIsUploadingMenuImage(false);
     setEditingMenu(cloned);
     setIsMenuModalOpen(true);
+
+    if (cloned.imageId) {
+      if (!cachedUrl) {
+        getImageDoc(cloned.imageId)
+          .then((imgDoc) => {
+            if (editingMenuTargetIdRef.current !== menu.id || !imgDoc?.dataUrl) return;
+            setEditingMenuPreviewUrl(imgDoc.dataUrl);
+            if (imgDoc.sizeBytes) {
+              setEditingMenuImageSizeKb(Math.max(1, Math.round(imgDoc.sizeBytes / 1024)));
+            }
+            setMenuImagesMap((prev) => new Map(prev).set(menu.id, imgDoc.dataUrl));
+          })
+          .catch(() => {});
+      }
+    } else if (cloned.imageId === undefined) {
+      // Fallback: if the photo was previously set on the linked POS DishDoc, load it cleanly here
+      fetchCollection<DishDoc>('dishes')
+        .then((posDishes) => {
+          if (editingMenuTargetIdRef.current !== menu.id) return;
+          const cleanId = `cost_dish_${menu.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+          const mTh = thName.trim().toLowerCase();
+          const mEn = (cloned.englishName || '').trim().toLowerCase();
+          const matchedDish = posDishes.find(
+            (d) =>
+              d.costMenuId === menu.id ||
+              d.id === cleanId ||
+              (mTh && (d.nameTh || '').trim().toLowerCase() === mTh) ||
+              (mEn && d.name.trim().toLowerCase() === mEn)
+          );
+          if (!matchedDish?.imageId) return;
+          const inheritedImageId = matchedDish.imageId;
+          getImageDoc(inheritedImageId)
+            .then((imgDoc) => {
+              if (editingMenuTargetIdRef.current !== menu.id || !imgDoc?.dataUrl) return;
+              setEditingMenu((prev) =>
+                prev && prev.id === menu.id && prev.imageId === undefined
+                  ? { ...prev, imageId: inheritedImageId }
+                  : prev
+              );
+              setEditingMenuPreviewUrl(imgDoc.dataUrl);
+              if (imgDoc.sizeBytes) {
+                setEditingMenuImageSizeKb(Math.max(1, Math.round(imgDoc.sizeBytes / 1024)));
+              }
+              loadedMenuImageIdsRef.current.set(menu.id, inheritedImageId);
+              setMenuImagesMap((prev) => new Map(prev).set(menu.id, imgDoc.dataUrl));
+            })
+            .catch(() => {});
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleMenuPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file || !editingMenu) return;
+    const targetMenuId = editingMenu.id;
+
+    setIsUploadingMenuImage(true);
+    setMenuImageUploadError(null);
+    try {
+      const { dataUrl, sizeBytes } = await compressImage(file);
+      const imageId = `img_${Date.now()}`;
+      await saveImageDoc(imageId, dataUrl, sizeBytes);
+
+      setEditingMenu((prev) => (prev ? { ...prev, imageId } : prev));
+      setEditingMenuPreviewUrl(dataUrl);
+      setEditingMenuImageSizeKb(Math.max(1, Math.round(sizeBytes / 1024)));
+      if (targetMenuId) {
+        loadedMenuImageIdsRef.current.set(targetMenuId, imageId);
+        setMenuImagesMap((prev) => new Map(prev).set(targetMenuId, dataUrl));
+      }
+    } catch (err) {
+      console.error('Costing menu image compression/upload error:', err);
+      setMenuImageUploadError(
+        isEn
+          ? 'Failed to upload image. Please try another file.'
+          : 'อัปโหลดรูปภาพไม่สำเร็จ กรุณาลองไฟล์อื่น'
+      );
+    } finally {
+      setIsUploadingMenuImage(false);
+      input.value = '';
+    }
   };
 
   const handleSaveMenuModal = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingMenu || !editingMenu.name) return;
+    if (!editingMenu || !editingMenu.name || isUploadingMenuImage) return;
     translationScheduler.cancelAll();
 
     const trimmedTh = editingMenu.name.trim();
@@ -1331,6 +1467,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       isOutOfStock: editingMenu.isOutOfStock,
       category: editingMenu.category || defaultFallbackCat,
       displayOrder: editingMenu.displayOrder || 1,
+      ...(typeof editingMenu.imageId === 'string' ? { imageId: editingMenu.imageId } : {}),
       variants: editingMenu.variants || [],
       active: editingMenu.active !== undefined ? editingMenu.active : true,
       ...(finalDescEn ? { description: finalDescEn } : {}),
@@ -1339,6 +1476,19 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       createdAt: editingMenu.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+
+    if (finalMenu.imageId && editingMenuPreviewUrl) {
+      loadedMenuImageIdsRef.current.set(finalMenu.id, finalMenu.imageId);
+      setMenuImagesMap((prev) => new Map(prev).set(finalMenu.id, editingMenuPreviewUrl));
+    } else if (finalMenu.imageId === '') {
+      loadedMenuImageIdsRef.current.delete(finalMenu.id);
+      setMenuImagesMap((prev) => {
+        if (!prev.has(finalMenu.id)) return prev;
+        const next = new Map(prev);
+        next.delete(finalMenu.id);
+        return next;
+      });
+    }
 
     onSaveMenu(finalMenu);
     if (trimmedTh && trimmedEn) {
@@ -2603,12 +2753,20 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                         onClick={() => setSelectedMenuId(isSelected ? null : menu.id)}
                         className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
                       >
-                        <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
+                        <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border overflow-hidden ${
                           isSelected
                             ? 'bg-[#F27D26]/15 border-[#F27D26]/40 text-[#F27D26]'
                             : 'bg-stone-100 border-stone-200 text-stone-600'
                         }`}>
-                          <UtensilsCrossed className="w-4 h-4" />
+                          {menuImagesMap.get(menu.id) ? (
+                            <img
+                              src={menuImagesMap.get(menu.id)}
+                              alt={primaryMenuTitle}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <UtensilsCrossed className="w-4 h-4" />
+                          )}
                         </span>
                         <div className="min-w-0 flex items-center gap-2 flex-wrap">
                           <span
@@ -3358,6 +3516,98 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
 
             <form onSubmit={handleSaveMenuModal} className="flex flex-col flex-1 min-h-0 text-xs">
               <div className="modal-body space-y-4">
+              {/* Dish Food Photo (Synced directly to POS & Customer Storefront) */}
+              <div className="p-3 bg-stone-50 border border-[#EAE4D9] rounded-2xl">
+                <div className="text-stone-700 font-bold text-xs mb-2">
+                  {isEn
+                    ? 'Dish Photo (Synced to POS & Online Store)'
+                    : 'รูปภาพเมนูอาหาร (แสดงบน POS หน้าร้านและหน้าร้านออนไลน์)'}
+                </div>
+                <div className="flex items-center gap-3.5">
+                  <div className="w-20 h-20 rounded-xl bg-white border border-[#D6CEBE] overflow-hidden shrink-0 flex items-center justify-center">
+                    {isUploadingMenuImage ? (
+                      <div className="flex flex-col items-center justify-center text-[#F27D26] gap-1">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      </div>
+                    ) : editingMenuPreviewUrl ? (
+                      <img
+                        src={editingMenuPreviewUrl}
+                        alt={editingMenu.name || 'Menu preview'}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center text-stone-300 gap-1">
+                        <UtensilsCrossed className="w-6 h-6" />
+                        <span className="text-[9px] font-bold text-stone-400">
+                          {isEn ? 'No Photo' : 'ไม่มีรูป'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="px-3 py-1.5 bg-white hover:bg-orange-50 text-stone-800 rounded-xl text-xs font-bold border border-[#D6CEBE] cursor-pointer flex items-center gap-1.5 shadow-2xs">
+                        <Upload className="w-3.5 h-3.5 text-[#F27D26]" />
+                        <span>
+                          {isUploadingMenuImage
+                            ? isEn
+                              ? 'Compressing...'
+                              : 'กำลังบีบอัดรูป...'
+                            : editingMenu.imageId || editingMenuPreviewUrl
+                            ? isEn
+                              ? 'Change Photo'
+                              : 'เปลี่ยนรูปภาพ'
+                            : isEn
+                            ? 'Upload Photo'
+                            : 'อัปโหลดรูปอาหาร'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleMenuPhotoUpload}
+                          className="hidden"
+                        />
+                      </label>
+
+                      {(editingMenu.imageId || editingMenuPreviewUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMenu((prev) => (prev ? { ...prev, imageId: '' } : prev));
+                            setEditingMenuPreviewUrl(null);
+                            setEditingMenuImageSizeKb(null);
+                            setMenuImageUploadError(null);
+                          }}
+                          className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{isEn ? 'Remove Photo' : 'ลบรูปภาพ'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {menuImageUploadError ? (
+                      <p className="text-[11px] font-bold text-rose-600">{menuImageUploadError}</p>
+                    ) : editingMenu.imageId || editingMenuPreviewUrl ? (
+                      <p className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {isEn ? 'Photo ready for POS' : 'โหลดรูปภาพพร้อมแสดงบน POS แล้ว'}
+                          {editingMenuImageSizeKb ? ` (${editingMenuImageSizeKb} KB)` : ''}
+                        </span>
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-stone-400">
+                        {isEn
+                          ? 'Supports JPG/PNG (auto-compressed under 150KB)'
+                          : 'รองรับ JPG/PNG ระบบบีบอัดขนาดให้อัตโนมัติ'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div className="space-y-3">
                 <div>
                   <label className="block text-stone-700 mb-1.5 font-bold text-sm">
@@ -3651,9 +3901,16 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#F27D26] hover:bg-[#d96817] text-white font-bold rounded-xl shadow-lg shadow-[#F27D26]/20 cursor-pointer"
+                  disabled={isUploadingMenuImage}
+                  className="px-5 py-2 bg-[#F27D26] hover:bg-[#d96817] disabled:opacity-60 text-white font-bold rounded-xl shadow-lg shadow-[#F27D26]/20 cursor-pointer"
                 >
-                  {isEn ? 'Save Menu' : 'บันทึกเมนู'}
+                  {isUploadingMenuImage
+                    ? isEn
+                      ? 'Uploading...'
+                      : 'กำลังอัปโหลด...'
+                    : isEn
+                    ? 'Save Menu'
+                    : 'บันทึกเมนู'}
                 </button>
               </div>
             </form>
