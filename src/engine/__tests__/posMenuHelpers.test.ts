@@ -331,6 +331,42 @@ describe('posMenuHelpers', () => {
       );
       expect(posBridgeSource).not.toContain('version: (dish.version || 0) + 1');
     });
+
+    it('supports 0.5s hold-to-edit category modal directly on POS category bar', () => {
+      const posSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
+        'utf-8'
+      );
+      expect(posSource).toContain('startCategoryEditHoldTimer');
+      expect(posSource).toContain('handleOpenPosEditCategoryModal');
+      expect(posSource).toContain('handleSavePosEditCategory');
+      expect(posSource).toContain('handleConfirmDeletePosCategory');
+      expect(posSource).toContain('syncCostMenusOnPosCategoryChange');
+    });
+
+    it('uses saveDocumentAuto for dish and category admin saves to prevent stale VERSION_CONFLICT', () => {
+      const dbSource = fs.readFileSync(path.resolve(__dirname, '../../data/db.ts'), 'utf-8');
+      expect(dbSource).toContain('export async function saveDocumentAuto');
+
+      const posSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
+        'utf-8'
+      );
+      expect(posSource).toContain("saveDocumentAuto('dishes', dishToSave, isNew)");
+      expect(posSource).toContain("saveDocumentAuto('categories', updatedPosCat, false)");
+
+      const menuPageSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/MenuFoodCostPage.tsx'),
+        'utf-8'
+      );
+      expect(menuPageSource).toContain("saveDocumentAuto('dishes', dishToSave, isNew)");
+
+      const posBridgeSource = fs.readFileSync(
+        path.resolve(__dirname, '../../costing/services/posBridge.ts'),
+        'utf-8'
+      );
+      expect(posBridgeSource).toContain("saveDocumentAuto('dishes',");
+    });
   });
 });
 

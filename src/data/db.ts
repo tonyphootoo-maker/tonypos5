@@ -659,6 +659,60 @@ export async function saveDocument<T extends { id: string; version: number }>(
   }
 }
 
+/**
+ * Saves an admin/menu document safely to Cloud Firestore by advancing from the
+ * authoritative server version inside a transaction. Prevents false VERSION_CONFLICT
+ * errors caused by local cache lag, background POS/Costing syncs, or missing version fields.
+ */
+export async function saveDocumentAuto<T extends { id: string; version: number }>(
+  collectionName: string,
+  docData: T,
+  isNew: boolean
+): Promise<T> {
+  const path = `${getColPath(collectionName)}/${docData.id}`;
+  const docRef = doc(db, path);
+
+  try {
+    if (isNew) {
+      const newDoc = stripUndefined({
+        ...docData,
+        ...createMetadata(0),
+      }) as T;
+      await setDoc(docRef, newDoc);
+      return newDoc;
+    }
+
+    return await runTransaction(db, async (txn) => {
+      const snap = await txn.get(docRef);
+      if (!snap.exists()) {
+        const created = stripUndefined({
+          ...docData,
+          ...createMetadata(0),
+        }) as T;
+        txn.set(docRef, created);
+        return created;
+      }
+
+      const serverData = snap.data() as Record<string, unknown>;
+      const serverVersion = typeof serverData.version === 'number' ? serverData.version : 0;
+      const preservedCreatedAt =
+        typeof serverData.createdAt === 'string' && serverData.createdAt
+          ? serverData.createdAt
+          : (docData as { createdAt?: string }).createdAt || new Date().toISOString();
+
+      const updatedDoc = stripUndefined({
+        ...docData,
+        createdAt: preservedCreatedAt,
+        ...updateMetadata(serverVersion),
+      }) as T;
+      txn.set(docRef, updatedDoc);
+      return updatedDoc;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function deleteDocument(collectionName: string, docId: string): Promise<void> {
   const path = `${getColPath(collectionName)}/${docId}`;
   const docRef = doc(db, path);

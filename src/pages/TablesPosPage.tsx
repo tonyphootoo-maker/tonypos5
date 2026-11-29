@@ -47,6 +47,7 @@ import {
   saveBillsOrder,
   saveDishesOrder,
   saveDocument,
+  saveDocumentAuto,
   deleteDocument,
   saveImageDoc,
   getImageDoc,
@@ -105,6 +106,7 @@ import {
   importCostingVariantToDishVariant,
   importCostingIngredientAsDishVariant,
   syncLinkedCostMenuCategoryFromPos,
+  syncCostMenusOnPosCategoryChange,
 } from '../costing/services/posBridge';
 import {
   calculateSpreadsheetRowMetrics,
@@ -235,6 +237,16 @@ export const TablesPosPage: React.FC<Props> = ({
   const [posCategoryError, setPosCategoryError] = useState<string | null>(null);
   const [isSavingPosCategory, setIsSavingPosCategory] = useState(false);
   const posPrevAddCatThaiRef = useRef<string>('');
+
+  // Unified Edit/Delete Category modal state (Hold 0.5s on category card at POS)
+  const [editingPosCategory, setEditingPosCategory] = useState<CategoryDoc | null>(null);
+  const [editPosCategoryThaiInput, setEditPosCategoryThaiInput] = useState('');
+  const [editPosCategoryEnglishInput, setEditPosCategoryEnglishInput] = useState('');
+  const [posEditCategoryError, setPosEditCategoryError] = useState<string | null>(null);
+  const [isSavingPosEditCategory, setIsSavingPosEditCategory] = useState(false);
+  const [pendingDeletePosCategory, setPendingDeletePosCategory] = useState<CategoryDoc | null>(null);
+  const [isDeletingPosCategory, setIsDeletingPosCategory] = useState(false);
+  const posPrevEditCatThaiRef = useRef<string>('');
 
   // Active Order / Bill being created or edited
   const [activeBill, setActiveBill] = useState<BillDoc | null>(null);
@@ -428,6 +440,12 @@ export const TablesPosPage: React.FC<Props> = ({
     startY: number;
   } | null>(null);
   const suppressCatClickRef = useRef<boolean>(false);
+  const catEditHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const catEditHoldOriginRef = useRef<{
+    catId: string;
+    startX: number;
+    startY: number;
+  } | null>(null);
 
   // Dish Options Modal: Primary Option (Variant) Drag-and-Drop Reorder State
   const [draggingVariantId, setDraggingVariantId] = useState<string | null>(null);
@@ -1058,22 +1076,59 @@ export const TablesPosPage: React.FC<Props> = ({
     }
   };
 
-  const handleCategoryTouchStart = (e: React.TouchEvent<HTMLButtonElement>, catId: string) => {
+  const clearCategoryEditHoldTimer = () => {
+    if (catEditHoldTimerRef.current) {
+      clearTimeout(catEditHoldTimerRef.current);
+      catEditHoldTimerRef.current = null;
+    }
+    catEditHoldOriginRef.current = null;
+  };
+
+  const startCategoryEditHoldTimer = (cat: CategoryDoc, clientX: number, clientY: number) => {
+    clearCategoryEditHoldTimer();
+    catEditHoldOriginRef.current = {
+      catId: cat.id,
+      startX: clientX,
+      startY: clientY,
+    };
+    catEditHoldTimerRef.current = setTimeout(() => {
+      catEditHoldTimerRef.current = null;
+      catEditHoldOriginRef.current = null;
+      if (touchDragTimerRef.current) {
+        clearTimeout(touchDragTimerRef.current);
+        touchDragTimerRef.current = null;
+      }
+      touchDragRef.current = null;
+      setDraggingCatId(null);
+      setDragOverCatId(null);
+      suppressCatClickRef.current = true;
+      setTimeout(() => {
+        suppressCatClickRef.current = false;
+      }, 380);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(25);
+      }
+      handleOpenPosEditCategoryModal(cat);
+    }, 500);
+  };
+
+  const handleCategoryTouchStart = (e: React.TouchEvent<HTMLButtonElement>, cat: CategoryDoc) => {
     if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     if (touchDragTimerRef.current) clearTimeout(touchDragTimerRef.current);
     touchDragRef.current = {
-      sourceId: catId,
-      targetId: catId,
+      sourceId: cat.id,
+      targetId: cat.id,
       active: false,
       startX: touch.clientX,
       startY: touch.clientY,
     };
+    startCategoryEditHoldTimer(cat, touch.clientX, touch.clientY);
     touchDragTimerRef.current = setTimeout(() => {
-      if (touchDragRef.current && touchDragRef.current.sourceId === catId) {
+      if (touchDragRef.current && touchDragRef.current.sourceId === cat.id) {
         touchDragRef.current.active = true;
-        setDraggingCatId(catId);
-        setDragOverCatId(catId);
+        setDraggingCatId(cat.id);
+        setDragOverCatId(cat.id);
       }
     }, 220);
   };
@@ -1082,6 +1137,16 @@ export const TablesPosPage: React.FC<Props> = ({
     const state = touchDragRef.current;
     if (!state || e.touches.length !== 1) return;
     const touch = e.touches[0];
+
+    if (
+      catEditHoldOriginRef.current &&
+      Math.hypot(
+        touch.clientX - catEditHoldOriginRef.current.startX,
+        touch.clientY - catEditHoldOriginRef.current.startY
+      ) > 8
+    ) {
+      clearCategoryEditHoldTimer();
+    }
 
     if (!state.active) {
       if (Math.hypot(touch.clientX - state.startX, touch.clientY - state.startY) > 10) {
@@ -1095,12 +1160,14 @@ export const TablesPosPage: React.FC<Props> = ({
     const el = document.elementFromPoint(touch.clientX, touch.clientY)?.closest('[data-cat-id]') as HTMLElement | null;
     const hitId = el?.getAttribute('data-cat-id') || null;
     if (hitId) {
+      if (hitId !== state.sourceId) clearCategoryEditHoldTimer();
       state.targetId = hitId;
       setDragOverCatId(hitId);
     }
   };
 
   const handleCategoryTouchEnd = async () => {
+    clearCategoryEditHoldTimer();
     if (touchDragTimerRef.current) clearTimeout(touchDragTimerRef.current);
     const state = touchDragRef.current;
     touchDragRef.current = null;
@@ -1151,7 +1218,8 @@ export const TablesPosPage: React.FC<Props> = ({
     setDishes((prev) => prev.map((d) => (d.id === updatedDishOptimistic.id ? updatedDishOptimistic : d)));
 
     try {
-      await saveDocument('dishes', updatedDishForSave, false);
+      const savedOrderDish = await saveDocumentAuto('dishes', updatedDishForSave, false);
+      setDishes((prev) => prev.map((d) => (d.id === savedOrderDish.id ? savedOrderDish : d)));
     } catch (err) {
       console.error('Save primary options order error:', err);
     }
@@ -1893,11 +1961,7 @@ export const TablesPosPage: React.FC<Props> = ({
         delete dishToSave.imageId;
       }
 
-      await saveDocument('dishes', dishToSave, isNew);
-      const savedDishState: DishDoc = {
-        ...dishToSave,
-        version: isNew ? 1 : latestDishVersion + 1,
-      };
+      const savedDishState = await saveDocumentAuto('dishes', dishToSave, isNew);
       const savedCategoryDoc = categories.find((c) => c.id === dishToSave.categoryId);
       syncLinkedCostMenuCategoryFromPos(savedDishState, savedCategoryDoc, costMenus).catch((err) =>
         console.warn('Sync dish category to Costing warning:', err)
@@ -2034,7 +2098,7 @@ export const TablesPosPage: React.FC<Props> = ({
     }, 2600);
 
     try {
-      await saveDocument(
+      const savedMovedDish = await saveDocumentAuto(
         'dishes',
         {
           ...movedDish,
@@ -2042,6 +2106,7 @@ export const TablesPosPage: React.FC<Props> = ({
         },
         false
       );
+      setDishes((prev) => prev.map((d) => (d.id === savedMovedDish.id ? savedMovedDish : d)));
       syncLinkedCostMenuCategoryFromPos(movedDish, targetCat, costMenus).catch((err) =>
         console.warn('Sync moved dish category to Costing warning:', err)
       );
@@ -2185,6 +2250,148 @@ export const TablesPosPage: React.FC<Props> = ({
       );
     } finally {
       setIsSavingPosCategory(false);
+    }
+  };
+
+  const handleOpenPosEditCategoryModal = (cat: CategoryDoc) => {
+    posTranslationScheduler.cancelAll();
+    const displayTh = (cat.nameTh || cat.name || '').trim();
+    const displayEn = (cat.name || translateThaiToEnglish(displayTh) || '').trim();
+    setEditingPosCategory(cat);
+    setEditPosCategoryThaiInput(displayTh);
+    setEditPosCategoryEnglishInput(displayEn);
+    posPrevEditCatThaiRef.current = displayTh;
+    setPosEditCategoryError(null);
+  };
+
+  const handleSavePosEditCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPosCategory || isSavingPosEditCategory) return;
+    posTranslationScheduler.flush('posEditCat');
+    const trimmed = editPosCategoryThaiInput.trim();
+    if (!trimmed) {
+      setPosEditCategoryError(lang === 'th' ? 'กรุณากรอกชื่อหมวดหมู่' : 'Please enter a category name');
+      return;
+    }
+
+    const lower = trimmed.toLowerCase();
+    const duplicate = categories.some(
+      (c) =>
+        c.id !== editingPosCategory.id &&
+        ((c.nameTh && c.nameTh.trim().toLowerCase() === lower) ||
+          (c.name && c.name.trim().toLowerCase() === lower))
+    );
+    if (duplicate) {
+      setPosEditCategoryError(lang === 'th' ? 'มีหมวดหมู่นี้อยู่ในระบบแล้ว' : 'This category already exists');
+      return;
+    }
+
+    const trimmedEn = (editPosCategoryEnglishInput || '').trim();
+    const finalEn = trimmedEn || translateThaiToEnglish(trimmed) || trimmed;
+    const isManualEn = Boolean(trimmedEn) && !containsThaiCharacters(trimmedEn);
+    const latestCat = categories.find((c) => c.id === editingPosCategory.id) || editingPosCategory;
+    const baseVersion = Math.max(editingPosCategory.version || 0, latestCat.version || 0) || 1;
+    const now = new Date().toISOString();
+
+    const updatedPosCat: CategoryDoc = {
+      ...latestCat,
+      name: finalEn,
+      nameEnManual: isManualEn,
+      nameTh: trimmed,
+      updatedAt: now,
+      version: baseVersion,
+    };
+
+    setIsSavingPosEditCategory(true);
+    try {
+      const savedCatState = await saveDocumentAuto('categories', updatedPosCat, false);
+      const nextCategories = categories.map((c) =>
+        c.id === savedCatState.id ? savedCatState : c
+      );
+      setCategories(nextCategories);
+      syncCostMenusOnPosCategoryChange(
+        savedCatState.id,
+        savedCatState,
+        costMenus,
+        nextCategories
+      ).catch((err) => console.warn('Sync category rename to Costing warning:', err));
+
+      if (trimmed && finalEn) {
+        learnShopTranslation(trimmed, finalEn, { isManual: isManualEn });
+      }
+      setEditingPosCategory(null);
+      setPosEditCategoryError(null);
+    } catch (err) {
+      setPosEditCategoryError(
+        err instanceof Error
+          ? err.message
+          : lang === 'th'
+          ? 'บันทึกการแก้ไขหมวดหมู่ไม่สำเร็จ'
+          : 'Failed to save category changes'
+      );
+    } finally {
+      setIsSavingPosEditCategory(false);
+    }
+  };
+
+  const handleConfirmDeletePosCategory = async () => {
+    if (!pendingDeletePosCategory || isDeletingPosCategory) return;
+    if (categories.length <= 1) {
+      setPendingDeletePosCategory(null);
+      return;
+    }
+    setIsDeletingPosCategory(true);
+    try {
+      const targetId = pendingDeletePosCategory.id;
+      const fallbackCat = categories.find((c) => c.id !== targetId);
+      if (fallbackCat) {
+        const nowIso = new Date().toISOString();
+        const affectedDishes = dishes.filter((d) => d.categoryId === targetId);
+        for (const d of affectedDishes) {
+          await saveDocumentAuto(
+            'dishes',
+            {
+              ...d,
+              categoryId: fallbackCat.id,
+              updatedAt: nowIso,
+              version: d.version || 1,
+            },
+            false
+          );
+        }
+        if (affectedDishes.length > 0) {
+          setDishes((prev) =>
+            prev.map((d) =>
+              d.categoryId === targetId
+                ? {
+                    ...d,
+                    categoryId: fallbackCat.id,
+                    updatedAt: nowIso,
+                    version: (d.version || 1) + 1,
+                  }
+                : d
+            )
+          );
+        }
+        await syncCostMenusOnPosCategoryChange(
+          targetId,
+          fallbackCat,
+          costMenus,
+          categories
+        ).catch((err) => console.warn('Sync category delete to Costing warning:', err));
+      }
+
+      await deleteDocument('categories', targetId);
+      setCategories((prev) => prev.filter((c) => c.id !== targetId));
+      if (selectedCategoryId === targetId) {
+        setSelectedCategoryId(fallbackCat?.id ?? null);
+      }
+      if (editingPosCategory?.id === targetId) {
+        setEditingPosCategory(null);
+      }
+      setPendingDeletePosCategory(null);
+    } finally {
+      setIsDeletingPosCategory(false);
     }
   };
 
@@ -4054,7 +4261,24 @@ export const TablesPosPage: React.FC<Props> = ({
               data-cat-id={cat.id}
               type="button"
               draggable
+              onMouseDown={(e) => {
+                if (e.button === 0) {
+                  startCategoryEditHoldTimer(cat, e.clientX, e.clientY);
+                }
+              }}
+              onMouseMove={(e) => {
+                const origin = catEditHoldOriginRef.current;
+                if (
+                  origin &&
+                  Math.hypot(e.clientX - origin.startX, e.clientY - origin.startY) > 8
+                ) {
+                  clearCategoryEditHoldTimer();
+                }
+              }}
+              onMouseUp={clearCategoryEditHoldTimer}
+              onMouseLeave={clearCategoryEditHoldTimer}
               onDragStart={(e) => {
+                clearCategoryEditHoldTimer();
                 setDraggingCatId(cat.id);
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/kinpos-cat-id', cat.id);
@@ -4077,6 +4301,7 @@ export const TablesPosPage: React.FC<Props> = ({
               }}
               onDrop={async (e) => {
                 e.preventDefault();
+                clearCategoryEditHoldTimer();
                 const dishSrcId = e.dataTransfer.getData('text/kinpos-dish-id') || draggingDishId;
                 if (dishSrcId) {
                   setDraggingDishId(null);
@@ -4097,10 +4322,11 @@ export const TablesPosPage: React.FC<Props> = ({
                 }
               }}
               onDragEnd={() => {
+                clearCategoryEditHoldTimer();
                 setDraggingCatId(null);
                 setDragOverCatId(null);
               }}
-              onTouchStart={(e) => handleCategoryTouchStart(e, cat.id)}
+              onTouchStart={(e) => handleCategoryTouchStart(e, cat)}
               onTouchMove={handleCategoryTouchMove}
               onTouchEnd={handleCategoryTouchEnd}
               onTouchCancel={handleCategoryTouchEnd}
@@ -4113,8 +4339,8 @@ export const TablesPosPage: React.FC<Props> = ({
               }}
               title={
                 lang === 'th'
-                  ? 'ลากวางเพื่อสลับตำแหน่งหมวดหมู่ หรือลากเมนูมาวางเพื่อย้ายหมวดหมู่'
-                  : 'Drag to reorder category or drop a dish here to move'
+                  ? 'แตะเพื่อเปิดหมวดหมู่ • กดค้าง 0.5 วินาทีเพื่อแก้ไขหมวดหมู่ • ลากวางเพื่อสลับตำแหน่งหรือย้ายเมนู'
+                  : 'Tap to open • Hold 0.5s to edit category • Drag to reorder or move dish here'
               }
               className={`h-12 px-3.5 rounded-xl flex items-center gap-2 font-bold text-xs cursor-grab active:cursor-grabbing transition-all shrink-0 active:translate-y-[1px] ${
                 isDraggingThis ? 'opacity-50 scale-95' : ''
@@ -6145,6 +6371,183 @@ export const TablesPosPage: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* Unified Edit Category Modal (Hold 0.5s on category button at POS storefront) */}
+      {editingPosCategory && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-sm">
+          <div className="modal-panel bg-[#FFFDF9] rounded-3xl max-w-md w-full shadow-2xl border border-[#EAE4D9] text-[#1C1917]">
+            <div className="modal-header flex items-center justify-between border-b border-[#EAE4D9]">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-[#F27D26]/10 text-[#F27D26] flex items-center justify-center font-bold">
+                  <Edit2 className="w-4 h-4" />
+                </span>
+                <h3 className="font-bold text-[#1C1917] text-base">
+                  {lang === 'th' ? 'แก้ไขชื่อหมวดหมู่' : 'Edit Category Name'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPosCategory(null);
+                  setPosEditCategoryError(null);
+                }}
+                className="p-1 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePosEditCategory} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="modal-body space-y-4">
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-stone-700 mb-1.5 font-semibold">
+                      {lang === 'th' ? 'ชื่อหมวดหมู่ (ไทย)' : 'Category Name (Thai)'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      value={editPosCategoryThaiInput}
+                      onChange={(e) => {
+                        const nextTh = e.target.value;
+                        setEditPosCategoryThaiInput(nextTh);
+                        if (posEditCategoryError) setPosEditCategoryError(null);
+                        posTranslationScheduler.schedule('posEditCat', () => {
+                          setEditPosCategoryEnglishInput((currEn) => {
+                            const nextEn = computeAutoEnglishName({
+                              previousThai: posPrevEditCatThaiRef.current,
+                              nextThai: nextTh,
+                              currentEnglish: currEn,
+                            });
+                            posPrevEditCatThaiRef.current = nextTh;
+                            return nextEn;
+                          });
+                        });
+                      }}
+                      onBlur={() => posTranslationScheduler.flush('posEditCat')}
+                      className="w-full p-2.5 bg-white border border-[#D6CEBE] rounded-xl text-stone-900 focus:outline-none focus:border-[#F27D26] font-medium text-xs"
+                    />
+                    {posEditCategoryError && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-semibold">
+                        {posEditCategoryError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-stone-700 font-semibold">
+                        {lang === 'th'
+                          ? 'ชื่อภาษาอังกฤษ (แปลอัตโนมัติ)'
+                          : 'English Name (Auto-translated)'}
+                      </label>
+                      {needsEnglishReview(editPosCategoryThaiInput, editPosCategoryEnglishInput) && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>{lang === 'th' ? 'รอตรวจสอบ EN' : 'Needs EN'}</span>
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      placeholder={
+                        lang === 'th'
+                          ? 'ชื่อภาษาอังกฤษที่แปลอัตโนมัติ'
+                          : 'Auto-translated English name'
+                      }
+                      value={editPosCategoryEnglishInput}
+                      onChange={(e) => {
+                        posTranslationScheduler.cancel('posEditCat');
+                        setEditPosCategoryEnglishInput(e.target.value);
+                      }}
+                      className="w-full p-2.5 bg-amber-50/40 border border-[#D6CEBE] rounded-xl text-stone-800 focus:outline-none focus:border-[#F27D26] font-medium text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-[11px] text-amber-900 leading-relaxed">
+                  {lang === 'th' ? (
+                    <>
+                      เมนูอาหารทั้งหมดในหมวดหมู่{' '}
+                      <strong>
+                        &quot;{editingPosCategory.nameTh || editingPosCategory.name}&quot;
+                      </strong>{' '}
+                      (จำนวน {dishes.filter((d) => d.categoryId === editingPosCategory.id).length} รายการ)
+                      จะอัปเดตชื่อหมวดหมู่ทั้งฝั่ง POS, ต้นทุนอาหาร และหน้าร้านออนไลน์โดยอัตโนมัติ
+                    </>
+                  ) : (
+                    <>
+                      All menu items in{' '}
+                      <strong>
+                        &quot;{editingPosCategory.name || editingPosCategory.nameTh}&quot;
+                      </strong>{' '}
+                      ({dishes.filter((d) => d.categoryId === editingPosCategory.id).length} items)
+                      will automatically update across POS, Food Cost, and Online Storefront.
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="modal-footer bg-[#FFFDF9] flex items-center justify-between gap-2 border-t border-[#EAE4D9]">
+                {categories.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeletePosCategory(editingPosCategory)}
+                    className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold border border-rose-200 cursor-pointer flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t.common.delete}</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPosCategory(null);
+                      setPosEditCategoryError(null);
+                    }}
+                    className="px-4 py-2 bg-stone-100 hover:bg-stone-200 rounded-xl text-stone-700 font-semibold cursor-pointer"
+                  >
+                    {lang === 'th' ? 'ยกเลิก' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingPosEditCategory}
+                    className="px-5 py-2 bg-[#F27D26] hover:bg-[#d96817] text-white font-bold rounded-xl shadow-md shadow-[#F27D26]/20 cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingPosEditCategory
+                      ? t.common.loading
+                      : lang === 'th'
+                      ? 'บันทึกการแก้ไข'
+                      : 'Save Changes'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Category Modal inside POS */}
+      <ConfirmModal
+        isOpen={Boolean(pendingDeletePosCategory)}
+        title={lang === 'th' ? 'ยืนยันการลบหมวดหมู่' : 'Delete Category'}
+        message={
+          lang === 'th'
+            ? `ต้องการลบหมวดหมู่ "${pendingDeletePosCategory?.nameTh || pendingDeletePosCategory?.name || ''}" ใช่หรือไม่? เมนูอาหารภายในจะถูกย้ายไปยังหมวดหมู่อื่นโดยอัตโนมัติ`
+            : `Are you sure you want to delete "${pendingDeletePosCategory?.name || ''}"? Menu items inside will be moved to another category.`
+        }
+        confirmLabel={t.common.delete}
+        cancelLabel={t.common.cancel}
+        isLoading={isDeletingPosCategory}
+        onCancel={() => {
+          if (!isDeletingPosCategory) setPendingDeletePosCategory(null);
+        }}
+        onConfirm={handleConfirmDeletePosCategory}
+      />
 
       {/* Customer Directory & Add/Edit Modal */}
       {isCustomerModalOpen && (

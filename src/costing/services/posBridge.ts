@@ -15,7 +15,7 @@ import {
   MenuVariant as CostMenuVariant,
   Sauce as CostSauce,
 } from '../types';
-import { fetchCollection, getCurrentUid, saveDocument } from '../../data/db';
+import { fetchCollection, getCurrentUid, saveDocument, saveDocumentAuto } from '../../data/db';
 import { COST_COLLECTIONS, FirebaseSyncService } from './firebaseSyncService';
 import { calculateIngredientCostPerBaseUnit } from '../../engine/calculations';
 import { resolveBilingualDescriptionFields, resolveEntityEnglishName } from '../../utils/thaiToEnglish';
@@ -479,12 +479,12 @@ async function syncSingleMenuWithContext(
     version: existingDish ? existingDish.version : 1,
   };
 
-  await saveDocument('dishes', dishDoc, !existingDish);
+  const savedDishDoc = await saveDocumentAuto('dishes', dishDoc, !existingDish);
   if (existingDish) {
     const idx = existingDishes.findIndex((d) => d.id === existingDish.id);
-    if (idx >= 0) existingDishes[idx] = dishDoc;
+    if (idx >= 0) existingDishes[idx] = savedDishDoc;
   } else {
-    existingDishes.push(dishDoc);
+    existingDishes.push(savedDishDoc);
   }
 
   return {
@@ -561,7 +561,7 @@ export async function propagateCostMenuDescriptionToPos(costMenu: CostMenuItem):
     if (nextDesc || nextDescTh) updatedDish.descriptionEnManual = nextManual;
     else delete updatedDish.descriptionEnManual;
 
-    await saveDocument('dishes', updatedDish, false);
+    await saveDocumentAuto('dishes', updatedDish, false);
   }
 }
 
@@ -815,7 +815,7 @@ export async function syncAllCostingToPOS(
       return dv;
     });
     if (dishChanged) {
-      await saveDocument(
+      await saveDocumentAuto(
         'dishes',
         { ...dish, variants: nextVariants, updatedAt: now },
         false

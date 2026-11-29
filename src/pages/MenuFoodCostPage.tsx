@@ -21,6 +21,7 @@ import {
   subscribeCollection,
   subscribeDocument,
   saveDocument,
+  saveDocumentAuto,
   deleteDocument,
   saveImageDoc,
   getImageDoc,
@@ -1022,7 +1023,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
     };
 
     try {
-      await saveDocument('dishes', dishToSave, isNew);
+      await saveDocumentAuto('dishes', dishToSave, isNew);
       const savedCategoryDoc = categories.find((c) => c.id === dishToSave.categoryId);
       syncLinkedCostMenuCategoryFromPos(dishToSave, savedCategoryDoc, costMenus).catch((err) =>
         console.warn('Sync dish category to Costing warning:', err)
@@ -1105,7 +1106,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
       dishes.find((d) => d.id === dishId)?.version ||
       Math.max(1, (movedDish.version || 1) - 1);
     try {
-      await saveDocument('dishes', { ...movedDish, version: preMoveVersion }, false);
+      await saveDocumentAuto('dishes', { ...movedDish, version: preMoveVersion }, false);
       syncLinkedCostMenuCategoryFromPos(movedDish, targetCat, costMenus).catch((err) =>
         console.warn('Sync moved dish category to Costing warning:', err)
       );
@@ -2950,7 +2951,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                 updatedAt: new Date().toISOString(),
                 version: editingCategory.version || 1,
               };
-              await saveDocument('categories', catToSave, isNew);
+              await saveDocumentAuto('categories', catToSave, isNew);
               if (!isNew) {
                 syncCostMenusOnPosCategoryChange(
                   catToSave.id,
@@ -3928,7 +3929,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                 const nowIso = new Date().toISOString();
                 for (const d of dishes) {
                   if (d.categoryId === pendingDelete.id) {
-                    await saveDocument(
+                    await saveDocumentAuto(
                       'dishes',
                       {
                         ...d,
