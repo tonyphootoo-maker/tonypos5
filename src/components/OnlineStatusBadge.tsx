@@ -6,9 +6,10 @@ import { Wifi, WifiOff, RefreshCw } from 'lucide-react';
 
 interface Props {
   lang?: Language;
+  compact?: boolean;
 }
 
-export const OnlineStatusBadge: React.FC<Props> = ({ lang: propLang }) => {
+export const OnlineStatusBadge: React.FC<Props> = ({ lang: propLang, compact = false }) => {
   const [status, setStatus] = useState<SyncStatus>(navigator.onLine ? 'online' : 'offline');
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
@@ -29,6 +30,27 @@ export const OnlineStatusBadge: React.FC<Props> = ({ lang: propLang }) => {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
+
+  if (compact) {
+    return (
+      <div
+        role="status"
+        aria-label={t.sync[status]}
+        title={t.sync[status]}
+        className={`w-9 h-9 rounded-xl inline-flex items-center justify-center border shadow-2xs transition-colors duration-200 shrink-0 ${
+          status === 'online'
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : status === 'syncing'
+            ? 'bg-amber-50 text-amber-700 border-amber-300 animate-pulse'
+            : 'bg-rose-50 text-rose-700 border-rose-300'
+        }`}
+      >
+        {status === 'online' && <Wifi className="w-4 h-4 text-emerald-600" />}
+        {status === 'syncing' && <RefreshCw className="w-4 h-4 text-amber-600 animate-spin" />}
+        {status === 'offline' && <WifiOff className="w-4 h-4 text-rose-600" />}
+      </div>
+    );
+  }
 
   return (
     <div

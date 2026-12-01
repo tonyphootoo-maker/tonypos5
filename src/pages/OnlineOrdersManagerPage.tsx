@@ -25,6 +25,10 @@ import {
   RotateCcw,
   Image as ImageIcon,
   Music2,
+  Printer,
+  Phone,
+  MapPin,
+  Clock,
 } from 'lucide-react';
 import {
   CategoryDoc,
@@ -58,6 +62,8 @@ import {
   OnlinePeriodFilter,
   playIncomingOrderChime,
   playOrderAlertTestChime,
+  resolveNextReadyActionStatus,
+  toDateSafe,
   unlockOrderAlertAudio,
 } from '../engine/onlineOrdering';
 import {
@@ -73,10 +79,20 @@ import { StorageService } from '../costing/services/storageService';
 import { OrderSoundPickerModal } from '../components/OrderSoundPickerModal';
 
 interface Props {
-  user: FirebaseUser;
+  user?: FirebaseUser;
+  storeId?: string;
   settings: SettingsDoc;
   lang: Language;
+  embedded?: boolean;
+  defaultStatusFilter?: OnlineManagerStatusFilter;
   externalOrders?: OnlineOrderDoc[];
+  externalDishes?: DishDoc[];
+  externalCategories?: CategoryDoc[];
+  externalOptionGroups?: OptionGroupDoc[];
+  externalIngredients?: IngredientDoc[];
+  externalSubRecipes?: SubRecipeDoc[];
+  externalPackaging?: PackagingDoc[];
+  externalCostMenus?: CostMenuItem[];
   soundEnabled?: boolean;
   onToggleSound?: () => void;
   onOpenSoundPicker?: () => void;
@@ -85,25 +101,46 @@ interface Props {
 
 export const OnlineOrdersManagerPage: React.FC<Props> = ({
   user,
+  storeId,
   settings,
   lang,
+  embedded = false,
+  defaultStatusFilter = 'active',
   externalOrders,
+  externalDishes,
+  externalCategories,
+  externalOptionGroups,
+  externalIngredients,
+  externalSubRecipes,
+  externalPackaging,
+  externalCostMenus,
   soundEnabled: propSoundEnabled,
   onToggleSound,
   onOpenSoundPicker,
   onSettingsUpdated,
 }) => {
+  const effectiveUid = storeId || user?.uid || '';
   const [localOrders, setLocalOrders] = useState<OnlineOrderDoc[]>([]);
-  const [dishes, setDishes] = useState<DishDoc[]>([]);
-  const [categories, setCategories] = useState<CategoryDoc[]>([]);
-  const [optionGroups, setOptionGroups] = useState<OptionGroupDoc[]>([]);
-  const [ingredients, setIngredients] = useState<IngredientDoc[]>([]);
-  const [subRecipes, setSubRecipes] = useState<SubRecipeDoc[]>([]);
-  const [packaging, setPackaging] = useState<PackagingDoc[]>([]);
-  const [costMenus, setCostMenus] = useState<CostMenuItem[]>(() => StorageService.getMenus());
+  const [localDishes, setLocalDishes] = useState<DishDoc[]>([]);
+  const [localCategories, setLocalCategories] = useState<CategoryDoc[]>([]);
+  const [localOptionGroups, setLocalOptionGroups] = useState<OptionGroupDoc[]>([]);
+  const [localIngredients, setLocalIngredients] = useState<IngredientDoc[]>([]);
+  const [localSubRecipes, setLocalSubRecipes] = useState<SubRecipeDoc[]>([]);
+  const [localPackaging, setLocalPackaging] = useState<PackagingDoc[]>([]);
+  const [localCostMenus, setLocalCostMenus] = useState<CostMenuItem[]>(() =>
+    externalCostMenus ? [] : StorageService.getMenus()
+  );
+
+  const dishes = externalDishes ?? localDishes;
+  const categories = externalCategories ?? localCategories;
+  const optionGroups = externalOptionGroups ?? localOptionGroups;
+  const ingredients = externalIngredients ?? localIngredients;
+  const subRecipes = externalSubRecipes ?? localSubRecipes;
+  const packaging = externalPackaging ?? localPackaging;
+  const costMenus = externalCostMenus ?? localCostMenus;
 
   const [periodFilter, setPeriodFilter] = useState<OnlinePeriodFilter>('today');
-  const [statusFilter, setStatusFilter] = useState<OnlineManagerStatusFilter>('active');
+  const [statusFilter, setStatusFilter] = useState<OnlineManagerStatusFilter>(defaultStatusFilter);
   const [searchQuery, setSearchQuery] = useState('');
   const [localSoundEnabled, setLocalSoundEnabled] = useState(true);
   const [isLocalSoundPickerOpen, setIsLocalSoundPickerOpen] = useState(false);
@@ -113,6 +150,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
   const [isLinksMenuOpen, setIsLinksMenuOpen] = useState(false);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [quickActionOrderId, setQuickActionOrderId] = useState<string | null>(null);
 
   const [onlineEnabled, setOnlineEnabled] = useState(settings.onlineOrderingEnabled !== false);
   const [pickupEnabled, setPickupEnabled] = useState(settings.onlinePickupEnabled !== false);
@@ -165,21 +203,37 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
 
   useEffect(() => {
     const unsubs = [
-      subscribeCollection<DishDoc>('dishes', setDishes),
-      subscribeCollection<CategoryDoc>('categories', setCategories),
-      subscribeCollection<OptionGroupDoc>('optionGroups', setOptionGroups),
-      subscribeCollection<IngredientDoc>('ingredients', setIngredients),
-      subscribeCollection<SubRecipeDoc>('subRecipes', setSubRecipes),
-      subscribeCollection<PackagingDoc>('packaging', setPackaging),
-      subscribeCollection<CostMenuItem>(COST_COLLECTIONS.MENUS, (cloudMenus) => {
-        if (cloudMenus.length > 0) {
-          setCostMenus([...cloudMenus].sort((a, b) => (a.displayOrder || 99) - (b.displayOrder || 99)));
-        }
-      }),
-      ...(externalOrders === undefined
+      ...(externalDishes === undefined ? [subscribeCollection<DishDoc>('dishes', setLocalDishes)] : []),
+      ...(externalCategories === undefined
+        ? [subscribeCollection<CategoryDoc>('categories', setLocalCategories)]
+        : []),
+      ...(externalOptionGroups === undefined
+        ? [subscribeCollection<OptionGroupDoc>('optionGroups', setLocalOptionGroups)]
+        : []),
+      ...(externalIngredients === undefined
+        ? [subscribeCollection<IngredientDoc>('ingredients', setLocalIngredients)]
+        : []),
+      ...(externalSubRecipes === undefined
+        ? [subscribeCollection<SubRecipeDoc>('subRecipes', setLocalSubRecipes)]
+        : []),
+      ...(externalPackaging === undefined
+        ? [subscribeCollection<PackagingDoc>('packaging', setLocalPackaging)]
+        : []),
+      ...(externalCostMenus === undefined
+        ? [
+            subscribeCollection<CostMenuItem>(COST_COLLECTIONS.MENUS, (cloudMenus) => {
+              if (cloudMenus.length > 0) {
+                setLocalCostMenus(
+                  [...cloudMenus].sort((a, b) => (a.displayOrder || 99) - (b.displayOrder || 99))
+                );
+              }
+            }),
+          ]
+        : []),
+      ...(externalOrders === undefined && effectiveUid
         ? [
             subscribeOwnerOnlineOrders(
-              user.uid,
+              effectiveUid,
               (list) => {
                 if (!initialOrdersLoadedRef.current) {
                   initialOrdersLoadedRef.current = true;
@@ -209,7 +263,18 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [user.uid, soundEnabled, externalOrders === undefined]);
+  }, [
+    effectiveUid,
+    soundEnabled,
+    externalOrders === undefined,
+    externalDishes === undefined,
+    externalCategories === undefined,
+    externalOptionGroups === undefined,
+    externalIngredients === undefined,
+    externalSubRecipes === undefined,
+    externalPackaging === undefined,
+    externalCostMenus === undefined,
+  ]);
 
   // Close overlays smoothly with Escape
   useEffect(() => {
@@ -227,7 +292,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
 
   // Automatic idempotent P&L sync when completed orders exist or change
   useEffect(() => {
-    if (orders.length === 0 || dishes.length === 0) return;
+    if (!effectiveUid || orders.length === 0 || dishes.length === 0) return;
     const completedSig = orders
       .filter((o) => o.status === 'completed')
       .map((o) => `${o.id}:${o.subtotal}:${o.deliveryFee}:${o.workDate || ''}:${o.pnlSyncedAt ? 1 : 0}`)
@@ -240,7 +305,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
 
     lastPnlSigRef.current = completedSig;
     syncCompletedOnlineOrdersToPnl({
-      uid: user.uid,
+      uid: effectiveUid,
       orders,
       settings,
       dishes,
@@ -251,7 +316,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
     }).catch((err) => {
       console.warn('Auto P&L sync warning:', err);
     });
-  }, [orders, dishes, optionGroups, ingredients, subRecipes, packaging, settings, user.uid]);
+  }, [orders, dishes, optionGroups, ingredients, subRecipes, packaging, settings, effectiveUid]);
 
   const baseUrl = useMemo(() => {
     if (typeof window === 'undefined') return '';
@@ -261,8 +326,8 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
     return `${window.location.origin}${cleanPath}`;
   }, []);
 
-  const customerUrl = `${baseUrl}/order.html?store=${user.uid}`;
-  const riderUrl = `${baseUrl}/rider.html?store=${user.uid}`;
+  const customerUrl = `${baseUrl}/order.html?store=${effectiveUid}`;
+  const riderUrl = `${baseUrl}/rider.html?store=${effectiveUid}`;
 
   const orderNumberingMap = useMemo(() => buildOnlineOrderNumberingMap(orders), [orders]);
 
@@ -293,7 +358,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
       const { dataUrl, sizeBytes } = await compressImage(file);
       const imgId = `logo_${Date.now()}`;
       await saveImageDoc(imgId, dataUrl, sizeBytes);
-      await publishPublicStoreImage(user.uid, imgId, dataUrl, sizeBytes).catch((err) => {
+      await publishPublicStoreImage(effectiveUid, imgId, dataUrl, sizeBytes).catch((err) => {
         console.warn('Direct public store logo publish warning:', err);
       });
 
@@ -371,7 +436,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
       };
 
       const pubRes = await publishMenuToPublicStore({
-        storeId: user.uid,
+        storeId: effectiveUid,
         settings: mergedSettings,
         categories,
         dishes,
@@ -412,7 +477,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
     setErrorMsg(null);
     try {
       const res = await syncCompletedOnlineOrdersToPnl({
-        uid: user.uid,
+        uid: effectiveUid,
         orders,
         settings,
         dishes,
@@ -435,6 +500,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
 
   const handleStatusChange = async (order: OnlineOrderDoc, nextStatus: OnlineOrderStatus) => {
     setErrorMsg(null);
+    setQuickActionOrderId(order.id);
     try {
       await updateOnlineOrderByOwner(
         order.id,
@@ -462,9 +528,9 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
       ) {
         setSelectedOrderId(null);
       }
-      if (nextStatus === 'completed' || order.status === 'completed') {
+      if ((nextStatus === 'completed' || order.status === 'completed') && effectiveUid) {
         await syncCompletedOnlineOrdersToPnl({
-          uid: user.uid,
+          uid: effectiveUid,
           orders: updatedOrders,
           settings,
           dishes,
@@ -476,6 +542,8 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setQuickActionOrderId((prev) => (prev === order.id ? null : prev));
     }
   };
 
@@ -487,9 +555,9 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
     try {
       await deleteOnlineOrderByOwner(target.id);
       const remaining = orders.filter((o) => o.id !== target.id);
-      if (target.status === 'completed') {
+      if (target.status === 'completed' && effectiveUid) {
         await syncCompletedOnlineOrdersToPnl({
-          uid: user.uid,
+          uid: effectiveUid,
           orders: remaining,
           settings,
           dishes,
@@ -548,81 +616,95 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
   const printingOrderIds = printingOrder ? orderNumberingMap.get(printingOrder.id) : undefined;
 
   return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
+    <div
+      className={
+        embedded
+          ? 'p-3 sm:p-4 space-y-3 max-w-7xl mx-auto'
+          : 'max-w-6xl mx-auto p-4 sm:p-6 space-y-5'
+      }
+    >
       {/* Clean Modern Header */}
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2.5">
-            <ShoppingBag className="w-6 h-6 text-orange-600 shrink-0" />
+          <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
+            <ShoppingBag className="w-5 h-5 text-orange-600 shrink-0" />
             <span className="truncate">
-              {lang === 'th' ? 'ออเดอร์ออนไลน์ & Rider' : 'Online Orders & Rider'}
+              {embedded
+                ? lang === 'th'
+                  ? 'โซน ONLINE · ออเดอร์ออนไลน์ & Rider'
+                  : 'ONLINE Zone · Orders & Rider'
+                : lang === 'th'
+                ? 'ออเดอร์ออนไลน์ & Rider'
+                : 'Online Orders & Rider'}
             </span>
           </h2>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
             {lang === 'th'
-              ? 'จัดการคิวออเดอร์จากเว็บลูกค้า ส่งงานไรเดอร์ และซิงค์ยอดขายเข้า P&L อัตโนมัติ'
-              : 'Manage incoming customer web orders, dispatch riders, and sync completed sales to P&L.'}
+              ? 'จัดการคิวออเดอร์จากเว็บลูกค้า ส่งงานไรเดอร์ ตั้งค่าหน้าร้าน และซิงค์ยอดเข้า P&L อัตโนมัติ'
+              : 'Manage web orders, dispatch riders, configure storefront & sync completed sales to P&L.'}
           </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <div className="inline-flex items-stretch shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (onToggleSound) {
-                  onToggleSound();
-                } else {
-                  unlockOrderAlertAudio();
-                  setLocalSoundEnabled((s) => {
-                    const next = !s;
-                    if (next) playOrderAlertTestChime('order');
-                    return next;
-                  });
-                }
-              }}
-              className={`px-3.5 py-2 rounded-l-xl border border-r-0 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                soundEnabled
-                  ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
-                  : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
-              }`}
-            >
-              {soundEnabled ? (
-                <Volume2 className="w-4 h-4 text-emerald-600" />
-              ) : (
-                <VolumeX className="w-4 h-4 text-slate-400" />
-              )}
-              <span>
-                {soundEnabled
-                  ? lang === 'th'
-                    ? 'เสียงแจ้งเตือน'
-                    : 'Sound On'
-                  : lang === 'th'
-                  ? 'ปิดเสียง'
-                  : 'Muted'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => (onOpenSoundPicker ? onOpenSoundPicker() : setIsLocalSoundPickerOpen(true))}
-              title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
-              aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
-              className={`px-2.5 py-2 rounded-r-xl border text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                soundEnabled
-                  ? 'bg-white border-slate-200 text-orange-600 hover:bg-orange-50'
-                  : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
-              }`}
-            >
-              <Music2 className="w-4 h-4" />
-              <span className="hidden sm:inline">{lang === 'th' ? 'เลือกเสียง' : 'Tone'}</span>
-            </button>
-          </div>
+          {!embedded && (
+            <div className="inline-flex items-stretch shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onToggleSound) {
+                    onToggleSound();
+                  } else {
+                    unlockOrderAlertAudio();
+                    setLocalSoundEnabled((s) => {
+                      const next = !s;
+                      if (next) playOrderAlertTestChime('order');
+                      return next;
+                    });
+                  }
+                }}
+                className={`px-3 py-2 rounded-l-xl border border-r-0 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  soundEnabled
+                    ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+                    : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-slate-400" />
+                )}
+                <span>
+                  {soundEnabled
+                    ? lang === 'th'
+                      ? 'เสียงแจ้งเตือน'
+                      : 'Sound On'
+                    : lang === 'th'
+                    ? 'ปิดเสียง'
+                    : 'Muted'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onOpenSoundPicker ? onOpenSoundPicker() : setIsLocalSoundPickerOpen(true))}
+                title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                className={`px-2.5 py-2 rounded-r-xl border text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  soundEnabled
+                    ? 'bg-white border-slate-200 text-orange-600 hover:bg-orange-50'
+                    : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
+                }`}
+              >
+                <Music2 className="w-4 h-4" />
+                <span className="hidden sm:inline">{lang === 'th' ? 'เลือกเสียง' : 'Tone'}</span>
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
             onClick={handleManualSyncPnl}
             disabled={isSyncingPnl}
-            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
+            className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
           >
             {isSyncingPnl ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -632,15 +714,16 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
             <span>{lang === 'th' ? 'ซิงค์ยอดเข้า P&L' : 'Sync to P&L'}</span>
           </button>
 
-          {/* Hamburger Menu Button for Customer & Rider Links */}
+          {/* Storefront & Rider Links Menu Button */}
           <button
             type="button"
             onClick={() => setIsLinksMenuOpen(true)}
             aria-label={lang === 'th' ? 'เปิดเมนูลิงก์ลูกค้าและ Rider' : 'Open Storefront & Rider Links Menu'}
             title={lang === 'th' ? 'ลิงก์สั่งอาหารลูกค้า & แอป Rider' : 'Customer & Rider Links'}
-            className="w-10 h-10 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <Menu className="w-5 h-5" />
+            <Bike className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{lang === 'th' ? 'ลิงก์ลูกค้า & Rider' : 'Links & Rider'}</span>
           </button>
         </div>
       </header>
@@ -1050,13 +1133,15 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
             {filteredOrders.map((order) => {
               const displayIds = orderNumberingMap.get(order.id);
               const statusMeta = ONLINE_STATUS_META[order.status] || ONLINE_STATUS_META.pending;
+              const createdDate = toDateSafe(order.createdAt);
+              const isBusy = quickActionOrderId === order.id;
 
               return (
-                <div
+                <article
                   key={order.id}
                   role="button"
                   tabIndex={0}
@@ -1067,44 +1152,204 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
                       setSelectedOrderId(order.id);
                     }
                   }}
-                  className="bg-white rounded-2xl border border-slate-200 hover:border-orange-300 p-3.5 transition-colors cursor-pointer flex items-center justify-between gap-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-orange-500"
+                  className="bg-white rounded-2xl border border-slate-200 hover:border-orange-300 p-3.5 transition-colors cursor-pointer flex flex-col justify-between gap-2.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-orange-500"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xl font-black tracking-tight text-slate-900 uppercase tabular-nums leading-none">
-                        {displayIds?.displayNumber || order.orderNumber}
-                      </span>
+                  {/* Header: Order No + Status + Mode/Time */}
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-lg font-black tracking-tight text-slate-900 uppercase tabular-nums leading-none">
+                          {displayIds?.displayNumber || order.orderNumber}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-[11px] font-black ${statusMeta.surfaceCls}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotCls}`} />
+                          <span>
+                            {order.riderName && (order.status === 'out_for_delivery' || order.status === 'completed')
+                              ? `${statusMeta[lang]} · ${order.riderName}`
+                              : statusMeta[lang]}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono font-medium text-slate-500 tabular-nums mt-0.5">
+                        {lang === 'th' ? 'เลขอ้างอิง:' : 'Ref:'}{' '}
+                        <span className="text-slate-700 font-semibold">
+                          {displayIds?.referenceNumber || order.orderNumber}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end gap-0.5 shrink-0">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border-2 text-xs font-black shadow-2xs ${statusMeta.surfaceCls}`}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold ${
+                          order.orderMode === 'delivery'
+                            ? 'bg-orange-50 text-orange-800 border-orange-200'
+                            : 'bg-sky-50 text-sky-800 border-sky-200'
+                        }`}
                       >
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${statusMeta.dotCls}`} />
-                        <span>{statusMeta[lang]}</span>
+                        {order.orderMode === 'delivery' ? (
+                          <Bike className="w-3 h-3" />
+                        ) : (
+                          <Store className="w-3 h-3" />
+                        )}
+                        <span>
+                          {order.orderMode === 'delivery'
+                            ? lang === 'th'
+                              ? 'เดลิเวอรี'
+                              : 'Delivery'
+                            : lang === 'th'
+                            ? 'รับที่ร้าน'
+                            : 'Pickup'}
+                        </span>
                       </span>
-                    </div>
-                    <div className="text-[11px] font-mono font-medium text-slate-500 tabular-nums">
-                      {lang === 'th' ? 'เลขอ้างอิง:' : 'Ref:'}{' '}
-                      <span className="text-slate-700 font-semibold">
-                        {displayIds?.referenceNumber || order.orderNumber}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 pt-0.5 min-w-0">
-                      <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="truncate">{order.customerName}</span>
+                      {createdDate && (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 tabular-nums">
+                          <Clock className="w-2.5 h-2.5" />
+                          {createdDate.toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedOrderId(order.id);
-                    }}
-                    className="px-3 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-700 text-xs font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  {/* Customer Info */}
+                  <div className="space-y-1.5 text-xs flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-900 min-w-0">
+                        <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{order.customerName}</span>
+                      </div>
+                      <a
+                        href={`tel:${order.customerPhone}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline tabular-nums shrink-0"
+                      >
+                        <Phone className="w-3 h-3" />
+                        <span>{order.customerPhone}</span>
+                      </a>
+                    </div>
+
+                    <div className="flex items-start gap-1.5 text-[11px] text-slate-600">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <span className="line-clamp-1">
+                        {order.orderMode === 'delivery'
+                          ? order.deliveryAddress ||
+                            (lang === 'th' ? 'ไม่ระบุที่อยู่' : 'No address provided')
+                          : lang === 'th'
+                          ? 'รับเองที่ร้าน'
+                          : 'Self-Pickup at Store'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Footer: Total + Quick POS/Rider Action + Print + Detail */}
+                  <div
+                    className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <span>{lang === 'th' ? 'ดูรายการอาหาร' : 'View Items'}</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold text-slate-500 tabular-nums">
+                        {order.items.reduce((s, i) => s + i.quantity, 0)}{' '}
+                        {lang === 'th' ? 'รายการ' : 'items'}
+                      </div>
+                      <div className="text-sm font-black text-orange-600 tabular-nums leading-tight">
+                        ฿{formatMoney(order.totalAmount)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrintingOrderAutoPrint(false);
+                          setPrintingOrder(order);
+                        }}
+                        title={lang === 'th' ? 'พิมพ์ใบรายการ' : 'Print Receipt'}
+                        aria-label={lang === 'th' ? 'พิมพ์ใบรายการ' : 'Print Receipt'}
+                        className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition-colors"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                      </button>
+
+                      {order.status === 'pending' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleStatusChange(order, 'accepted')}
+                          className="px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          {isBusy
+                            ? lang === 'th'
+                              ? 'กำลังรับ...'
+                              : 'Accepting...'
+                            : lang === 'th'
+                            ? 'รับออเดอร์'
+                            : 'Accept'}
+                        </button>
+                      )}
+
+                      {(order.status === 'accepted' || order.status === 'preparing') && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            handleStatusChange(order, resolveNextReadyActionStatus(order.orderMode))
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {isBusy
+                              ? lang === 'th'
+                                ? 'บันทึก...'
+                                : 'Saving...'
+                              : lang === 'th'
+                              ? 'เสร็จแล้ว / พร้อมส่ง'
+                              : 'Done / Ready'}
+                          </span>
+                        </button>
+                      )}
+
+                      {order.status === 'ready_for_pickup' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleStatusChange(order, 'out_for_delivery')}
+                          className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                        >
+                          <Bike className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'th' ? 'กำลังไปส่ง' : 'On The Way'}</span>
+                        </button>
+                      )}
+
+                      {order.status === 'out_for_delivery' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleStatusChange(order, 'completed')}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer disabled:opacity-50 flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'th' ? 'ส่งสำเร็จ' : 'Delivered'}</span>
+                        </button>
+                      )}
+
+                      {(order.status === 'completed' || order.status === 'cancelled') && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrderId(order.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-700 text-xs font-extrabold whitespace-nowrap cursor-pointer inline-flex items-center gap-1 transition-colors"
+                        >
+                          <span>{lang === 'th' ? 'ดูรายการ' : 'Details'}</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
               );
             })}
           </div>

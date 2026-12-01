@@ -389,6 +389,29 @@ describe('posMenuHelpers', () => {
       expect(posSource).toContain('clearTableFloorHoldTimer');
       expect(posSource).toContain('onOpenFloorPlan()');
     });
+
+    it('uses compact header buttons and unifies Online Orders & Rider directly inside POS ONLINE zone', () => {
+      const navSource = fs.readFileSync(
+        path.resolve(__dirname, '../../components/Navigation.tsx'),
+        'utf-8'
+      );
+      expect(navSource).not.toContain("id: 'online_orders'");
+      expect(navSource).toContain('<OnlineStatusBadge lang={lang} compact />');
+      expect(navSource).toContain('<LanguageToggle lang={lang} onToggleLang={onToggleLang} compact');
+      expect(navSource).toContain('w-9 h-9');
+
+      const posSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
+        'utf-8'
+      );
+      expect(posSource).toContain('<OnlineOrdersManagerPage');
+      expect(posSource).toContain('embedded');
+      expect(posSource).not.toContain('ไปหน้า ออเดอร์ออนไลน์ & Rider');
+
+      const appSource = fs.readFileSync(path.resolve(__dirname, '../../App.tsx'), 'utf-8');
+      expect(appSource).toContain('openOnlineZoneSignal={openPosOnlineZoneNonce}');
+      expect(appSource).not.toContain("<OnlineOrdersManagerPage");
+    });
   });
 });
 

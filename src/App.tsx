@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { User } from 'firebase/auth';
 import {
   CategoryDoc,
@@ -78,11 +78,6 @@ import {
 
 import { CustomerOrderPage } from './pages/CustomerOrderPage';
 import { RiderAppPage } from './pages/RiderAppPage';
-import { lazyWithRetry } from './utils/lazyWithRetry';
-
-const OnlineOrdersManagerPage = lazyWithRetry(() =>
-  import('./pages/OnlineOrdersManagerPage').then((m) => ({ default: m.OnlineOrdersManagerPage }))
-);
 
 const FINANCE_HUB_PAGE_TAB_MAP: Partial<Record<AppPage, FinanceHubTab>> = {
   finance_hub: 'overview',
@@ -263,6 +258,8 @@ export default function App() {
   } | null>(null);
   const [centralRecipeTarget, setCentralRecipeTarget] = useState<CentralRecipeTarget | null>(null);
   const [navResetNonce, setNavResetNonce] = useState<number>(0);
+  const [openPosOnlineZoneNonce, setOpenPosOnlineZoneNonce] = useState<number>(0);
+  const [isPosOnlineZoneVisible, setIsPosOnlineZoneVisible] = useState<boolean>(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [isPosPublishingMenu, setIsPosPublishingMenu] = useState(false);
   const posHeaderActionsRef = useRef<{ publishMenu: () => void; addDish: () => void } | null>(null);
@@ -855,6 +852,11 @@ export default function App() {
         onSelectPage={(p) => {
           setCentralRecipeTarget(null);
           setNavResetNonce((n) => n + 1);
+          if (p === 'online_orders') {
+            setCurrentPage('pos');
+            setOpenPosOnlineZoneNonce((n) => n + 1);
+            return;
+          }
           setCurrentPage(p);
         }}
         onOpenCustomerDatabase={() => setIsGlobalCustomerModalOpen(true)}
@@ -889,8 +891,9 @@ export default function App() {
             settings={settings}
             lang={lang}
             onlineOrders={onlineOrders}
+            openOnlineZoneSignal={openPosOnlineZoneNonce}
+            onOnlineZoneActiveChange={setIsPosOnlineZoneVisible}
             onSettingsUpdated={handleSettingsUpdated}
-            onOpenOnlineOrdersPage={() => setCurrentPage('online_orders')}
             onOpenFloorPlan={() => setCurrentPage('floor_plan')}
             onRegisterHeaderActions={(actions) => {
               posHeaderActionsRef.current = actions;
@@ -948,27 +951,6 @@ export default function App() {
             onBack={() => setCurrentPage('pos')}
           />
         )}
-        {currentPage === 'online_orders' && (
-          <Suspense
-            fallback={
-              <div className="p-8 flex items-center justify-center text-slate-600 text-xs font-bold">
-                <Loader2 className="w-5 h-5 animate-spin text-emerald-600 mr-2" />
-                <span>{lang === 'th' ? 'กำลังโหลดระบบออเดอร์ออนไลน์...' : 'Loading Online Orders...'}</span>
-              </div>
-            }
-          >
-            <OnlineOrdersManagerPage
-              user={user}
-              settings={settings}
-              lang={lang}
-              externalOrders={onlineOrders}
-              soundEnabled={onlineSoundEnabled}
-              onToggleSound={handleToggleOnlineSound}
-              onOpenSoundPicker={() => setIsOrderSoundPickerOpen(true)}
-              onSettingsUpdated={handleSettingsUpdated}
-            />
-          </Suspense>
-        )}
         {financeHubTab !== undefined && (
           <UnifiedFinanceHubPage
             user={user}
@@ -1015,11 +997,14 @@ export default function App() {
         pendingOrders={pendingOnlineOrders}
         orderNumberingMap={onlineOrderNumberingMap}
         lang={lang}
-        isOnOnlineOrdersPage={currentPage === 'online_orders'}
+        isOnOnlineOrdersPage={currentPage === 'pos' && isPosOnlineZoneVisible}
         acceptingOrderId={acceptingOnlineOrderId}
         errorMsg={floatingAlertError}
         onAcceptOrder={handleAcceptPendingOnlineOrder}
-        onOpenOnlineOrdersPage={() => setCurrentPage('online_orders')}
+        onOpenOnlineOrdersPage={() => {
+          setCurrentPage('pos');
+          setOpenPosOnlineZoneNonce((n) => n + 1);
+        }}
       />
 
       {/* Immediate Floating Customer Cancellation Alert across POS and all Owner pages */}

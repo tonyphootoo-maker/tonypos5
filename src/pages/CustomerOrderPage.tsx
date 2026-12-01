@@ -1376,8 +1376,8 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
           </h1>
           <p className="text-xs text-slate-500 leading-relaxed">
             {lang === 'th'
-              ? 'กรุณาให้เจ้าของร้านเปิดเมนูและกด "เผยแพร่เมนูขึ้นเว็บลูกค้า" ในหน้า ออเดอร์ออนไลน์ & Rider ก่อนใช้งาน'
-              : 'Please ask the restaurant owner to publish the storefront menu in Online Orders & Rider.'}
+              ? 'กรุณาให้เจ้าของร้านเปิดเมนูและกด "เผยแพร่เมนูขึ้นเว็บ" ในหน้า POS หรือโซน ONLINE ก่อนใช้งาน'
+              : 'Please ask the restaurant owner to publish the storefront menu in POS or ONLINE Zone.'}
           </p>
         </div>
       </div>

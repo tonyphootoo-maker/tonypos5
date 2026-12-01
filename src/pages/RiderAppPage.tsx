@@ -639,8 +639,8 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
             </p>
             <p className="text-xs text-slate-400">
               {lang === 'th'
-                ? 'เปิดลิงก์ Rider จากหน้า ออเดอร์ออนไลน์ & Rider ของเจ้าของร้าน'
-                : 'Open the Rider link generated from the Owner dashboard.'}
+                ? 'เปิดลิงก์ Rider จากโซน ONLINE ในหน้า POS ของเจ้าของร้าน'
+                : 'Open the Rider link from the POS ONLINE zone in the Owner dashboard.'}
             </p>
           </div>
         ) : activeTab === 'active' ? (

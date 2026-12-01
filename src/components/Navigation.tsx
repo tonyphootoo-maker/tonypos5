@@ -18,7 +18,6 @@ import {
   Beef,
   FileSpreadsheet,
   Layers,
-  ShoppingBag,
   Users,
   UploadCloud,
   Plus,
@@ -220,15 +219,6 @@ export const Navigation: React.FC<Props> = ({
             en: 'Bills history & receipt reprint',
           },
           icon: <Receipt className="w-5 h-5 text-orange-600" />,
-        },
-        {
-          id: 'online_orders',
-          label: t.nav.onlineOrders,
-          desc: {
-            th: 'รับออเดอร์หน้าร้าน/เดลิเวอรี ส่งงาน Rider & ซิงค์ยอดเข้า P&L',
-            en: 'Manage web pickup/delivery orders, Rider dispatch & P&L sync',
-          },
-          icon: <ShoppingBag className="w-5 h-5 text-emerald-600" />,
         },
       ],
     },
@@ -507,21 +497,22 @@ export const Navigation: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Right: POS Publish/Add Dish, Shift Button, Status, Lang Switcher */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto scrollbar-none py-0.5">
+        {/* Right: Compact Utility & Action Buttons */}
+        <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto scrollbar-none py-0.5">
           {currentPage === 'pos' && onPosPublishMenu && (
             <button
               type="button"
               onClick={onPosPublishMenu}
               disabled={isPosPublishingMenu}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap disabled:opacity-60 shrink-0"
+              title={lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}
+              aria-label={lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}
+              className="w-9 h-9 rounded-xl text-xs font-bold bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center justify-center active:translate-y-[1px] disabled:opacity-60 shrink-0"
             >
               {isPosPublishingMenu ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : (
-                <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+                <UploadCloud className="w-4 h-4 shrink-0" />
               )}
-              <span>{lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}</span>
             </button>
           )}
 
@@ -529,34 +520,48 @@ export const Navigation: React.FC<Props> = ({
             <button
               type="button"
               onClick={onPosAddDish}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center gap-1.5 active:translate-y-[1px] whitespace-nowrap shrink-0"
+              title={t.menuCost.addDish}
+              aria-label={t.menuCost.addDish}
+              className="w-9 h-9 rounded-xl text-xs font-black bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center justify-center active:translate-y-[1px] shrink-0"
             >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>{t.menuCost.addDish}</span>
+              <Plus className="w-4 h-4 shrink-0" />
             </button>
           )}
 
-          {/* Shift Button */}
+          {/* Compact Shift Button */}
           <button
+            type="button"
             onClick={onOpenShiftModal}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer active:translate-y-[1px] whitespace-nowrap shrink-0 ${
+            title={activeShift ? t.nav.shiftActive : t.nav.openShift}
+            aria-label={activeShift ? t.nav.shiftActive : t.nav.openShift}
+            className={`w-9 h-9 rounded-xl text-xs font-bold flex items-center justify-center border transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
               activeShift
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
                 : 'bg-amber-50 text-amber-900 border-amber-200 shadow-[0_2px_0_#fde68a] hover:bg-amber-100'
             }`}
           >
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">
-              {activeShift ? t.nav.shiftActive : t.nav.openShift}
-            </span>
+            <Clock className="w-4 h-4 shrink-0" />
           </button>
 
-          {/* Online Order Sound Alert & Tone Selector */}
+          {/* Compact Online Order Sound Alert & Tone Selector */}
           {onToggleOnlineSound && (
             <div className="inline-flex items-stretch shrink-0">
               <button
                 type="button"
                 onClick={onToggleOnlineSound}
+                aria-label={
+                  !onlineSoundEnabled
+                    ? lang === 'th'
+                      ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
+                      : 'Order sound muted (tap to enable)'
+                    : !onlineAudioUnlocked
+                    ? lang === 'th'
+                      ? 'เปิดเสียง'
+                      : 'Enable Sound'
+                    : lang === 'th'
+                    ? 'เสียง'
+                    : 'Sound'
+                }
                 title={
                   !onlineSoundEnabled
                     ? lang === 'th'
@@ -570,7 +575,7 @@ export const Navigation: React.FC<Props> = ({
                     ? 'เสียงแจ้งเตือนออเดอร์เปิดอยู่ (กดเพื่อปิดเสียง)'
                     : 'Order alert sound is ON (tap to mute)'
                 }
-                className={`px-2.5 py-1.5 text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer active:translate-y-[1px] whitespace-nowrap shrink-0 ${
+                className={`w-9 h-9 text-xs font-bold flex items-center justify-center border transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
                   onOpenOrderSoundPicker ? 'rounded-l-xl border-r-0' : 'rounded-xl'
                 } ${
                   !onlineSoundEnabled
@@ -584,7 +589,7 @@ export const Navigation: React.FC<Props> = ({
               >
                 {onlineSoundEnabled ? (
                   <Volume2
-                    className={`w-3.5 h-3.5 shrink-0 ${
+                    className={`w-4 h-4 shrink-0 ${
                       !onlineAudioUnlocked
                         ? 'text-amber-600'
                         : hasPendingOnlineOrders
@@ -593,21 +598,8 @@ export const Navigation: React.FC<Props> = ({
                     }`}
                   />
                 ) : (
-                  <VolumeX className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                  <VolumeX className="w-4 h-4 shrink-0 text-slate-400" />
                 )}
-                <span className={!onlineAudioUnlocked && onlineSoundEnabled ? 'inline' : 'hidden sm:inline'}>
-                  {!onlineSoundEnabled
-                    ? lang === 'th'
-                      ? 'ปิดเสียง'
-                      : 'Muted'
-                    : !onlineAudioUnlocked
-                    ? lang === 'th'
-                      ? 'เปิดเสียง'
-                      : 'Enable Sound'
-                    : lang === 'th'
-                    ? 'เสียง'
-                    : 'Sound'}
-                </span>
               </button>
               {onOpenOrderSoundPicker && (
                 <button
@@ -615,7 +607,7 @@ export const Navigation: React.FC<Props> = ({
                   onClick={onOpenOrderSoundPicker}
                   aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
                   title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
-                  className={`px-2 py-1.5 rounded-r-xl border text-xs font-bold flex items-center justify-center transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
+                  className={`w-8 h-9 rounded-r-xl border text-xs font-bold flex items-center justify-center transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
                     !onlineSoundEnabled
                       ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
                       : !onlineAudioUnlocked
@@ -631,14 +623,14 @@ export const Navigation: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Online status indicator */}
-          <OnlineStatusBadge lang={lang} />
+          {/* Compact Online status indicator */}
+          <OnlineStatusBadge lang={lang} compact />
 
           {/* PWA Install Button (Android POS / Tablet / iPad / iOS) */}
           <PWAInstallButton lang={lang} variant="header" />
 
-          {/* Language Switcher */}
-          <LanguageToggle lang={lang} onToggleLang={onToggleLang} />
+          {/* Compact Language Switcher */}
+          <LanguageToggle lang={lang} onToggleLang={onToggleLang} compact className="min-h-0 h-9 px-2" />
         </div>
       </div>
 
