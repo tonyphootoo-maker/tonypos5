@@ -20,7 +20,6 @@ import {
   Layers,
   Users,
   UploadCloud,
-  Plus,
   Loader2,
   Volume2,
   VolumeX,
@@ -105,7 +104,6 @@ interface Props {
   shopName?: string;
   onPosPublishMenu?: () => void;
   isPosPublishingMenu?: boolean;
-  onPosAddDish?: () => void;
   onlineSoundEnabled?: boolean;
   onlineAudioUnlocked?: boolean;
   hasPendingOnlineOrders?: boolean;
@@ -140,7 +138,6 @@ export const Navigation: React.FC<Props> = ({
   shopName,
   onPosPublishMenu,
   isPosPublishingMenu = false,
-  onPosAddDish,
   onlineSoundEnabled = true,
   onlineAudioUnlocked = true,
   hasPendingOnlineOrders = false,
@@ -513,18 +510,6 @@ export const Navigation: React.FC<Props> = ({
               ) : (
                 <UploadCloud className="w-4 h-4 shrink-0" />
               )}
-            </button>
-          )}
-
-          {currentPage === 'pos' && onPosAddDish && (
-            <button
-              type="button"
-              onClick={onPosAddDish}
-              title={t.menuCost.addDish}
-              aria-label={t.menuCost.addDish}
-              className="w-9 h-9 rounded-xl text-xs font-black bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-[0_2px_0_#c2410c] hover:brightness-105 cursor-pointer flex items-center justify-center active:translate-y-[1px] shrink-0"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
             </button>
           )}
 

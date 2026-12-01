@@ -296,7 +296,7 @@ describe('posMenuHelpers', () => {
       expect(navSource).toContain('ฐานข้อมูลลูกค้า');
       expect(navSource).toContain('onPosPublishMenu');
       expect(navSource).toContain('เผยแพร่เมนูขึ้นเว็บ');
-      expect(navSource).toContain('onPosAddDish');
+      expect(navSource).not.toContain('onPosAddDish');
 
       const posSource = fs.readFileSync(
         path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
@@ -371,13 +371,13 @@ describe('posMenuHelpers', () => {
       expect(posBridgeSource).toContain("saveDocumentAuto('dishes',");
     });
 
-    it('places Publish Menu and Add Dish on the same header row as active shift, removes Bill/Zone from category header, and supports 0.5s hold on any table to open Floor Plan', () => {
+    it('places Publish Menu on the same header row as active shift, places compact + Add Dish directly after POS category name heading, and supports 0.5s hold on any table to open Floor Plan', () => {
       const navSource = fs.readFileSync(
         path.resolve(__dirname, '../../components/Navigation.tsx'),
         'utf-8'
       );
       expect(navSource).toContain('onPosPublishMenu');
-      expect(navSource).toContain('onPosAddDish');
+      expect(navSource).not.toContain('onPosAddDish');
       expect(navSource).toContain('onOpenShiftModal');
 
       const posSource = fs.readFileSync(
@@ -385,6 +385,9 @@ describe('posMenuHelpers', () => {
         'utf-8'
       );
       expect(posSource).not.toContain('← {t.pos.billCard}');
+      expect(posSource).toContain('handleOpenPosAddDish(selectedCategoryId)');
+      expect(posSource).toContain('title={t.menuCost.addDish}');
+      expect(posSource).toContain('aria-label={t.menuCost.addDish}');
       expect(posSource).toContain('startTableFloorHoldTimer');
       expect(posSource).toContain('clearTableFloorHoldTimer');
       expect(posSource).toContain('onOpenFloorPlan()');

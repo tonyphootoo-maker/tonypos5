@@ -262,7 +262,7 @@ export default function App() {
   const [isPosOnlineZoneVisible, setIsPosOnlineZoneVisible] = useState<boolean>(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [isPosPublishingMenu, setIsPosPublishingMenu] = useState(false);
-  const posHeaderActionsRef = useRef<{ publishMenu: () => void; addDish: () => void } | null>(null);
+  const posHeaderActionsRef = useRef<{ publishMenu: () => void } | null>(null);
 
   // Global Owner Real-Time Online Orders + Persistent Floating Alert State
   const [onlineOrders, setOnlineOrders] = useState<OnlineOrderDoc[]>([]);
@@ -869,7 +869,6 @@ export default function App() {
         shopName={settings.shopName}
         onPosPublishMenu={() => posHeaderActionsRef.current?.publishMenu()}
         isPosPublishingMenu={isPosPublishingMenu}
-        onPosAddDish={() => posHeaderActionsRef.current?.addDish()}
         onlineSoundEnabled={onlineSoundEnabled}
         onlineAudioUnlocked={onlineAudioUnlocked}
         hasPendingOnlineOrders={pendingOnlineOrders.length > 0}

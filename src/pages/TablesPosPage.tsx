@@ -184,7 +184,7 @@ interface Props {
   onOpenOnlineOrdersPage?: () => void;
   onEditDish?: (dish: DishDoc, categoryId?: string | null) => void;
   onOpenCentralRecipe?: (target: { variantId?: string; menuId?: string }) => void;
-  onRegisterHeaderActions?: (actions: { publishMenu: () => void; addDish: () => void } | null) => void;
+  onRegisterHeaderActions?: (actions: { publishMenu: () => void } | null) => void;
   onPublishingChange?: (publishing: boolean) => void;
 }
 
@@ -2205,20 +2205,17 @@ export const TablesPosPage: React.FC<Props> = ({
     onPublishingChange?.(isPublishingStorefront);
   }, [isPublishingStorefront, onPublishingChange]);
 
-  const headerActionsLatestRef = useRef<{ publishMenu: () => void; addDish: () => void }>({
+  const headerActionsLatestRef = useRef<{ publishMenu: () => void }>({
     publishMenu: () => {},
-    addDish: () => {},
   });
   headerActionsLatestRef.current = {
     publishMenu: handlePublishStorefrontFromPos,
-    addDish: () => handleOpenPosAddDish(selectedCategoryId),
   };
 
   useEffect(() => {
     if (!onRegisterHeaderActions) return;
     onRegisterHeaderActions({
       publishMenu: () => headerActionsLatestRef.current.publishMenu(),
-      addDish: () => headerActionsLatestRef.current.addDish(),
     });
     return () => {
       onRegisterHeaderActions(null);
@@ -2949,22 +2946,33 @@ export const TablesPosPage: React.FC<Props> = ({
             // Full Screen Category Menu View
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="font-black text-lg text-neutral-800 flex items-center gap-2 flex-wrap">
-                  <Utensils className="w-5 h-5 text-orange-600" />
-                  <span>
-                    {selectedCategoryId === 'all'
-                      ? t.pos.allCategories
-                      : (() => {
-                          const cat = categories.find((c) => c.id === selectedCategoryId);
-                          return (lang === 'th' && cat?.nameTh ? cat.nameTh : cat?.name) || t.pos.allCategories;
-                        })()}
-                  </span>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h3 className="font-black text-lg text-neutral-800 flex items-center gap-2 flex-wrap">
+                    <Utensils className="w-5 h-5 text-orange-600" />
+                    <span>
+                      {selectedCategoryId === 'all'
+                        ? t.pos.allCategories
+                        : (() => {
+                            const cat = categories.find((c) => c.id === selectedCategoryId);
+                            return (lang === 'th' && cat?.nameTh ? cat.nameTh : cat?.name) || t.pos.allCategories;
+                          })()}
+                    </span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPosAddDish(selectedCategoryId)}
+                    title={t.menuCost.addDish}
+                    aria-label={t.menuCost.addDish}
+                    className="w-8 h-8 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl shadow-[0_2px_0_#c2410c] hover:brightness-105 inline-flex items-center justify-center cursor-pointer active:translate-y-[1px] shrink-0"
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                  </button>
                   {activeBill?.tableName && (
                     <span className="px-2.5 py-0.5 rounded-lg bg-orange-100 text-orange-800 border border-orange-200 text-xs font-black">
                       {activeBill.tableName}
                     </span>
                   )}
-                </h3>
+                </div>
               </div>
 
               {/* Dish Cards (~30% smaller): Photo + Name, Draggable (Mouse & Touch) + Double-click Name to Edit */}
