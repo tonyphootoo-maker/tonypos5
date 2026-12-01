@@ -694,11 +694,6 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
     return filteredDishes.filter((d) => !savedFavoriteDishIdSet.has(d.id));
   }, [filteredDishes, selectedCategoryId, savedFavoriteDishIdSet]);
 
-  const totalFavoritesCount = useMemo(() => {
-    const bareOnlyCount = favoriteDishIds.filter((id) => !savedFavoriteDishIdSet.has(id)).length;
-    return savedFavoriteItems.length + bareOnlyCount;
-  }, [savedFavoriteItems.length, favoriteDishIds, savedFavoriteDishIdSet]);
-
   const handleToggleFavoriteDish = (dishId: string) => {
     setFavoriteDishIds(toggleCustomerFavoriteDishId(dishId, storeId));
   };
@@ -1440,31 +1435,21 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
             <button
               type="button"
               onClick={() => setSelectedCategoryId('favorites')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+              aria-label={lang === 'th' ? 'รายการโปรด' : 'Favorites'}
+              title={lang === 'th' ? 'รายการโปรด' : 'Favorites'}
+              className={`min-h-[38px] w-[38px] rounded-xl cursor-pointer transition-colors inline-flex items-center justify-center shrink-0 ${
                 selectedCategoryId === 'favorites'
                   ? 'bg-rose-600 text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
               <Heart
-                className={`w-3.5 h-3.5 ${
+                className={`w-4 h-4 ${
                   selectedCategoryId === 'favorites'
                     ? 'fill-white text-white'
                     : 'fill-rose-500 text-rose-500'
                 }`}
               />
-              <span>{lang === 'th' ? 'รายการโปรด' : 'Favorites'}</span>
-              {totalFavoritesCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums ${
-                    selectedCategoryId === 'favorites'
-                      ? 'bg-white/25 text-white'
-                      : 'bg-white text-rose-600'
-                  }`}
-                >
-                  {totalFavoritesCount}
-                </span>
-              )}
             </button>
             {sortedCategories.map((cat) => (
               <button

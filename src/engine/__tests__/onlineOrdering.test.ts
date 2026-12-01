@@ -1037,6 +1037,8 @@ describe('Online Ordering Engine', () => {
     expect(customerSource).not.toContain('cancelTickNowMs');
     expect(customerSource).not.toContain('formatCountdownMMSS');
     expect(customerSource).toContain('<CustomerOrderTrackingCard');
+    expect(customerSource).toContain("aria-label={lang === 'th' ? 'รายการโปรด' : 'Favorites'}");
+    expect(customerSource).not.toContain("<span>{lang === 'th' ? 'รายการโปรด' : 'Favorites'}</span>");
 
     const cardSource = fs.readFileSync(
       path.resolve(__dirname, '../../components/CustomerOrderTrackingCard.tsx'),
