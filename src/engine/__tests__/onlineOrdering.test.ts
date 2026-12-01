@@ -857,19 +857,19 @@ describe('Online Ordering Engine', () => {
     expect(map.get('ord_day1_first')).toEqual({
       sequenceNumber: 1,
       displayNumber: 'TK-001',
-      referenceNumber: '261126-001',
+      referenceNumber: 'ON-261126-0011',
       dateKey: '2026-11-26',
     });
     expect(map.get('ord_day1_second')).toEqual({
       sequenceNumber: 2,
       displayNumber: 'TK-002',
-      referenceNumber: '261126-002',
+      referenceNumber: 'ON-261126-0022',
       dateKey: '2026-11-26',
     });
     expect(map.get('ord_day2_first')).toEqual({
       sequenceNumber: 1,
       displayNumber: 'TK-001',
-      referenceNumber: '271126-001',
+      referenceNumber: 'ON-261127-9001',
       dateKey: '2026-11-27',
     });
 
@@ -877,13 +877,13 @@ describe('Online Ordering Engine', () => {
       matchesOnlineOrderSearch(sampleOrders[1], map.get('ord_day1_second'), 'tk-002')
     ).toBe(true);
     expect(
-      matchesOnlineOrderSearch(sampleOrders[1], map.get('ord_day1_second'), '261126-002')
+      matchesOnlineOrderSearch(sampleOrders[1], map.get('ord_day1_second'), 'ON-261126-0022')
     ).toBe(true);
     expect(
       matchesOnlineOrderSearch(sampleOrders[1], map.get('ord_day1_second'), '0898765432')
     ).toBe(true);
     expect(
-      matchesOnlineOrderSearch(sampleOrders[1], map.get('ord_day1_second'), '261126-001')
+      matchesOnlineOrderSearch(sampleOrders[1], map.get('ord_day1_second'), 'ON-261126-0011')
     ).toBe(false);
   });
 
@@ -975,22 +975,26 @@ describe('Online Ordering Engine', () => {
     ]);
   });
 
-  it('allows customer cancellation by pre-ready status without a 2-minute countdown timer', () => {
+  it('enforces silent 1-minute customer cancellation window across pending, accepted, and preparing states', () => {
     const createdIso = '2026-11-26T04:00:00.000Z';
     const createdMs = new Date(createdIso).getTime();
 
-    expect(ONLINE_CUSTOMER_CANCEL_WINDOW_MS).toBe(0);
+    expect(ONLINE_CUSTOMER_CANCEL_WINDOW_MS).toBe(60_000);
 
     expect(canCustomerCancelOrder({ status: 'pending', createdAt: createdIso }, createdMs + 10_000)).toEqual({
       canCancel: true,
+      remainingSeconds: 50,
+    });
+    expect(canCustomerCancelOrder({ status: 'accepted', createdAt: createdIso }, createdMs + 59_200)).toEqual({
+      canCancel: true,
+      remainingSeconds: 1,
+    });
+    expect(canCustomerCancelOrder({ status: 'preparing', createdAt: createdIso }, createdMs + 60_000)).toEqual({
+      canCancel: false,
       remainingSeconds: 0,
     });
     expect(canCustomerCancelOrder({ status: 'accepted', createdAt: createdIso }, createdMs + 95_000)).toEqual({
-      canCancel: true,
-      remainingSeconds: 0,
-    });
-    expect(canCustomerCancelOrder({ status: 'preparing', createdAt: createdIso }, createdMs + 600_000)).toEqual({
-      canCancel: true,
+      canCancel: false,
       remainingSeconds: 0,
     });
 
@@ -1014,12 +1018,11 @@ describe('Online Ordering Engine', () => {
       remainingSeconds: 0,
     });
 
-    expect(formatCountdownMMSS(120)).toBe('02:00');
-    expect(formatCountdownMMSS(65)).toBe('01:05');
+    expect(formatCountdownMMSS(60)).toBe('01:00');
     expect(formatCountdownMMSS(0)).toBe('00:00');
   });
 
-  it('maps order statuses to 4-step tracking progress, uses motorcycle icon, removes 2-min countdown, and renders status tracking cards', () => {
+  it('maps order statuses to 4-step tracking progress, removes accepted time text, uses silent 1-min cancel, and unifies order numbers', () => {
     expect(resolveOrderTrackingStepIndex('pending')).toBe(0);
     expect(resolveOrderTrackingStepIndex('accepted')).toBe(1);
     expect(resolveOrderTrackingStepIndex('preparing')).toBe(1);
@@ -1034,7 +1037,7 @@ describe('Online Ordering Engine', () => {
     );
     expect(customerSource).toContain('<DeliveryMotorcycleIcon');
     expect(customerSource).not.toContain('Truck');
-    expect(customerSource).not.toContain('cancelTickNowMs');
+    expect(customerSource).toContain('silentCancelNowMs');
     expect(customerSource).not.toContain('formatCountdownMMSS');
     expect(customerSource).toContain('<CustomerOrderTrackingCard');
     expect(customerSource).toContain("aria-label={lang === 'th' ? 'รายการโปรด' : 'Favorites'}");
@@ -1048,6 +1051,8 @@ describe('Online Ordering Engine', () => {
     expect(cardSource).toContain("status === 'out_for_delivery'");
     expect(cardSource).toContain("status === 'preparing'");
     expect(cardSource).toContain('เลขคำสั่ง');
+    expect(cardSource).not.toContain('เตรียมอาหาร (โดยประมาณ)');
+    expect(cardSource).not.toContain('formatCountdownMMSS');
   });
 
   it('persists saved customer delivery addresses with GPS coordinates and per-store favorites', () => {

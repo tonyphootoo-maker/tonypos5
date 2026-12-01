@@ -447,6 +447,7 @@ interface TrackingCardProps {
   order: OnlineOrderDoc;
   lang: Language;
   estimatedPrepMinutes?: number;
+  nowMs?: number;
   storePhoneHref: string | null;
   isExpanded: boolean;
   onToggleExpand: () => void;
@@ -462,6 +463,7 @@ export const CustomerOrderTrackingCard: React.FC<TrackingCardProps> = ({
   order,
   lang,
   estimatedPrepMinutes = 20,
+  nowMs,
   storePhoneHref,
   isExpanded,
   onToggleExpand,
@@ -473,7 +475,7 @@ export const CustomerOrderTrackingCard: React.FC<TrackingCardProps> = ({
   onAbortCancel,
 }) => {
   const created = toDateSafe(order.createdAt);
-  const { canCancel } = canCustomerCancelOrder(order);
+  const { canCancel } = canCustomerCancelOrder(order, nowMs);
   const isCancelling = cancellingOrderId === order.id;
   const isCompleted = order.status === 'completed';
   const isCancelled = order.status === 'cancelled';
@@ -518,12 +520,12 @@ export const CustomerOrderTrackingCard: React.FC<TrackingCardProps> = ({
     switch (order.status) {
       case 'pending':
         return lang === 'th'
-          ? `ร้านกำลังตรวจสอบรายการ · ประมาณ ${prepMins} นาที`
-          : `Store is reviewing your order · ~${prepMins} min`;
+          ? 'ร้านกำลังตรวจสอบรายการสั่งซื้อ'
+          : 'Store is reviewing your order';
       case 'accepted':
         return lang === 'th'
-          ? `${prepMins} นาที เตรียมอาหาร (โดยประมาณ)`
-          : `${prepMins} min preparation (approx.)`;
+          ? 'กำลังส่งรายการเข้าครัวเพื่อเตรียมอาหาร'
+          : 'Sending your order to the kitchen';
       case 'preparing':
         return lang === 'th'
           ? `${prepMins} นาที ก่อนอาหารเสร็จ (โดยประมาณ)`

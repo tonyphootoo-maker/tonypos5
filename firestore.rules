@@ -167,6 +167,8 @@ service cloud.firestore {
       return ((isSignedIn() && o.customerUid == request.auth.uid)
           || (!isSignedIn() && isValidGuestUid(o.customerUid) && orderId.size() >= 16))
         && o.status in ['pending', 'accepted', 'preparing']
+        && (o.createdAt is timestamp)
+        && request.time <= o.createdAt + duration.value(90, 's')
         && d.status == 'cancelled'
         && orderImmutableFieldsUnchanged()
         && changed.hasOnly(['status', 'cancelReason', 'cancelledAt', 'updatedAt'])

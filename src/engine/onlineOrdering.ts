@@ -919,10 +919,14 @@ export function buildOnlineOrderNumberingMap(
     entries.forEach((entry, idx) => {
       const seq = idx + 1;
       const padded = String(seq).padStart(3, '0');
+      const unifiedRef =
+        typeof entry.order.orderNumber === 'string' && entry.order.orderNumber.trim()
+          ? entry.order.orderNumber.trim()
+          : `${entry.dd}${entry.mm}${entry.yy}-${padded}`;
       result.set(entry.order.id, {
         sequenceNumber: seq,
         displayNumber: `TK-${padded}`,
-        referenceNumber: `${entry.dd}${entry.mm}${entry.yy}-${padded}`,
+        referenceNumber: unifiedRef,
         dateKey,
       });
     });
@@ -955,19 +959,33 @@ export function matchesOnlineOrderSearch(
   return haystacks.some((val) => val.toLowerCase().includes(q));
 }
 
-export const ONLINE_CUSTOMER_CANCEL_WINDOW_MS = 0;
+export const ONLINE_CUSTOMER_CANCEL_WINDOW_MS = 60_000;
 
 export function canCustomerCancelOrder(
   order: Pick<OnlineOrderDoc, 'status'> & { createdAt?: unknown },
-  _nowMs: number = Date.now()
+  nowMs: number = Date.now()
 ): { canCancel: boolean; remainingSeconds: number } {
   const eligibleStatus =
     order.status === 'pending' ||
     order.status === 'accepted' ||
     order.status === 'preparing';
+  if (!eligibleStatus) {
+    return { canCancel: false, remainingSeconds: 0 };
+  }
+
+  const createdDate = toDateSafe(order.createdAt);
+  if (!createdDate) {
+    return {
+      canCancel: true,
+      remainingSeconds: Math.ceil(ONLINE_CUSTOMER_CANCEL_WINDOW_MS / 1000),
+    };
+  }
+  const elapsedMs = Math.max(0, nowMs - createdDate.getTime());
+  const remainingMs = Math.max(0, ONLINE_CUSTOMER_CANCEL_WINDOW_MS - elapsedMs);
+
   return {
-    canCancel: eligibleStatus,
-    remainingSeconds: 0,
+    canCancel: remainingMs > 0,
+    remainingSeconds: Math.ceil(remainingMs / 1000),
   };
 }
 

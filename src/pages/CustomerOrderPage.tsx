@@ -78,6 +78,7 @@ import {
   findMissingRequiredOptionGroups,
 } from '../engine/posMenuHelpers';
 import {
+  canCustomerCancelOrder,
   getCurrentPositionWithIosFallback,
   toDateSafe,
 } from '../engine/onlineOrdering';
@@ -177,6 +178,7 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
   const [cancelConfirmOrderId, setCancelConfirmOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
+  const [silentCancelNowMs, setSilentCancelNowMs] = useState<number>(() => Date.now());
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
 
   const [favoriteDishIds, setFavoriteDishIds] = useState<string[]>([]);
@@ -496,6 +498,18 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
       return dbTime - da;
     });
   }, [authOrders, localOrders]);
+
+  useEffect(() => {
+    if (!isOrdersOpen) return;
+    const now = Date.now();
+    setSilentCancelNowMs(now);
+    const hasCancellable = customerOrders.some((o) => canCustomerCancelOrder(o, now).canCancel);
+    if (!hasCancellable) return;
+    const timer = setInterval(() => {
+      setSilentCancelNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isOrdersOpen, customerOrders]);
 
   // Load dish photos + store PromptPay QR photo lazily from publicStores/{storeId}/images
   useEffect(() => {
@@ -1195,6 +1209,16 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
   };
 
   const handleConfirmCancelOrder = async (orderId: string) => {
+    const targetOrder = customerOrders.find((o) => o.id === orderId);
+    if (targetOrder && !canCustomerCancelOrder(targetOrder, Date.now()).canCancel) {
+      setCancelConfirmOrderId(null);
+      setCancelOrderError(
+        lang === 'th'
+          ? 'หมดเวลายกเลิกคำสั่งซื้อแล้ว หรือร้านเตรียมอาหารเสร็จแล้ว'
+          : 'Cancellation window expired or order is already prepared.'
+      );
+      return;
+    }
     setCancellingOrderId(orderId);
     setCancelOrderError(null);
     try {
@@ -2713,6 +2737,7 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
                       order={ord}
                       lang={lang}
                       estimatedPrepMinutes={store?.onlineEstimatedPrepMinutes}
+                      nowMs={silentCancelNowMs}
                       storePhoneHref={storePhoneHref}
                       isExpanded={Boolean(expandedOrderIds[ord.id])}
                       onToggleExpand={() =>
