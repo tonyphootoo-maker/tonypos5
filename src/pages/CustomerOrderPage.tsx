@@ -8,7 +8,6 @@ import {
   Store,
   QrCode,
   Banknote,
-  Clock,
   CheckCircle2,
   X,
   Search,
@@ -3206,16 +3205,6 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
               <div className="rounded-2xl border border-slate-200 divide-y divide-slate-100 bg-slate-50/70 text-xs">
                 <div className="px-3.5 py-3 flex items-center justify-between gap-2">
                   <span className="text-slate-500 font-semibold flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-orange-500" />
-                    {lang === 'th' ? 'เวลาเตรียมอาหารโดยประมาณ' : 'Est. Preparation Time'}
-                  </span>
-                  <span className="font-extrabold text-slate-900">
-                    ~{store.onlineEstimatedPrepMinutes || 20} {lang === 'th' ? 'นาที' : 'mins'}
-                  </span>
-                </div>
-
-                <div className="px-3.5 py-3 flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-semibold flex items-center gap-1.5">
                     <DeliveryMotorcycleIcon className="w-4 h-4 text-orange-500" />
                     {lang === 'th' ? 'รูปแบบบริการ' : 'Service Modes'}
                   </span>
@@ -3252,20 +3241,31 @@ export const CustomerOrderPage: React.FC<Props> = ({ lang: propLang, onToggleLan
                   </div>
                 )}
 
-                <div className="px-3.5 py-3 flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-semibold flex items-center gap-1.5">
+                <div className="px-3.5 py-3 space-y-2">
+                  <div className="text-slate-500 font-semibold flex items-center gap-1.5">
                     <Banknote className="w-4 h-4 text-emerald-600" />
-                    {lang === 'th' ? 'ช่องทางชำระเงิน' : 'Payment Methods'}
-                  </span>
-                  <span className="font-extrabold text-slate-900">
-                    {qrDataUrl
-                      ? lang === 'th'
-                        ? 'เงินสด / QR พร้อมเพย์'
-                        : 'Cash / PromptPay QR'
-                      : lang === 'th'
-                      ? 'เงินสดปลายทาง / หน้าร้าน'
-                      : 'Cash'}
-                  </span>
+                    <span>{lang === 'th' ? 'ช่องทางชำระเงิน' : 'Payment Methods'}</span>
+                  </div>
+                  <div className="pl-5.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 font-semibold">
+                        {lang === 'th' ? 'Delivery (จัดส่ง)' : 'Delivery'}
+                      </span>
+                      <span className="font-extrabold text-slate-900 text-right">
+                        {lang === 'th' ? 'เงินสด, QR Code' : 'Cash, QR Code'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500 font-semibold">
+                        {lang === 'th' ? 'มารับที่ร้าน' : 'Self-Pickup'}
+                      </span>
+                      <span className="font-extrabold text-slate-900 text-right">
+                        {lang === 'th'
+                          ? 'เงินสด, QR Code, บัตรเครดิต'
+                          : 'Cash, QR Code, Credit Card'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 {store.shopPhone && (
