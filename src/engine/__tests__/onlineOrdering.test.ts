@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildAndroidGoogleNavigationUri,
   buildExternalGoogleMapsUrl,
@@ -17,12 +17,17 @@ import {
   formatNavDuration,
   getActiveOnlineZoneOrders,
   getActiveRiderZoneOrders,
+  clearCustomOrderSound,
   getBangkokBusinessWorkDate,
   getCurrentPositionWithIosFallback,
+  getCustomOrderSound,
   getMillisUntilNextBangkokMidnight,
+  getOrderSoundPreset,
   getPendingOnlineOrders,
+  getPresetLoopCycleMs,
   groupRiderCompletedOrders,
   haversineMeters,
+  isContinuousOrderAlertLoopActive,
   isOnlineOrderInActiveZone,
   isOnlineOrderInLocalPeriod,
   isOnlineOrderInRiderZone,
@@ -33,16 +38,22 @@ import {
   matchesOnlineOrderSearch,
   mercatorPixelToLatLng,
   ONLINE_CUSTOMER_CANCEL_WINDOW_MS,
+  ORDER_SOUND_PRESETS,
   parseFirestoreRestDocument,
   playIncomingOrderChime,
   playOrderAlertTestChime,
   playRiderJobChime,
+  previewOrderSoundPreset,
   resetOrderAudioForTesting,
   resolveAppMode,
   resolveNextReadyActionStatus,
   resolveOrderDestinationParam,
   resolveRiderOriginParam,
   sanitizeMenuForPublicStore,
+  setCustomOrderSound,
+  setOrderSoundPreset,
+  startContinuousOrderAlertLoop,
+  stopContinuousOrderAlertLoop,
   stripHtmlInstructions,
   unlockOrderAlertAudio,
 } from '../onlineOrdering';
@@ -1659,13 +1670,266 @@ describe('Online Ordering Engine', () => {
 
     expect(appSource).toContain('installOrderAudioUnlockListeners');
     expect(appSource).toContain('onlineSoundEnabled');
-    expect(appSource).toContain('playIncomingOrderChime');
-    expect(appSource).toContain('setInterval');
+    expect(appSource).toContain('startContinuousOrderAlertLoop');
+    expect(appSource).toContain('stopContinuousOrderAlertLoop');
     expect(navSource).toContain('onToggleOnlineSound');
     expect(riderSource).toContain('installOrderAudioUnlockListeners');
-    expect(riderSource).toContain('playRiderJobChime');
+    expect(riderSource).toContain('startContinuousOrderAlertLoop');
+    expect(riderSource).toContain('stopContinuousOrderAlertLoop');
     expect(riderSource).toContain("o.status === 'ready_for_pickup' && prevStatus !== 'ready_for_pickup'");
     expect(riderSource).toContain('handleToggleRiderSound');
+    expect(appSource).toContain('OrderSoundPickerModal');
+    expect(navSource).toContain('onOpenOrderSoundPicker');
+    expect(riderSource).toContain('OrderSoundPickerModal');
+  });
+
+  it('persists selectable POS and Rider sound presets, custom audio uploads, and previews safely', () => {
+    const prevStorage = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    const prevAudio = (globalThis as unknown as { Audio?: unknown }).Audio;
+    const storeMap = new Map<string, string>();
+    const playedAudioSrcs: string[] = [];
+
+    const mockStorage: Storage = {
+      get length() {
+        return storeMap.size;
+      },
+      clear: () => storeMap.clear(),
+      getItem: (k: string) => (storeMap.has(k) ? storeMap.get(k)! : null),
+      key: (idx: number) => Array.from(storeMap.keys())[idx] ?? null,
+      removeItem: (k: string) => {
+        storeMap.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        storeMap.set(k, v);
+      },
+    };
+
+    class MockHtmlAudio {
+      src: string;
+      volume = 1;
+      currentTime = 0;
+      constructor(src: string) {
+        this.src = src;
+      }
+      pause() {}
+      play() {
+        playedAudioSrcs.push(this.src);
+        return Promise.resolve();
+      }
+    }
+
+    try {
+      resetOrderAudioForTesting();
+      (globalThis as unknown as { localStorage: Storage }).localStorage = mockStorage;
+      (globalThis as unknown as { window: Record<string, unknown> }).window = {
+        addEventListener: () => {},
+      };
+      (globalThis as unknown as { Audio: unknown }).Audio = MockHtmlAudio;
+
+      expect(ORDER_SOUND_PRESETS.length).toBe(5);
+      expect(getOrderSoundPreset('order')).toBe('chime_classic');
+      expect(getOrderSoundPreset('rider')).toBe('melody_upbeat');
+
+      setOrderSoundPreset('order', 'urgent_double');
+      setOrderSoundPreset('rider', 'bell_bright');
+      expect(getOrderSoundPreset('order')).toBe('urgent_double');
+      expect(getOrderSoundPreset('rider')).toBe('bell_bright');
+
+      // Invalid custom audio payload should be rejected cleanly
+      expect(setCustomOrderSound('order', 'data:text/plain;base64,abc', 'bad.txt')).toEqual({
+        ok: false,
+        error: 'INVALID_AUDIO_DATA',
+      });
+
+      // Valid custom audio payload persists and plays via HTMLAudio when selected
+      const customUri = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEA';
+      expect(setCustomOrderSound('order', customUri, 'my-bell.wav')).toEqual({ ok: true });
+      expect(getOrderSoundPreset('order')).toBe('custom');
+      expect(getCustomOrderSound('order')).toEqual({
+        dataUrl: customUri,
+        fileName: 'my-bell.wav',
+      });
+      // Rider scope remains independent
+      expect(getOrderSoundPreset('rider')).toBe('bell_bright');
+
+      previewOrderSoundPreset('custom', 'order');
+      expect(playedAudioSrcs).toContain(customUri);
+
+      clearCustomOrderSound('order');
+      expect(getCustomOrderSound('order')).toBeNull();
+      expect(getOrderSoundPreset('order')).toBe('chime_classic');
+    } finally {
+      resetOrderAudioForTesting();
+      if (prevStorage === undefined) {
+        delete (globalThis as unknown as { localStorage?: Storage }).localStorage;
+      } else {
+        (globalThis as unknown as { localStorage: Storage }).localStorage = prevStorage;
+      }
+      if (prevWindow === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window: unknown }).window = prevWindow;
+      }
+      if (prevAudio === undefined) {
+        delete (globalThis as unknown as { Audio?: unknown }).Audio;
+      } else {
+        (globalThis as unknown as { Audio: unknown }).Audio = prevAudio;
+      }
+    }
+  });
+
+  it('loops alert sounds continuously back-to-back without silence gaps and stops immediately on accept', async () => {
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    const prevAudio = (globalThis as unknown as { Audio?: unknown }).Audio;
+    const prevStorage = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+    const storeMap = new Map<string, string>();
+    let oscStartCount = 0;
+    let oscStopCount = 0;
+    const audioRef: { current: { loop: boolean; paused: boolean } | null } = { current: null };
+
+    class MockOsc {
+      type = 'sine';
+      frequency = { setValueAtTime: () => {} };
+      connect() {}
+      disconnect() {}
+      start() {
+        oscStartCount += 1;
+      }
+      stop(when?: number) {
+        if (when === 0) oscStopCount += 1;
+      }
+    }
+
+    class MockAudioCtx {
+      state: 'running' = 'running';
+      currentTime = 0;
+      destination = {};
+      createBuffer() {
+        return {};
+      }
+      createBufferSource() {
+        return { buffer: null, connect: () => {}, start: () => {} };
+      }
+      createOscillator() {
+        return new MockOsc();
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: () => {},
+            linearRampToValueAtTime: () => {},
+            exponentialRampToValueAtTime: () => {},
+          },
+          connect: () => {},
+        };
+      }
+      resume() {
+        return Promise.resolve();
+      }
+    }
+
+    class MockLoopAudio {
+      src: string;
+      volume = 1;
+      loop = false;
+      currentTime = 0;
+      paused = false;
+      constructor(src: string) {
+        this.src = src;
+        audioRef.current = this;
+      }
+      play() {
+        this.paused = false;
+        return Promise.resolve();
+      }
+      pause() {
+        this.paused = true;
+      }
+    }
+
+    const mockStorage: Storage = {
+      get length() {
+        return storeMap.size;
+      },
+      clear: () => storeMap.clear(),
+      getItem: (k: string) => (storeMap.has(k) ? storeMap.get(k)! : null),
+      key: (idx: number) => Array.from(storeMap.keys())[idx] ?? null,
+      removeItem: (k: string) => {
+        storeMap.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        storeMap.set(k, v);
+      },
+    };
+
+    try {
+      vi.useFakeTimers();
+      resetOrderAudioForTesting();
+      (globalThis as unknown as { localStorage: Storage }).localStorage = mockStorage;
+      (globalThis as unknown as { window: Record<string, unknown> }).window = {
+        AudioContext: MockAudioCtx,
+        addEventListener: () => {},
+      };
+      (globalThis as unknown as { Audio: unknown }).Audio = MockLoopAudio;
+
+      // 1. Built-in preset repeats immediately at cycle boundary (no 10s dead gap)
+      const cycleMs = getPresetLoopCycleMs('chime_classic');
+      expect(cycleMs).toBeGreaterThanOrEqual(900);
+      expect(cycleMs).toBeLessThanOrEqual(1200);
+
+      startContinuousOrderAlertLoop('order');
+      expect(isContinuousOrderAlertLoopActive('order')).toBe(true);
+      const firstCycleOscs = oscStartCount;
+      expect(firstCycleOscs).toBeGreaterThan(0);
+
+      // Advance exactly one cycle -> immediately schedules second cycle back-to-back
+      vi.advanceTimersByTime(cycleMs);
+      expect(oscStartCount).toBeGreaterThan(firstCycleOscs);
+      const secondCycleOscs = oscStartCount;
+
+      // Advance one more cycle -> schedules third cycle continuously
+      vi.advanceTimersByTime(cycleMs);
+      expect(oscStartCount).toBeGreaterThan(secondCycleOscs);
+
+      // Stop immediately when order is accepted -> cuts oscillators and stops future timers
+      stopContinuousOrderAlertLoop('order');
+      expect(isContinuousOrderAlertLoopActive('order')).toBe(false);
+      expect(oscStopCount).toBeGreaterThan(0);
+      const oscCountAfterStop = oscStartCount;
+      vi.advanceTimersByTime(cycleMs * 3);
+      expect(oscStartCount).toBe(oscCountAfterStop);
+
+      // 2. Custom uploaded audio uses native HTMLAudioElement loop=true for zero-gap playback
+      setCustomOrderSound('rider', 'data:audio/wav;base64,UklGRiQAAABXQVZF', 'rider-ring.wav');
+      startContinuousOrderAlertLoop('rider');
+      expect(isContinuousOrderAlertLoopActive('rider')).toBe(true);
+      expect(audioRef.current?.loop).toBe(true);
+      expect(audioRef.current?.paused).toBe(false);
+
+      stopContinuousOrderAlertLoop('rider');
+      expect(isContinuousOrderAlertLoopActive('rider')).toBe(false);
+      expect(audioRef.current?.loop).toBe(false);
+      expect(audioRef.current?.paused).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      resetOrderAudioForTesting();
+      if (prevStorage === undefined) {
+        delete (globalThis as unknown as { localStorage?: Storage }).localStorage;
+      } else {
+        (globalThis as unknown as { localStorage: Storage }).localStorage = prevStorage;
+      }
+      if (prevWindow === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window: unknown }).window = prevWindow;
+      }
+      if (prevAudio === undefined) {
+        delete (globalThis as unknown as { Audio?: unknown }).Audio;
+      } else {
+        (globalThis as unknown as { Audio: unknown }).Audio = prevAudio;
+      }
+    }
   });
 });
 

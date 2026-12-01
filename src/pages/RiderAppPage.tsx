@@ -16,6 +16,7 @@ import {
   ChevronUp,
   Volume2,
   VolumeX,
+  Music2,
 } from 'lucide-react';
 import { Language, OnlineOrderDoc, OnlineOrderStatus, PublicStoreDoc } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -39,8 +40,9 @@ import {
   loadPrunedRiderCompletedOrderIds,
   playIncomingOrderChime,
   playOrderAlertTestChime,
-  playRiderJobChime,
   savePrunedRiderCompletedOrderIds,
+  startContinuousOrderAlertLoop,
+  stopContinuousOrderAlertLoop,
   subscribeOrderAudioUnlock,
   toDateSafe,
   unlockOrderAlertAudio,
@@ -49,6 +51,7 @@ import { PWAInstallButton } from '../components/PWAInstallButton';
 import { OfflineIndicator } from '../components/OfflineIndicator';
 import { RiderNavigationOverlay } from '../components/RiderNavigationOverlay';
 import { LanguageToggle } from '../components/LanguageToggle';
+import { OrderSoundPickerModal } from '../components/OrderSoundPickerModal';
 
 interface Props {
   lang?: Language;
@@ -92,6 +95,7 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
   const [riderAudioUnlocked, setRiderAudioUnlocked] = useState<boolean>(() =>
     isOrderAlertAudioUnlocked()
   );
+  const [isRiderSoundPickerOpen, setIsRiderSoundPickerOpen] = useState(false);
   const riderSoundEnabledRef = useRef(riderSoundEnabled);
   riderSoundEnabledRef.current = riderSoundEnabled;
   const initialRiderOrdersLoadedRef = useRef(false);
@@ -255,7 +259,7 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
                   }
                 });
                 if (hasInitialReadyJob && riderSoundEnabledRef.current) {
-                  playRiderJobChime();
+                  startContinuousOrderAlertLoop('rider');
                 }
               } else {
                 let hasNewReadyJob = false;
@@ -274,7 +278,7 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
                 }
                 if (riderSoundEnabledRef.current) {
                   if (hasNewReadyJob) {
-                    playRiderJobChime();
+                    startContinuousOrderAlertLoop('rider');
                   } else if (hasCancelledActiveJob) {
                     playIncomingOrderChime('cancel');
                   }
@@ -371,15 +375,16 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
     [activeJobs]
   );
 
-  // Repeat delivery job chime every 10s while ready-for-pickup jobs await Rider pickup
+  // Ring continuously without gaps while ready-for-pickup jobs await Rider pickup
   useEffect(() => {
-    if (!riderSoundEnabled || readyForPickupJobs.length === 0) return;
-    const timer = window.setInterval(() => {
-      if (riderSoundEnabledRef.current) {
-        playRiderJobChime();
-      }
-    }, 10000);
-    return () => window.clearInterval(timer);
+    if (!riderSoundEnabled || readyForPickupJobs.length === 0) {
+      stopContinuousOrderAlertLoop('rider');
+      return;
+    }
+    startContinuousOrderAlertLoop('rider');
+    return () => {
+      stopContinuousOrderAlertLoop('rider');
+    };
   }, [riderSoundEnabled, riderAudioUnlocked, readyForPickupJobs.length]);
 
   const completedSections = useMemo(
@@ -502,51 +507,70 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleToggleRiderSound}
-                title={
-                  !riderSoundEnabled
-                    ? lang === 'th'
-                      ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
-                      : 'Job alert sound muted (tap to enable)'
-                    : !riderAudioUnlocked
-                    ? lang === 'th'
-                      ? 'แตะเพื่อเปิดใช้งานและทดสอบเสียงแจ้งเตือนงานเข้า'
-                      : 'Tap to enable & test delivery job sound'
-                    : lang === 'th'
-                    ? 'เสียงแจ้งเตือนงานเข้าเปิดอยู่ (กดเพื่อปิดเสียง)'
-                    : 'Delivery job sound is ON (tap to mute)'
-                }
-                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
-                  !riderSoundEnabled
-                    ? 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
-                    : !riderAudioUnlocked
-                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-300 hover:bg-amber-500/30'
-                    : readyForPickupJobs.length > 0
-                    ? 'bg-orange-500/25 border-orange-400 text-orange-200 animate-pulse'
-                    : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/30'
-                }`}
-              >
-                {riderSoundEnabled ? (
-                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className={!riderAudioUnlocked && riderSoundEnabled ? 'inline' : 'hidden sm:inline'}>
-                  {!riderSoundEnabled
-                    ? lang === 'th'
-                      ? 'ปิดเสียง'
-                      : 'Muted'
-                    : !riderAudioUnlocked
-                    ? lang === 'th'
-                      ? 'เปิดเสียง'
-                      : 'Enable Sound'
-                    : lang === 'th'
-                    ? 'เสียงเปิด'
-                    : 'Sound'}
-                </span>
-              </button>
+              <div className="inline-flex items-stretch shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleRiderSound}
+                  title={
+                    !riderSoundEnabled
+                      ? lang === 'th'
+                        ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
+                        : 'Job alert sound muted (tap to enable)'
+                      : !riderAudioUnlocked
+                      ? lang === 'th'
+                        ? 'แตะเพื่อเปิดใช้งานและทดสอบเสียงแจ้งเตือนงานเข้า'
+                        : 'Tap to enable & test delivery job sound'
+                      : lang === 'th'
+                      ? 'เสียงแจ้งเตือนงานเข้าเปิดอยู่ (กดเพื่อปิดเสียง)'
+                      : 'Delivery job sound is ON (tap to mute)'
+                  }
+                  className={`px-2.5 py-1.5 rounded-l-xl border border-r-0 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                    !riderSoundEnabled
+                      ? 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                      : !riderAudioUnlocked
+                      ? 'bg-amber-500/20 border-amber-400/60 text-amber-300 hover:bg-amber-500/30'
+                      : readyForPickupJobs.length > 0
+                      ? 'bg-orange-500/25 border-orange-400 text-orange-200 animate-pulse'
+                      : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/30'
+                  }`}
+                >
+                  {riderSoundEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className={!riderAudioUnlocked && riderSoundEnabled ? 'inline' : 'hidden sm:inline'}>
+                    {!riderSoundEnabled
+                      ? lang === 'th'
+                        ? 'ปิดเสียง'
+                        : 'Muted'
+                      : !riderAudioUnlocked
+                      ? lang === 'th'
+                        ? 'เปิดเสียง'
+                        : 'Enable Sound'
+                      : lang === 'th'
+                      ? 'เสียงเปิด'
+                      : 'Sound'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsRiderSoundPickerOpen(true)}
+                  aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                  title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                  className={`px-2 py-1.5 rounded-r-xl border text-xs font-bold inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                    !riderSoundEnabled
+                      ? 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                      : !riderAudioUnlocked
+                      ? 'bg-amber-500/20 border-amber-400/60 text-amber-300 hover:bg-amber-500/30'
+                      : readyForPickupJobs.length > 0
+                      ? 'bg-orange-500/25 border-orange-400 text-orange-200'
+                      : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/30'
+                  }`}
+                >
+                  <Music2 className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              </div>
               <PWAInstallButton lang={lang} variant="button" appName="Tony's Kit Rider" theme="emerald" />
               <LanguageToggle variant="dark" lang={lang} onToggleLang={toggleLang} />
             </div>
@@ -1014,6 +1038,16 @@ export const RiderAppPage: React.FC<Props> = ({ lang: propLang }) => {
           onCompleteDelivery={handleCompleteDelivery}
         />
       )}
+
+      <OrderSoundPickerModal
+        isOpen={isRiderSoundPickerOpen}
+        onClose={() => setIsRiderSoundPickerOpen(false)}
+        scope="rider"
+        lang={lang}
+        soundEnabled={riderSoundEnabled}
+        onToggleSoundEnabled={handleToggleRiderSound}
+        theme="dark"
+      />
 
       <OfflineIndicator lang={lang} />
     </div>

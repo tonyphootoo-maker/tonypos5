@@ -25,6 +25,7 @@ import {
   Loader2,
   Volume2,
   VolumeX,
+  Music2,
 } from 'lucide-react';
 import { Language, ShiftDoc } from '../types';
 import { translations } from '../i18n/translations';
@@ -110,6 +111,7 @@ interface Props {
   onlineAudioUnlocked?: boolean;
   hasPendingOnlineOrders?: boolean;
   onToggleOnlineSound?: () => void;
+  onOpenOrderSoundPicker?: () => void;
 }
 
 type NavMenuActionId = AppPage | 'customer_database';
@@ -144,6 +146,7 @@ export const Navigation: React.FC<Props> = ({
   onlineAudioUnlocked = true,
   hasPendingOnlineOrders = false,
   onToggleOnlineSound,
+  onOpenOrderSoundPicker,
 }) => {
   const activeStoreLogoSrc = storeLogoDataUrl || DEFAULT_STORE_LOGO_SRC;
   const activeStoreLogoKey = storeLogoDataUrl ? 'custom' : 'default';
@@ -548,61 +551,84 @@ export const Navigation: React.FC<Props> = ({
             </span>
           </button>
 
-          {/* Online Order Sound Alert Button */}
+          {/* Online Order Sound Alert & Tone Selector */}
           {onToggleOnlineSound && (
-            <button
-              type="button"
-              onClick={onToggleOnlineSound}
-              title={
-                !onlineSoundEnabled
-                  ? lang === 'th'
-                    ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
-                    : 'Order sound muted (tap to enable)'
-                  : !onlineAudioUnlocked
-                  ? lang === 'th'
-                    ? 'แตะเพื่อเปิดใช้งานและทดสอบเสียงแจ้งเตือนออเดอร์'
-                    : 'Tap to enable & test order alert sound'
-                  : lang === 'th'
-                  ? 'เสียงแจ้งเตือนออเดอร์เปิดอยู่ (กดเพื่อปิดเสียง)'
-                  : 'Order alert sound is ON (tap to mute)'
-              }
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer active:translate-y-[1px] whitespace-nowrap shrink-0 ${
-                !onlineSoundEnabled
-                  ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                  : !onlineAudioUnlocked
-                  ? 'bg-amber-50 text-amber-800 border-amber-300 shadow-[0_2px_0_#fcd34d] hover:bg-amber-100'
-                  : hasPendingOnlineOrders
-                  ? 'bg-red-50 text-red-700 border-red-300 shadow-[0_2px_0_#fca5a5] animate-pulse'
-                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
-              }`}
-            >
-              {onlineSoundEnabled ? (
-                <Volume2
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    !onlineAudioUnlocked
-                      ? 'text-amber-600'
+            <div className="inline-flex items-stretch shrink-0">
+              <button
+                type="button"
+                onClick={onToggleOnlineSound}
+                title={
+                  !onlineSoundEnabled
+                    ? lang === 'th'
+                      ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
+                      : 'Order sound muted (tap to enable)'
+                    : !onlineAudioUnlocked
+                    ? lang === 'th'
+                      ? 'แตะเพื่อเปิดใช้งานและทดสอบเสียงแจ้งเตือนออเดอร์'
+                      : 'Tap to enable & test order alert sound'
+                    : lang === 'th'
+                    ? 'เสียงแจ้งเตือนออเดอร์เปิดอยู่ (กดเพื่อปิดเสียง)'
+                    : 'Order alert sound is ON (tap to mute)'
+                }
+                className={`px-2.5 py-1.5 text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer active:translate-y-[1px] whitespace-nowrap shrink-0 ${
+                  onOpenOrderSoundPicker ? 'rounded-l-xl border-r-0' : 'rounded-xl'
+                } ${
+                  !onlineSoundEnabled
+                    ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                    : !onlineAudioUnlocked
+                    ? 'bg-amber-50 text-amber-800 border-amber-300 shadow-[0_2px_0_#fcd34d] hover:bg-amber-100'
+                    : hasPendingOnlineOrders
+                    ? 'bg-red-50 text-red-700 border-red-300 shadow-[0_2px_0_#fca5a5] animate-pulse'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
+                }`}
+              >
+                {onlineSoundEnabled ? (
+                  <Volume2
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      !onlineAudioUnlocked
+                        ? 'text-amber-600'
+                        : hasPendingOnlineOrders
+                        ? 'text-red-600'
+                        : 'text-emerald-600'
+                    }`}
+                  />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                )}
+                <span className={!onlineAudioUnlocked && onlineSoundEnabled ? 'inline' : 'hidden sm:inline'}>
+                  {!onlineSoundEnabled
+                    ? lang === 'th'
+                      ? 'ปิดเสียง'
+                      : 'Muted'
+                    : !onlineAudioUnlocked
+                    ? lang === 'th'
+                      ? 'เปิดเสียง'
+                      : 'Enable Sound'
+                    : lang === 'th'
+                    ? 'เสียง'
+                    : 'Sound'}
+                </span>
+              </button>
+              {onOpenOrderSoundPicker && (
+                <button
+                  type="button"
+                  onClick={onOpenOrderSoundPicker}
+                  aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                  title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                  className={`px-2 py-1.5 rounded-r-xl border text-xs font-bold flex items-center justify-center transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
+                    !onlineSoundEnabled
+                      ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                      : !onlineAudioUnlocked
+                      ? 'bg-amber-50 text-amber-800 border-amber-300 shadow-[0_2px_0_#fcd34d] hover:bg-amber-100'
                       : hasPendingOnlineOrders
-                      ? 'text-red-600'
-                      : 'text-emerald-600'
+                      ? 'bg-red-50 text-red-700 border-red-300 shadow-[0_2px_0_#fca5a5]'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
                   }`}
-                />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                >
+                  <Music2 className="w-3.5 h-3.5 shrink-0" />
+                </button>
               )}
-              <span className={!onlineAudioUnlocked && onlineSoundEnabled ? 'inline' : 'hidden sm:inline'}>
-                {!onlineSoundEnabled
-                  ? lang === 'th'
-                    ? 'ปิดเสียง'
-                    : 'Muted'
-                  : !onlineAudioUnlocked
-                  ? lang === 'th'
-                    ? 'เปิดเสียง'
-                    : 'Enable Sound'
-                  : lang === 'th'
-                  ? 'เสียง'
-                  : 'Sound'}
-              </span>
-            </button>
+            </div>
           )}
 
           {/* Online status indicator */}

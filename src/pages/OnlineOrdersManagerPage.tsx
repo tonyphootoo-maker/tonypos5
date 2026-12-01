@@ -24,6 +24,7 @@ import {
   Upload,
   RotateCcw,
   Image as ImageIcon,
+  Music2,
 } from 'lucide-react';
 import {
   CategoryDoc,
@@ -69,6 +70,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { MenuItem as CostMenuItem } from '../costing/types';
 import { COST_COLLECTIONS } from '../costing/services/firebaseSyncService';
 import { StorageService } from '../costing/services/storageService';
+import { OrderSoundPickerModal } from '../components/OrderSoundPickerModal';
 
 interface Props {
   user: FirebaseUser;
@@ -77,6 +79,7 @@ interface Props {
   externalOrders?: OnlineOrderDoc[];
   soundEnabled?: boolean;
   onToggleSound?: () => void;
+  onOpenSoundPicker?: () => void;
   onSettingsUpdated: (newSettings: SettingsDoc, logoDataUrl?: string | null) => void;
 }
 
@@ -87,6 +90,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
   externalOrders,
   soundEnabled: propSoundEnabled,
   onToggleSound,
+  onOpenSoundPicker,
   onSettingsUpdated,
 }) => {
   const [localOrders, setLocalOrders] = useState<OnlineOrderDoc[]>([]);
@@ -102,6 +106,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
   const [statusFilter, setStatusFilter] = useState<OnlineManagerStatusFilter>('active');
   const [searchQuery, setSearchQuery] = useState('');
   const [localSoundEnabled, setLocalSoundEnabled] = useState(true);
+  const [isLocalSoundPickerOpen, setIsLocalSoundPickerOpen] = useState(false);
   const soundEnabled = propSoundEnabled ?? localSoundEnabled;
   const orders = externalOrders ?? localOrders;
 
@@ -561,41 +566,57 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              if (onToggleSound) {
-                onToggleSound();
-              } else {
-                unlockOrderAlertAudio();
-                setLocalSoundEnabled((s) => {
-                  const next = !s;
-                  if (next) playOrderAlertTestChime('order');
-                  return next;
-                });
-              }
-            }}
-            className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              soundEnabled
-                ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
-                : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
-            }`}
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-4 h-4 text-emerald-600" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-slate-400" />
-            )}
-            <span>
-              {soundEnabled
-                ? lang === 'th'
-                  ? 'เสียงแจ้งเตือน'
-                  : 'Sound On'
-                : lang === 'th'
-                ? 'ปิดเสียง'
-                : 'Muted'}
-            </span>
-          </button>
+          <div className="inline-flex items-stretch shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (onToggleSound) {
+                  onToggleSound();
+                } else {
+                  unlockOrderAlertAudio();
+                  setLocalSoundEnabled((s) => {
+                    const next = !s;
+                    if (next) playOrderAlertTestChime('order');
+                    return next;
+                  });
+                }
+              }}
+              className={`px-3.5 py-2 rounded-l-xl border border-r-0 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                soundEnabled
+                  ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+                  : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
+              }`}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-slate-400" />
+              )}
+              <span>
+                {soundEnabled
+                  ? lang === 'th'
+                    ? 'เสียงแจ้งเตือน'
+                    : 'Sound On'
+                  : lang === 'th'
+                  ? 'ปิดเสียง'
+                  : 'Muted'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => (onOpenSoundPicker ? onOpenSoundPicker() : setIsLocalSoundPickerOpen(true))}
+              title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+              aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+              className={`px-2.5 py-2 rounded-r-xl border text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                soundEnabled
+                  ? 'bg-white border-slate-200 text-orange-600 hover:bg-orange-50'
+                  : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
+              }`}
+            >
+              <Music2 className="w-4 h-4" />
+              <span className="hidden sm:inline">{lang === 'th' ? 'เลือกเสียง' : 'Tone'}</span>
+            </button>
+          </div>
 
           <button
             type="button"
@@ -1261,6 +1282,25 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
           variant="danger"
           onConfirm={handleConfirmDelete}
           onCancel={() => setDeleteTargetOrder(null)}
+        />
+      )}
+
+      {!onOpenSoundPicker && (
+        <OrderSoundPickerModal
+          isOpen={isLocalSoundPickerOpen}
+          onClose={() => setIsLocalSoundPickerOpen(false)}
+          scope="order"
+          lang={lang}
+          soundEnabled={soundEnabled}
+          onToggleSoundEnabled={() => {
+            unlockOrderAlertAudio();
+            setLocalSoundEnabled((s) => {
+              const next = !s;
+              if (next) playOrderAlertTestChime('order');
+              return next;
+            });
+          }}
+          theme="light"
         />
       )}
     </div>

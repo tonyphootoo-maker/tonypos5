@@ -1085,8 +1085,190 @@ export function getActiveRiderZoneOrders(orders: OnlineOrderDoc[]): OnlineOrderD
 }
 
 export type OrderAlertSoundKind = 'order' | 'rider' | 'cancel';
+export type OrderAlertSoundScope = 'order' | 'rider';
+export type OrderSoundPresetId =
+  | 'chime_classic'
+  | 'bell_bright'
+  | 'melody_upbeat'
+  | 'urgent_double'
+  | 'soft_marimba'
+  | 'custom';
+
+export interface OrderSoundPresetOption {
+  id: Exclude<OrderSoundPresetId, 'custom'>;
+  nameTh: string;
+  nameEn: string;
+  descTh: string;
+  descEn: string;
+}
+
+export const ORDER_SOUND_PRESETS: OrderSoundPresetOption[] = [
+  {
+    id: 'chime_classic',
+    nameTh: 'ติ๊งต่องคลาสสิก',
+    nameEn: 'Classic POS Chime',
+    descTh: 'เสียงกระดิ่ง 3 โน้ตมาตรฐานร้านอาหาร',
+    descEn: 'Warm 3-note restaurant doorbell',
+  },
+  {
+    id: 'bell_bright',
+    nameTh: 'กระดิ่งเคาน์เตอร์ดังชัด',
+    nameEn: 'Bright Service Bell',
+    descTh: 'เสียงใสกังวาน ตัดเสียงรบกวนในครัวได้ดี',
+    descEn: 'Crisp high-pitch service counter bell',
+  },
+  {
+    id: 'melody_upbeat',
+    nameTh: 'เมโลดี้สดใส',
+    nameEn: 'Upbeat Courier Chime',
+    descTh: 'เสียงตัวโน้ตจังหวะเร็ว ฟังง่ายชัดเจน',
+    descEn: 'Lively ascending 4-note chime',
+  },
+  {
+    id: 'urgent_double',
+    nameTh: 'เสียงเตือนเร่งด่วน',
+    nameEn: 'Urgent Triple Ring',
+    descTh: 'ดังถี่ 3 จังหวะ เหมาะสำหรับช่วงลูกค้าเยอะ',
+    descEn: 'High-attention triple pulse alert',
+  },
+  {
+    id: 'soft_marimba',
+    nameTh: 'มาริมบานุ่มนวล',
+    nameEn: 'Soft Marimba',
+    descTh: 'โทนเสียงทุ้มนุ่ม สบายหูไม่แสบแก้วหู',
+    descEn: 'Gentle wooden marimba triad',
+  },
+];
+
+const SOUND_STORAGE_KEYS: Record<
+  OrderAlertSoundScope,
+  { preset: string; customData: string; customName: string; defaultPreset: Exclude<OrderSoundPresetId, 'custom'> }
+> = {
+  order: {
+    preset: 'kinpos_online_sound_preset',
+    customData: 'kinpos_online_custom_sound_data',
+    customName: 'kinpos_online_custom_sound_name',
+    defaultPreset: 'chime_classic',
+  },
+  rider: {
+    preset: 'kinpos_rider_sound_preset',
+    customData: 'kinpos_rider_custom_sound_data',
+    customName: 'kinpos_rider_custom_sound_name',
+    defaultPreset: 'melody_upbeat',
+  },
+};
+
+export function getOrderSoundPreset(scope: OrderAlertSoundScope): OrderSoundPresetId {
+  const cfg = SOUND_STORAGE_KEYS[scope];
+  try {
+    if (typeof localStorage === 'undefined') return cfg.defaultPreset;
+    const raw = localStorage.getItem(cfg.preset);
+    if (
+      raw === 'chime_classic' ||
+      raw === 'bell_bright' ||
+      raw === 'melody_upbeat' ||
+      raw === 'urgent_double' ||
+      raw === 'soft_marimba' ||
+      raw === 'custom'
+    ) {
+      if (raw === 'custom' && !localStorage.getItem(cfg.customData)) {
+        return cfg.defaultPreset;
+      }
+      return raw;
+    }
+    return cfg.defaultPreset;
+  } catch {
+    return cfg.defaultPreset;
+  }
+}
+
+export function setOrderSoundPreset(scope: OrderAlertSoundScope, preset: OrderSoundPresetId): void {
+  const cfg = SOUND_STORAGE_KEYS[scope];
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(cfg.preset, preset);
+    if (activeLoopState[scope].active) {
+      stopLoopPlaybackOnly(scope);
+      runLoopCycle(scope);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getCustomOrderSound(
+  scope: OrderAlertSoundScope
+): { dataUrl: string; fileName: string } | null {
+  const cfg = SOUND_STORAGE_KEYS[scope];
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const dataUrl = localStorage.getItem(cfg.customData);
+    if (!dataUrl || !dataUrl.startsWith('data:audio/')) return null;
+    const fileName = localStorage.getItem(cfg.customName) || 'custom-sound';
+    return { dataUrl, fileName };
+  } catch {
+    return null;
+  }
+}
+
+export function setCustomOrderSound(
+  scope: OrderAlertSoundScope,
+  dataUrl: string,
+  fileName: string
+): { ok: boolean; error?: string } {
+  if (!dataUrl || !dataUrl.startsWith('data:audio/')) {
+    return { ok: false, error: 'INVALID_AUDIO_DATA' };
+  }
+  const cfg = SOUND_STORAGE_KEYS[scope];
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { ok: false, error: 'STORAGE_UNAVAILABLE' };
+    }
+    localStorage.setItem(cfg.customData, dataUrl);
+    localStorage.setItem(cfg.customName, fileName.trim() || 'custom-sound');
+    localStorage.setItem(cfg.preset, 'custom');
+    if (activeLoopState[scope].active) {
+      stopLoopPlaybackOnly(scope);
+      runLoopCycle(scope);
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'STORAGE_QUOTA_EXCEEDED' };
+  }
+}
+
+export function clearCustomOrderSound(scope: OrderAlertSoundScope): void {
+  const cfg = SOUND_STORAGE_KEYS[scope];
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(cfg.customData);
+    localStorage.removeItem(cfg.customName);
+    if (localStorage.getItem(cfg.preset) === 'custom') {
+      localStorage.setItem(cfg.preset, cfg.defaultPreset);
+    }
+    if (activeLoopState[scope].active) {
+      stopLoopPlaybackOnly(scope);
+      runLoopCycle(scope);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+interface LoopChannelState {
+  active: boolean;
+  timerId: ReturnType<typeof setTimeout> | null;
+  activeOscillators: OscillatorNode[];
+  loopAudio: HTMLAudioElement | null;
+}
+
+const activeLoopState: Record<OrderAlertSoundScope, LoopChannelState> = {
+  order: { active: false, timerId: null, activeOscillators: [], loopAudio: null },
+  rider: { active: false, timerId: null, activeOscillators: [], loopAudio: null },
+};
 
 let sharedAlertAudioCtx: AudioContext | null = null;
+let sharedCustomAudioElement: HTMLAudioElement | null = null;
 let orderAudioUnlocked = false;
 let orderAudioUnlockListenersInstalled = false;
 let pendingDeferredChimeKind: OrderAlertSoundKind | null = null;
@@ -1193,40 +1375,127 @@ function playFallbackWavElement(): void {
   }
 }
 
-function scheduleChimeNotes(ctx: AudioContext, kind: OrderAlertSoundKind): void {
+function stopSharedCustomAudio(): void {
+  try {
+    if (sharedCustomAudioElement) {
+      sharedCustomAudioElement.pause();
+      sharedCustomAudioElement.currentTime = 0;
+    }
+  } catch {
+    // Ignore pause errors
+  }
+}
+
+function playCustomAudioDataUrl(dataUrl: string, onPlaybackFailed?: () => void): boolean {
+  try {
+    if (typeof Audio === 'undefined') return false;
+    stopSharedCustomAudio();
+    const audio = new Audio(dataUrl);
+    audio.volume = 0.9;
+    sharedCustomAudioElement = audio;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        onPlaybackFailed?.();
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface SynthNoteSpec {
+  freq: number;
+  offset: number;
+  duration: number;
+  gain: number;
+  wave?: OscillatorType;
+}
+
+function getNotesForKindAndPreset(
+  kind: OrderAlertSoundKind,
+  preset: Exclude<OrderSoundPresetId, 'custom'>
+): SynthNoteSpec[] {
+  if (kind === 'cancel') {
+    return [
+      { freq: 783.99, offset: 0.0, duration: 0.16, gain: 0.34, wave: 'triangle' },
+      { freq: 523.25, offset: 0.16, duration: 0.24, gain: 0.34, wave: 'triangle' },
+      { freq: 783.99, offset: 0.46, duration: 0.16, gain: 0.34, wave: 'triangle' },
+      { freq: 523.25, offset: 0.62, duration: 0.26, gain: 0.36, wave: 'triangle' },
+    ];
+  }
+
+  switch (preset) {
+    case 'bell_bright':
+      return [
+        { freq: 1975.53, offset: 0.0, duration: 0.24, gain: 0.34, wave: 'sine' },
+        { freq: 2637.02, offset: 0.0, duration: 0.18, gain: 0.18, wave: 'triangle' },
+        { freq: 1975.53, offset: 0.34, duration: 0.28, gain: 0.36, wave: 'sine' },
+        { freq: 2637.02, offset: 0.34, duration: 0.22, gain: 0.2, wave: 'triangle' },
+        { freq: 1975.53, offset: 0.72, duration: 0.34, gain: 0.36, wave: 'sine' },
+      ];
+    case 'melody_upbeat':
+      return [
+        { freq: 880, offset: 0.0, duration: 0.13, gain: 0.34, wave: 'triangle' },
+        { freq: 1108.73, offset: 0.1, duration: 0.13, gain: 0.34, wave: 'triangle' },
+        { freq: 1318.51, offset: 0.2, duration: 0.14, gain: 0.36, wave: 'triangle' },
+        { freq: 1760, offset: 0.31, duration: 0.26, gain: 0.38, wave: 'triangle' },
+        { freq: 880, offset: 0.64, duration: 0.13, gain: 0.34, wave: 'triangle' },
+        { freq: 1108.73, offset: 0.74, duration: 0.13, gain: 0.34, wave: 'triangle' },
+        { freq: 1318.51, offset: 0.84, duration: 0.14, gain: 0.36, wave: 'triangle' },
+        { freq: 1760, offset: 0.95, duration: 0.3, gain: 0.4, wave: 'triangle' },
+      ];
+    case 'urgent_double':
+      return [
+        { freq: 987.77, offset: 0.0, duration: 0.11, gain: 0.38, wave: 'sawtooth' },
+        { freq: 1318.51, offset: 0.12, duration: 0.14, gain: 0.38, wave: 'triangle' },
+        { freq: 987.77, offset: 0.34, duration: 0.11, gain: 0.38, wave: 'sawtooth' },
+        { freq: 1318.51, offset: 0.46, duration: 0.14, gain: 0.38, wave: 'triangle' },
+        { freq: 987.77, offset: 0.68, duration: 0.11, gain: 0.4, wave: 'sawtooth' },
+        { freq: 1318.51, offset: 0.8, duration: 0.22, gain: 0.4, wave: 'triangle' },
+      ];
+    case 'soft_marimba':
+      return [
+        { freq: 698.46, offset: 0.0, duration: 0.16, gain: 0.34, wave: 'sine' },
+        { freq: 880, offset: 0.13, duration: 0.16, gain: 0.34, wave: 'sine' },
+        { freq: 1046.5, offset: 0.26, duration: 0.2, gain: 0.36, wave: 'sine' },
+        { freq: 1396.91, offset: 0.4, duration: 0.32, gain: 0.36, wave: 'sine' },
+      ];
+    case 'chime_classic':
+    default:
+      return [
+        { freq: 1046.5, offset: 0.0, duration: 0.14, gain: 0.34, wave: 'triangle' },
+        { freq: 1318.51, offset: 0.11, duration: 0.15, gain: 0.36, wave: 'triangle' },
+        { freq: 1567.98, offset: 0.22, duration: 0.26, gain: 0.38, wave: 'triangle' },
+        { freq: 1046.5, offset: 0.54, duration: 0.14, gain: 0.34, wave: 'triangle' },
+        { freq: 1318.51, offset: 0.65, duration: 0.15, gain: 0.36, wave: 'triangle' },
+        { freq: 1567.98, offset: 0.76, duration: 0.32, gain: 0.4, wave: 'triangle' },
+      ];
+  }
+}
+
+export function getPresetLoopCycleMs(preset: Exclude<OrderSoundPresetId, 'custom'>): number {
+  const notes = getNotesForKindAndPreset('order', preset);
+  const maxEndSec = notes.reduce((max, n) => Math.max(max, n.offset + n.duration), 0.72);
+  return Math.max(400, Math.ceil(maxEndSec * 1000));
+}
+
+function scheduleChimeNotes(
+  ctx: AudioContext,
+  kind: OrderAlertSoundKind,
+  preset: Exclude<OrderSoundPresetId, 'custom'>,
+  trackOscillators?: OscillatorNode[]
+): void {
   const now = ctx.currentTime + 0.02;
-  const notes: Array<{ freq: number; offset: number; duration: number; gain: number }> =
-    kind === 'rider'
-      ? [
-          { freq: 880, offset: 0.0, duration: 0.14, gain: 0.34 },
-          { freq: 1174.66, offset: 0.11, duration: 0.14, gain: 0.34 },
-          { freq: 1760, offset: 0.22, duration: 0.26, gain: 0.38 },
-          { freq: 880, offset: 0.54, duration: 0.14, gain: 0.34 },
-          { freq: 1174.66, offset: 0.65, duration: 0.14, gain: 0.34 },
-          { freq: 1760, offset: 0.76, duration: 0.32, gain: 0.4 },
-        ]
-      : kind === 'cancel'
-      ? [
-          { freq: 783.99, offset: 0.0, duration: 0.16, gain: 0.34 },
-          { freq: 523.25, offset: 0.16, duration: 0.24, gain: 0.34 },
-          { freq: 783.99, offset: 0.46, duration: 0.16, gain: 0.34 },
-          { freq: 523.25, offset: 0.62, duration: 0.26, gain: 0.36 },
-        ]
-      : [
-          { freq: 1046.5, offset: 0.0, duration: 0.14, gain: 0.34 },
-          { freq: 1318.51, offset: 0.11, duration: 0.15, gain: 0.36 },
-          { freq: 1567.98, offset: 0.22, duration: 0.26, gain: 0.38 },
-          { freq: 1046.5, offset: 0.54, duration: 0.14, gain: 0.34 },
-          { freq: 1318.51, offset: 0.65, duration: 0.15, gain: 0.36 },
-          { freq: 1567.98, offset: 0.76, duration: 0.32, gain: 0.4 },
-        ];
+  const notes = getNotesForKindAndPreset(kind, preset);
 
   for (const n of notes) {
     const osc = ctx.createOscillator();
     const gainNode = ctx.createGain();
     const startAt = now + n.offset;
     const stopAt = startAt + n.duration;
-    osc.type = 'triangle';
+    osc.type = n.wave || 'triangle';
     osc.frequency.setValueAtTime(n.freq, startAt);
     gainNode.gain.setValueAtTime(0.0001, startAt);
     gainNode.gain.linearRampToValueAtTime(n.gain, startAt + 0.015);
@@ -1235,6 +1504,9 @@ function scheduleChimeNotes(ctx: AudioContext, kind: OrderAlertSoundKind): void 
     gainNode.connect(ctx.destination);
     osc.start(startAt);
     osc.stop(stopAt + 0.02);
+    if (trackOscillators) {
+      trackOscillators.push(osc);
+    }
   }
 }
 
@@ -1293,8 +1565,17 @@ export function unlockOrderAlertAudio(): boolean {
     if (pendingDeferredChimeKind) {
       const deferredKind = pendingDeferredChimeKind;
       pendingDeferredChimeKind = null;
-      playIncomingOrderChime(deferredKind, { force: true });
+      const deferredScope: OrderAlertSoundScope = deferredKind === 'rider' ? 'rider' : 'order';
+      if (!activeLoopState[deferredScope].active) {
+        playIncomingOrderChime(deferredKind, { force: true });
+      }
     }
+    (['order', 'rider'] as OrderAlertSoundScope[]).forEach((scope) => {
+      const st = activeLoopState[scope];
+      if (st.active && st.timerId === null && st.loopAudio === null) {
+        runLoopCycle(scope);
+      }
+    });
   };
 
   if (ctx.state === 'running') {
@@ -1349,6 +1630,10 @@ export function installOrderAudioUnlockListeners(): void {
 }
 
 export function resetOrderAudioForTesting(): void {
+  stopContinuousOrderAlertLoop('order');
+  stopContinuousOrderAlertLoop('rider');
+  stopSharedCustomAudio();
+  sharedCustomAudioElement = null;
   sharedAlertAudioCtx = null;
   orderAudioUnlocked = false;
   orderAudioUnlockListenersInstalled = false;
@@ -1357,9 +1642,172 @@ export function resetOrderAudioForTesting(): void {
   orderAudioUnlockListeners.clear();
 }
 
+function stopLoopPlaybackOnly(scope: OrderAlertSoundScope): void {
+  const st = activeLoopState[scope];
+  if (st.timerId !== null) {
+    clearTimeout(st.timerId);
+    st.timerId = null;
+  }
+  if (st.activeOscillators.length > 0) {
+    for (const osc of st.activeOscillators) {
+      try {
+        osc.stop(0);
+      } catch {
+        // Ignore already-stopped oscillator
+      }
+      try {
+        osc.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+    }
+    st.activeOscillators = [];
+  }
+  if (st.loopAudio) {
+    try {
+      st.loopAudio.loop = false;
+      st.loopAudio.pause();
+      st.loopAudio.currentTime = 0;
+    } catch {
+      // Ignore HTMLAudio stop errors
+    }
+    st.loopAudio = null;
+  }
+}
+
+function runLoopCycle(scope: OrderAlertSoundScope): void {
+  const st = activeLoopState[scope];
+  if (!st.active || typeof window === 'undefined') return;
+
+  installOrderAudioUnlockListeners();
+  const kind: OrderAlertSoundKind = scope === 'rider' ? 'rider' : 'order';
+  const selectedPreset = getOrderSoundPreset(scope);
+
+  if (selectedPreset === 'custom') {
+    const custom = getCustomOrderSound(scope);
+    if (custom && typeof Audio !== 'undefined') {
+      stopLoopPlaybackOnly(scope);
+      try {
+        const audio = new Audio(custom.dataUrl);
+        audio.volume = 0.9;
+        audio.loop = true;
+        st.loopAudio = audio;
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            if (!st.active) return;
+            st.loopAudio = null;
+            runWebAudioLoopCycle(scope, kind, SOUND_STORAGE_KEYS[scope].defaultPreset);
+          });
+        }
+        triggerDeviceVibration(kind);
+        return;
+      } catch {
+        st.loopAudio = null;
+      }
+    }
+  }
+
+  const resolvedSynthPreset: Exclude<OrderSoundPresetId, 'custom'> =
+    selectedPreset === 'custom' ? SOUND_STORAGE_KEYS[scope].defaultPreset : selectedPreset;
+  runWebAudioLoopCycle(scope, kind, resolvedSynthPreset);
+}
+
+function runWebAudioLoopCycle(
+  scope: OrderAlertSoundScope,
+  kind: OrderAlertSoundKind,
+  preset: Exclude<OrderSoundPresetId, 'custom'>
+): void {
+  const st = activeLoopState[scope];
+  if (!st.active || typeof window === 'undefined') return;
+
+  const cycleMs = getPresetLoopCycleMs(preset);
+  const ctx = getSharedAlertAudioContext();
+
+  if (!ctx) {
+    playFallbackWavElement();
+    st.timerId = setTimeout(() => {
+      st.timerId = null;
+      runLoopCycle(scope);
+    }, cycleMs);
+    return;
+  }
+
+  if (ctx.state === 'running') {
+    orderAudioUnlocked = true;
+    pendingDeferredChimeKind = null;
+    st.activeOscillators = [];
+    scheduleChimeNotes(ctx, kind, preset, st.activeOscillators);
+    triggerDeviceVibration(kind);
+    st.timerId = setTimeout(() => {
+      st.timerId = null;
+      runLoopCycle(scope);
+    }, cycleMs);
+    return;
+  }
+
+  if (typeof ctx.resume === 'function') {
+    try {
+      const res = ctx.resume();
+      if (res && typeof res.then === 'function') {
+        res
+          .then(() => {
+            if (!st.active) return;
+            if (ctx.state === 'running') {
+              const wasUnlocked = orderAudioUnlocked;
+              orderAudioUnlocked = true;
+              if (!wasUnlocked) notifyOrderAudioUnlockListeners();
+              pendingDeferredChimeKind = null;
+              st.activeOscillators = [];
+              scheduleChimeNotes(ctx, kind, preset, st.activeOscillators);
+              triggerDeviceVibration(kind);
+              st.timerId = setTimeout(() => {
+                st.timerId = null;
+                runLoopCycle(scope);
+              }, cycleMs);
+            } else {
+              pendingDeferredChimeKind = kind;
+            }
+          })
+          .catch(() => {
+            if (st.active) {
+              pendingDeferredChimeKind = kind;
+            }
+          });
+        return;
+      }
+    } catch {
+      // Fall through to deferred unlock
+    }
+  }
+
+  pendingDeferredChimeKind = kind;
+}
+
+export function startContinuousOrderAlertLoop(scope: OrderAlertSoundScope): void {
+  if (typeof window === 'undefined') return;
+  const st = activeLoopState[scope];
+  if (st.active) return;
+  st.active = true;
+  runLoopCycle(scope);
+}
+
+export function stopContinuousOrderAlertLoop(scope: OrderAlertSoundScope): void {
+  const st = activeLoopState[scope];
+  st.active = false;
+  stopLoopPlaybackOnly(scope);
+  if (pendingDeferredChimeKind === (scope === 'rider' ? 'rider' : 'order')) {
+    pendingDeferredChimeKind = null;
+  }
+}
+
+export function isContinuousOrderAlertLoopActive(scope: OrderAlertSoundScope): boolean {
+  return activeLoopState[scope].active;
+}
+
 export function playIncomingOrderChime(
   kind: OrderAlertSoundKind = 'order',
-  options?: { force?: boolean }
+  options?: { force?: boolean; presetOverride?: OrderSoundPresetId }
 ): void {
   try {
     if (typeof window === 'undefined') return;
@@ -1369,6 +1817,32 @@ export function playIncomingOrderChime(
     if (!options?.force && nowMs - lastChimePlayedAtMs < 900) {
       return;
     }
+
+    const scope: OrderAlertSoundScope = kind === 'rider' ? 'rider' : 'order';
+    const selectedPreset: OrderSoundPresetId =
+      kind === 'cancel'
+        ? 'chime_classic'
+        : options?.presetOverride || getOrderSoundPreset(scope);
+
+    if (selectedPreset === 'custom') {
+      const custom = getCustomOrderSound(scope);
+      if (custom) {
+        const started = playCustomAudioDataUrl(custom.dataUrl, () => {
+          playIncomingOrderChime(kind, {
+            force: true,
+            presetOverride: SOUND_STORAGE_KEYS[scope].defaultPreset,
+          });
+        });
+        if (started) {
+          lastChimePlayedAtMs = nowMs;
+          triggerDeviceVibration(kind);
+          return;
+        }
+      }
+    }
+
+    const resolvedSynthPreset: Exclude<OrderSoundPresetId, 'custom'> =
+      selectedPreset === 'custom' ? SOUND_STORAGE_KEYS[scope].defaultPreset : selectedPreset;
 
     const ctx = getSharedAlertAudioContext();
     if (!ctx) {
@@ -1381,7 +1855,7 @@ export function playIncomingOrderChime(
       lastChimePlayedAtMs = nowMs;
       orderAudioUnlocked = true;
       pendingDeferredChimeKind = null;
-      scheduleChimeNotes(ctx, kind);
+      scheduleChimeNotes(ctx, kind, resolvedSynthPreset);
       triggerDeviceVibration(kind);
       return;
     }
@@ -1399,7 +1873,7 @@ export function playIncomingOrderChime(
                 orderAudioUnlocked = true;
                 if (!wasUnlocked) notifyOrderAudioUnlockListeners();
                 pendingDeferredChimeKind = null;
-                scheduleChimeNotes(ctx, kind);
+                scheduleChimeNotes(ctx, kind, resolvedSynthPreset);
                 triggerDeviceVibration(kind);
               } else {
                 pendingDeferredChimeKind = kind;
@@ -1431,6 +1905,17 @@ export function playRiderJobChime(options?: { force?: boolean }): void {
 export function playOrderAlertTestChime(kind: OrderAlertSoundKind = 'order'): void {
   unlockOrderAlertAudio();
   playIncomingOrderChime(kind, { force: true });
+}
+
+export function previewOrderSoundPreset(
+  preset: OrderSoundPresetId,
+  scope: OrderAlertSoundScope = 'order'
+): void {
+  unlockOrderAlertAudio();
+  playIncomingOrderChime(scope === 'rider' ? 'rider' : 'order', {
+    force: true,
+    presetOverride: preset,
+  });
 }
 
 const MAX_MERCATOR_LAT = 85.05112878;

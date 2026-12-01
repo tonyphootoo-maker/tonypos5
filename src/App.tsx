@@ -39,6 +39,8 @@ import {
   playIncomingOrderChime,
   playOrderAlertTestChime,
   resolveAppMode,
+  startContinuousOrderAlertLoop,
+  stopContinuousOrderAlertLoop,
   subscribeOrderAudioUnlock,
   unlockOrderAlertAudio,
 } from './engine/onlineOrdering';
@@ -52,6 +54,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { LanguageToggle } from './components/LanguageToggle';
 import { ShiftModal } from './components/ShiftModal';
 import { CustomerManagerModal } from './components/CustomerManagerModal';
+import { OrderSoundPickerModal } from './components/OrderSoundPickerModal';
 import { TablesPosPage } from './pages/TablesPosPage';
 import { FloorPlanPage } from './pages/FloorPlanPage';
 import { MenuFoodCostPage } from './pages/MenuFoodCostPage';
@@ -276,6 +279,7 @@ export default function App() {
   const [onlineAudioUnlocked, setOnlineAudioUnlocked] = useState<boolean>(() =>
     isOrderAlertAudioUnlocked()
   );
+  const [isOrderSoundPickerOpen, setIsOrderSoundPickerOpen] = useState(false);
   const [acceptingOnlineOrderId, setAcceptingOnlineOrderId] = useState<string | null>(null);
   const [floatingAlertError, setFloatingAlertError] = useState<string | null>(null);
   const [cancelledOrderAlerts, setCancelledOrderAlerts] = useState<OnlineOrderDoc[]>([]);
@@ -511,7 +515,7 @@ export default function App() {
                 if (o.status === 'pending') hasInitialPending = true;
               });
               if (hasInitialPending && onlineSoundEnabledRef.current) {
-                playIncomingOrderChime('order');
+                startContinuousOrderAlertLoop('order');
               }
             } else {
               let hasNewPending = false;
@@ -532,7 +536,7 @@ export default function App() {
                 prevOnlineOrderStatusMapRef.current.set(o.id, o.status);
               }
               if (hasNewPending && onlineSoundEnabledRef.current) {
-                playIncomingOrderChime('order');
+                startContinuousOrderAlertLoop('order');
               } else if (newlyCancelled.length > 0 && onlineSoundEnabledRef.current) {
                 playIncomingOrderChime('cancel');
               }
@@ -629,17 +633,16 @@ export default function App() {
     [onlineOrders]
   );
 
-  // Repeat alert chime every 10s while pending online orders await acceptance
+  // Ring continuously without gaps while pending online orders await acceptance
   useEffect(() => {
     if (appMode !== 'owner' || !user || !onlineSoundEnabled || pendingOnlineOrders.length === 0) {
+      stopContinuousOrderAlertLoop('order');
       return;
     }
-    const timer = window.setInterval(() => {
-      if (onlineSoundEnabledRef.current) {
-        playIncomingOrderChime('order');
-      }
-    }, 10000);
-    return () => window.clearInterval(timer);
+    startContinuousOrderAlertLoop('order');
+    return () => {
+      stopContinuousOrderAlertLoop('order');
+    };
   }, [appMode, user, onlineSoundEnabled, onlineAudioUnlocked, pendingOnlineOrders.length]);
 
   const handleAcceptPendingOnlineOrder = async (order: OnlineOrderDoc) => {
@@ -869,6 +872,7 @@ export default function App() {
         onlineAudioUnlocked={onlineAudioUnlocked}
         hasPendingOnlineOrders={pendingOnlineOrders.length > 0}
         onToggleOnlineSound={handleToggleOnlineSound}
+        onOpenOrderSoundPicker={() => setIsOrderSoundPickerOpen(true)}
       />
 
       {/* Main Active Page Content */}
@@ -960,6 +964,7 @@ export default function App() {
               externalOrders={onlineOrders}
               soundEnabled={onlineSoundEnabled}
               onToggleSound={handleToggleOnlineSound}
+              onOpenSoundPicker={() => setIsOrderSoundPickerOpen(true)}
               onSettingsUpdated={handleSettingsUpdated}
             />
           </Suspense>
@@ -1060,6 +1065,17 @@ export default function App() {
           onClose={() => setIsGlobalCustomerModalOpen(false)}
         />
       )}
+
+      {/* POS & Online Order Alert Sound Picker Modal */}
+      <OrderSoundPickerModal
+        isOpen={isOrderSoundPickerOpen}
+        onClose={() => setIsOrderSoundPickerOpen(false)}
+        scope="order"
+        lang={lang}
+        soundEnabled={onlineSoundEnabled}
+        onToggleSoundEnabled={handleToggleOnlineSound}
+        theme="light"
+      />
 
       <OfflineIndicator lang={lang} />
     </div>
