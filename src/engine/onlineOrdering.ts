@@ -955,29 +955,19 @@ export function matchesOnlineOrderSearch(
   return haystacks.some((val) => val.toLowerCase().includes(q));
 }
 
-export const ONLINE_CUSTOMER_CANCEL_WINDOW_MS = 120_000;
+export const ONLINE_CUSTOMER_CANCEL_WINDOW_MS = 0;
 
 export function canCustomerCancelOrder(
-  order: Pick<OnlineOrderDoc, 'status' | 'createdAt'>,
-  nowMs: number = Date.now()
+  order: Pick<OnlineOrderDoc, 'status'> & { createdAt?: unknown },
+  _nowMs: number = Date.now()
 ): { canCancel: boolean; remainingSeconds: number } {
   const eligibleStatus =
     order.status === 'pending' ||
     order.status === 'accepted' ||
     order.status === 'preparing';
-  if (!eligibleStatus) {
-    return { canCancel: false, remainingSeconds: 0 };
-  }
-
-  const createdDate = toDateSafe(order.createdAt);
-  const createdMs = createdDate ? createdDate.getTime() : nowMs;
-  const elapsedMs = Math.max(0, nowMs - createdMs);
-  const remainingMs = Math.max(0, ONLINE_CUSTOMER_CANCEL_WINDOW_MS - elapsedMs);
-  const remainingSeconds = Math.ceil(remainingMs / 1000);
-
   return {
-    canCancel: remainingMs > 0,
-    remainingSeconds,
+    canCancel: eligibleStatus,
+    remainingSeconds: 0,
   };
 }
 

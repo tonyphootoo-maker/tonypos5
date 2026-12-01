@@ -411,6 +411,13 @@ describe('posMenuHelpers', () => {
       const appSource = fs.readFileSync(path.resolve(__dirname, '../../App.tsx'), 'utf-8');
       expect(appSource).toContain('openOnlineZoneSignal={openPosOnlineZoneNonce}');
       expect(appSource).not.toContain("<OnlineOrdersManagerPage");
+
+      const onlineMgrSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/OnlineOrdersManagerPage.tsx'),
+        'utf-8'
+      );
+      expect(onlineMgrSource).not.toContain("? 'หน้าร้านออนไลน์'");
+      expect(onlineMgrSource).toContain('ตั้งค่าหน้าร้าน');
     });
   });
 });

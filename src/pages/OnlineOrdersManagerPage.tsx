@@ -702,6 +702,22 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
 
           <button
             type="button"
+            onClick={() => setIsConfigOpen((v) => !v)}
+            className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              isConfigOpen
+                ? 'bg-orange-50 border-orange-300 text-orange-800'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>{lang === 'th' ? 'ตั้งค่าหน้าร้าน' : 'Settings'}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform ${isConfigOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          <button
+            type="button"
             onClick={handleManualSyncPnl}
             disabled={isSyncingPnl}
             className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
@@ -746,80 +762,10 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Compact Storefront Publish & Collapsible Settings Bar */}
-      <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-4 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="min-w-0 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-100 text-orange-600 flex items-center justify-center shrink-0">
-              <Store className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span>{lang === 'th' ? 'หน้าร้านออนไลน์' : 'Online Storefront'}</span>
-                <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className={onlineEnabled ? 'text-emerald-700 font-semibold text-xs' : 'text-slate-500 font-semibold text-xs'}>
-                  {onlineEnabled
-                    ? lang === 'th'
-                      ? 'เปิดรับออเดอร์'
-                      : 'Open'
-                    : lang === 'th'
-                    ? 'ปิดรับชั่วคราว'
-                    : 'Closed'}
-                </span>
-              </div>
-              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 tabular-nums">
-                <span>
-                  {dishes.length} {lang === 'th' ? 'เมนู' : 'dishes'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {deliveryEnabled
-                    ? `${lang === 'th' ? 'ค่าส่ง' : 'Delivery'} ฿${formatMoney(deliveryFee)}`
-                    : lang === 'th'
-                    ? 'ปิดเดลิเวอรี'
-                    : 'No delivery'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {lang === 'th' ? `ทำอาหาร ~${prepMinutes} นาที` : `Prep ~${prepMinutes}m`}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsConfigOpen((v) => !v)}
-              className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>{lang === 'th' ? 'ตั้งค่าหน้าร้าน' : 'Settings'}</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform ${isConfigOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePublishMenu}
-              disabled={isPublishing}
-              className="px-4 py-2 rounded-xl bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              {isPublishing ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <UploadCloud className="w-4 h-4" />
-              )}
-              <span>
-                {lang === 'th' ? 'เผยแพร่เมนูขึ้นเว็บ' : 'Publish Menu'}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {isConfigOpen && (
-          <div className="px-4 pb-4 pt-3 border-t border-slate-200 bg-slate-50/70 space-y-3">
+      {/* Collapsible Storefront Settings Panel */}
+      {isConfigOpen && (
+        <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-4 bg-slate-50/70 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <button
                 type="button"
@@ -979,18 +925,35 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="text-[11px] text-slate-500">
-              {settings.onlineLastPublishedAt
-                ? `${lang === 'th' ? 'เผยแพร่ล่าสุด:' : 'Last published:'} ${new Date(
-                    settings.onlineLastPublishedAt
-                  ).toLocaleString('th-TH')}`
-                : lang === 'th'
-                ? 'ยังไม่ได้เผยแพร่เมนูขึ้นเว็บสาธารณะ'
-                : 'Not published yet'}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="text-[11px] text-slate-500">
+                {settings.onlineLastPublishedAt
+                  ? `${lang === 'th' ? 'เผยแพร่ล่าสุด:' : 'Last published:'} ${new Date(
+                      settings.onlineLastPublishedAt
+                    ).toLocaleString('th-TH')}`
+                  : lang === 'th'
+                  ? 'ยังไม่ได้เผยแพร่เมนูขึ้นเว็บสาธารณะ'
+                  : 'Not published yet'}
+              </div>
+              <button
+                type="button"
+                onClick={handlePublishMenu}
+                disabled={isPublishing}
+                className="px-4 py-2 rounded-xl bg-orange-600 bg-gradient-to-r from-orange-500 to-red-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                {isPublishing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <UploadCloud className="w-4 h-4" />
+                )}
+                <span>
+                  {lang === 'th' ? 'บันทึก & เผยแพร่เมนูขึ้นเว็บ' : 'Save & Publish Menu'}
+                </span>
+              </button>
             </div>
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* Unified KPI Strip + Search & Filter Bar (Single-Elevation Surface) */}
       <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">

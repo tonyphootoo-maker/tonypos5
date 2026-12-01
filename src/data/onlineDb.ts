@@ -1032,7 +1032,7 @@ export async function cancelOnlineOrderByCustomer(
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('insufficient')) {
       throw new Error(
-        'เลยเวลายกเลิกออเดอร์ (2 นาที) หรือร้านเตรียมอาหารเสร็จแล้ว / Cancellation window (2 mins) expired or order is already prepared.'
+        'ไม่สามารถยกเลิกออเดอร์ได้ เนื่องจากร้านเตรียมอาหารเสร็จแล้วหรือไม่อยู่ในสถานะที่ยกเลิกได้ / Unable to cancel because the order is already ready or completed.'
       );
     }
     handleFirestoreError(err, OperationType.UPDATE, path);

@@ -57,6 +57,7 @@ import {
   stripHtmlInstructions,
   unlockOrderAlertAudio,
 } from '../onlineOrdering';
+import { resolveOrderTrackingStepIndex } from '../../components/CustomerOrderTrackingCard';
 import {
   deleteSavedCustomerAddress,
   deleteSavedCustomerFavoriteItem,
@@ -974,37 +975,34 @@ describe('Online Ordering Engine', () => {
     ]);
   });
 
-  it('enforces 2-minute customer cancellation window across pending, accepted, and preparing states', () => {
+  it('allows customer cancellation by pre-ready status without a 2-minute countdown timer', () => {
     const createdIso = '2026-11-26T04:00:00.000Z';
     const createdMs = new Date(createdIso).getTime();
 
+    expect(ONLINE_CUSTOMER_CANCEL_WINDOW_MS).toBe(0);
+
     expect(canCustomerCancelOrder({ status: 'pending', createdAt: createdIso }, createdMs + 10_000)).toEqual({
       canCancel: true,
-      remainingSeconds: 110,
+      remainingSeconds: 0,
     });
     expect(canCustomerCancelOrder({ status: 'accepted', createdAt: createdIso }, createdMs + 95_000)).toEqual({
       canCancel: true,
-      remainingSeconds: 25,
+      remainingSeconds: 0,
     });
-    expect(canCustomerCancelOrder({ status: 'preparing', createdAt: createdIso }, createdMs + 119_500)).toEqual({
+    expect(canCustomerCancelOrder({ status: 'preparing', createdAt: createdIso }, createdMs + 600_000)).toEqual({
       canCancel: true,
-      remainingSeconds: 1,
-    });
-
-    // Expired at/after 120 seconds
-    expect(
-      canCustomerCancelOrder(
-        { status: 'accepted', createdAt: createdIso },
-        createdMs + ONLINE_CUSTOMER_CANCEL_WINDOW_MS
-      )
-    ).toEqual({
-      canCancel: false,
       remainingSeconds: 0,
     });
 
     // Disallowed once order reaches Ready, Out for Delivery, Completed, or Cancelled
     expect(
       canCustomerCancelOrder({ status: 'ready_for_pickup', createdAt: createdIso }, createdMs + 5_000)
+    ).toEqual({
+      canCancel: false,
+      remainingSeconds: 0,
+    });
+    expect(
+      canCustomerCancelOrder({ status: 'out_for_delivery', createdAt: createdIso }, createdMs + 5_000)
     ).toEqual({
       canCancel: false,
       remainingSeconds: 0,
@@ -1019,6 +1017,35 @@ describe('Online Ordering Engine', () => {
     expect(formatCountdownMMSS(120)).toBe('02:00');
     expect(formatCountdownMMSS(65)).toBe('01:05');
     expect(formatCountdownMMSS(0)).toBe('00:00');
+  });
+
+  it('maps order statuses to 4-step tracking progress, uses motorcycle icon, removes 2-min countdown, and renders status tracking cards', () => {
+    expect(resolveOrderTrackingStepIndex('pending')).toBe(0);
+    expect(resolveOrderTrackingStepIndex('accepted')).toBe(1);
+    expect(resolveOrderTrackingStepIndex('preparing')).toBe(1);
+    expect(resolveOrderTrackingStepIndex('ready_for_pickup')).toBe(2);
+    expect(resolveOrderTrackingStepIndex('out_for_delivery')).toBe(2);
+    expect(resolveOrderTrackingStepIndex('completed')).toBe(3);
+    expect(resolveOrderTrackingStepIndex('cancelled')).toBe(-1);
+
+    const customerSource = fs.readFileSync(
+      path.resolve(__dirname, '../../pages/CustomerOrderPage.tsx'),
+      'utf-8'
+    );
+    expect(customerSource).toContain('<DeliveryMotorcycleIcon');
+    expect(customerSource).not.toContain('Truck');
+    expect(customerSource).not.toContain('cancelTickNowMs');
+    expect(customerSource).not.toContain('formatCountdownMMSS');
+    expect(customerSource).toContain('<CustomerOrderTrackingCard');
+
+    const cardSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/CustomerOrderTrackingCard.tsx'),
+      'utf-8'
+    );
+    expect(cardSource).toContain('OrderStatusSceneArtwork');
+    expect(cardSource).toContain("status === 'out_for_delivery'");
+    expect(cardSource).toContain("status === 'preparing'");
+    expect(cardSource).toContain('เลขคำสั่ง');
   });
 
   it('persists saved customer delivery addresses with GPS coordinates and per-store favorites', () => {
