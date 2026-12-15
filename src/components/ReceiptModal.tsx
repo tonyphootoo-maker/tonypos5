@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { LanguageToggle } from './LanguageToggle';
 import {
+  hasPairedBluetoothPrinter,
   printPosBillBluetooth,
   updateBluetoothPrinterConfig,
   useBluetoothPrinter,
@@ -47,8 +48,14 @@ export const ReceiptModal: React.FC<Props> = ({
   const [btFeedback, setBtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
+  const hasBtPrinter =
+    isBtConnected || Boolean(printer.deviceId) || hasPairedBluetoothPrinter();
 
   const handlePrint = () => {
+    if (hasBtPrinter) {
+      void handlePrintBluetooth();
+      return;
+    }
     window.print();
   };
 
@@ -124,43 +131,70 @@ export const ReceiptModal: React.FC<Props> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {isBtConnected ? (
-                <button
-                  type="button"
-                  disabled={isPrintingBt || printer.status === 'printing'}
-                  onClick={handlePrintBluetooth}
-                  className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60"
-                >
-                  {isPrintingBt || printer.status === 'printing' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <BluetoothConnected className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isTh ? `Bluetooth (${paperWidth})` : `Bluetooth (${paperWidth})`}
-                  </span>
-                </button>
+              {hasBtPrinter ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isPrintingBt || printer.status === 'printing'}
+                    onClick={handlePrint}
+                    className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105 disabled:opacity-60"
+                  >
+                    {isPrintingBt || printer.status === 'printing' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <BluetoothConnected className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isTh ? `พิมพ์ผ่าน Bluetooth (${paperWidth})` : `Print Bluetooth (${paperWidth})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    title={isTh ? 'พิมพ์ผ่านระบบ (Windows)' : 'System Print'}
+                    className="px-2.5 py-2 bg-white hover:bg-neutral-50 border border-neutral-300 text-neutral-600 rounded-xl font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{isTh ? 'ระบบ/Windows' : 'System'}</span>
+                  </button>
+                </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsBluetoothModalOpen(true)}
-                  className="px-3 py-2 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Bluetooth className="w-4 h-4 text-sky-600" />
-                  <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Bluetooth'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsBluetoothModalOpen(true)}
+                    className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bluetooth className="w-4 h-4" />
+                    <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Bluetooth'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>{t.common.print}</span>
+                  </button>
+                </>
               )}
-
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105"
-              >
-                <Printer className="w-4 h-4" />
-                <span>{t.common.print}</span>
-              </button>
             </div>
           </div>
+
+          {hasBtPrinter && (
+            <div className="flex items-center justify-between text-[11px] text-neutral-600 px-0.5">
+              <span className="font-semibold text-emerald-700 truncate">
+                ✓ {printer.deviceName || printer.config.lastDeviceName || 'Bluetooth Printer'} ({paperWidth})
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsBluetoothModalOpen(true)}
+                className="text-sky-700 font-bold hover:underline cursor-pointer shrink-0"
+              >
+                {isTh ? 'ตั้งค่าเครื่องพิมพ์' : 'Printer Settings'}
+              </button>
+            </div>
+          )}
 
           {btFeedback && (
             <div

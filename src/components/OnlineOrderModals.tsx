@@ -26,7 +26,7 @@ import {
   toDateSafe,
 } from '../engine/onlineOrdering';
 import {
-  isBluetoothPrinterConnected,
+  hasPairedBluetoothPrinter,
   printOnlineOrderBluetooth,
   updateBluetoothPrinterConfig,
   useBluetoothPrinter,
@@ -429,6 +429,8 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
   const isTh = lang === 'th';
 
   const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
+  const hasBtPrinter =
+    isBtConnected || Boolean(printer.deviceId) || hasPairedBluetoothPrinter();
 
   const handleSelectPaperWidth = (width: '80mm' | '58mm') => {
     updateBluetoothPrinterConfig({ paperWidth: width });
@@ -457,76 +459,49 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
 
   useEffect(() => {
     if (!autoPrint && !silentAutoPrint) return;
+    if (!hasPairedBluetoothPrinter()) {
+      // Do not automatically hijack with Windows OS print dialog; keep visible slip modal open
+      // so staff can connect a Bluetooth printer or explicitly choose System Print.
+      return;
+    }
 
     let cancelled = false;
     let fallbackTimer: number | null = null;
 
-    if (isBluetoothPrinterConnected()) {
-      setIsPrintingBt(true);
-      printOnlineOrderBluetooth(order, displayIds, settings, lang, printer.config.paperWidth)
-        .then(() => {
-          if (cancelled) return;
-          setIsPrintingBt(false);
-          setBtFeedback({
-            type: 'ok',
-            text: isTh
-              ? `พิมพ์ใบออเดอร์ (${printer.config.paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
-              : `Order slip (${printer.config.paperWidth}) printed via Bluetooth.`,
-          });
-          if (silentAutoPrint) {
-            fallbackTimer = window.setTimeout(() => {
-              if (!cancelled) onClose();
-            }, 900);
-          }
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          setIsPrintingBt(false);
-          setBtFeedback({
-            type: 'err',
-            text:
-              err instanceof Error
-                ? err.message
-                : isTh
-                ? 'พิมพ์ผ่าน Bluetooth ไม่สำเร็จ'
-                : 'Bluetooth print failed',
-          });
+    setIsPrintingBt(true);
+    printOnlineOrderBluetooth(order, displayIds, settings, lang, printer.config.paperWidth)
+      .then(() => {
+        if (cancelled) return;
+        setIsPrintingBt(false);
+        setBtFeedback({
+          type: 'ok',
+          text: isTh
+            ? `พิมพ์ใบออเดอร์ (${printer.config.paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
+            : `Order slip (${printer.config.paperWidth}) printed via Bluetooth.`,
         });
-
-      return () => {
-        cancelled = true;
-        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-      };
-    }
-
-    // No Bluetooth printer connected: open visible slip preview and trigger browser print
-    const handleAfterPrint = () => {
-      if (cancelled) return;
-      if (silentAutoPrint) onClose();
-    };
-
-    if (silentAutoPrint) {
-      window.addEventListener('afterprint', handleAfterPrint);
-    }
-
-    const timer = window.setTimeout(() => {
-      try {
-        window.print();
-      } catch {
-        // Ignore print failures in restricted embedded environments
-      }
-      if (silentAutoPrint) {
-        fallbackTimer = window.setTimeout(handleAfterPrint, 1200);
-      }
-    }, 150);
+        if (silentAutoPrint) {
+          fallbackTimer = window.setTimeout(() => {
+            if (!cancelled) onClose();
+          }, 900);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setIsPrintingBt(false);
+        setBtFeedback({
+          type: 'err',
+          text:
+            err instanceof Error
+              ? err.message
+              : isTh
+              ? 'พิมพ์ผ่าน Bluetooth ไม่สำเร็จ'
+              : 'Bluetooth print failed',
+        });
+      });
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-      if (silentAutoPrint) {
-        window.removeEventListener('afterprint', handleAfterPrint);
-      }
     };
   }, [autoPrint, silentAutoPrint, order.id]);
 
@@ -667,7 +642,7 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
     </div>
   );
 
-  if (silentAutoPrint && isBtConnected) {
+  if (silentAutoPrint && hasBtPrinter) {
     return (
       <div
         className="fixed -left-[9999px] top-0 pointer-events-none print:static print:left-0 print:top-0"
@@ -704,7 +679,7 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
           </button>
         </div>
 
-        {/* Paper Size + Bluetooth Printer + Browser Print Controls */}
+        {/* Paper Size + Bluetooth Printer + Fallback Browser Print Controls */}
         <div className="p-3 bg-slate-100 border-b border-slate-200 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-300">
@@ -729,48 +704,62 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {isBtConnected ? (
-                <button
-                  type="button"
-                  disabled={isPrintingBt || printer.status === 'printing'}
-                  onClick={handlePrintBluetooth}
-                  className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {isPrintingBt || printer.status === 'printing' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <BluetoothConnected className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isTh ? `พิมพ์ Bluetooth (${paperWidth})` : `Bluetooth (${paperWidth})`}
-                  </span>
-                </button>
+              {hasBtPrinter ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isPrintingBt || printer.status === 'printing'}
+                    onClick={handlePrintBluetooth}
+                    className="px-4 py-2 bg-orange-600 bg-gradient-to-r from-orange-500 to-red-500 hover:brightness-105 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60"
+                  >
+                    {isPrintingBt || printer.status === 'printing' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <BluetoothConnected className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isTh
+                        ? `พิมพ์ผ่าน Bluetooth (${paperWidth})`
+                        : `Print Bluetooth (${paperWidth})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    title={isTh ? 'พิมพ์ผ่านระบบ (Windows)' : 'System Print'}
+                    className="px-2.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-600 rounded-xl font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{isTh ? 'ระบบ/Windows' : 'System'}</span>
+                  </button>
+                </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsBluetoothModalOpen(true)}
-                  className="px-3 py-2 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Bluetooth className="w-4 h-4 text-sky-600" />
-                  <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Connect Bluetooth'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsBluetoothModalOpen(true)}
+                    className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bluetooth className="w-4 h-4" />
+                    <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Connect Bluetooth'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>{isTh ? 'พิมพ์ผ่านระบบ' : 'System Print'}</span>
+                  </button>
+                </>
               )}
-
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-3.5 py-2 bg-orange-600 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                <span>{isTh ? 'พิมพ์ผ่านระบบ' : 'System Print'}</span>
-              </button>
             </div>
           </div>
 
-          {isBtConnected && (
+          {hasBtPrinter && (
             <div className="flex items-center justify-between text-[11px] text-slate-600 px-0.5">
               <span className="font-semibold text-emerald-700 truncate">
-                ✓ {printer.deviceName} ({paperWidth})
+                ✓ {printer.deviceName || printer.config.lastDeviceName || 'Bluetooth Printer'} ({paperWidth})
               </span>
               <button
                 type="button"

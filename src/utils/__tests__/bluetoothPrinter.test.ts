@@ -3,10 +3,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildBluetoothTestReceiptLines,
+  buildDeliveryAddressLabelLines,
   buildOnlineOrderReceiptLines,
   buildPosBillReceiptLines,
+  buildSalesSummaryReceiptLines,
   encodeEscPosRasterBands,
   getThermalPaperSpec,
+  hasPairedBluetoothPrinter,
   THERMAL_PAPER_SPECS,
   updateBluetoothPrinterConfig,
 } from '../bluetoothPrinter';
@@ -223,9 +226,63 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     const test80 = buildBluetoothTestReceiptLines(SAMPLE_SETTINGS, '80mm', 'th');
     expect(JSON.stringify(test80)).toContain('80mm');
     expect(JSON.stringify(test80)).toContain('576px');
+
+    const addressText = buildDeliveryAddressLabelLines({
+      customerName: 'คุณวิชัย',
+      customerPhone: '0899998888',
+      deliveryAddress: '77/5 ถ.ลาดพร้าว',
+      billNumber: 'INV-0099',
+      items: bill.items,
+      grandTotal: 120,
+      status: 'paid',
+      settings: SAMPLE_SETTINGS,
+      lang: 'th',
+    })
+      .map((l) => (l.type === 'kv' ? `${l.left} ${l.right}` : 'text' in l ? l.text : ''))
+      .join('\n');
+    expect(addressText).toContain('คุณวิชัย');
+    expect(addressText).toContain('0899998888');
+    expect(addressText).toContain('INV-0099');
+    expect(addressText).toContain('1x ข้าวผัดปู');
+
+    const summaryText = buildSalesSummaryReceiptLines({
+      summary: {
+        paidBills: [bill],
+        voidedBills: [],
+        savedBills: [],
+        billCount: 5,
+        customerCount: 5,
+        avgPerCustomer: 190,
+        avgPerBill: 200,
+        subtotal: 1000,
+        discountTotal: 50,
+        refundCount: 0,
+        refundTotal: 0,
+        serviceChargeTotal: 0,
+        extraChargesTotal: 0,
+        packagingTotal: 0,
+        platformFeeTotal: 0,
+        vatTotal: 0,
+        netSalesTotal: 950,
+        totalReceived: 950,
+        channelRows: [{ id: 'all', billCount: 5, receivedTotal: 950 }],
+      },
+      paymentStats: [
+        { method: 'cash', transactionCount: 5, billCount: 5, amount: 950, sharePercent: 100 },
+      ],
+      dateDisplayLabel: '15 ธ.ค. 2569',
+      channelFilter: 'all',
+      settings: SAMPLE_SETTINGS,
+      lang: 'th',
+    })
+      .map((l) => (l.type === 'kv' ? `${l.left} ${l.right}` : 'text' in l ? l.text : ''))
+      .join('\n');
+    expect(summaryText).toContain('950');
+    expect(summaryText).toContain('15 ธ.ค. 2569');
   });
 
   it('updates and persists Bluetooth paperWidth (58mm/80mm) configuration cleanly', () => {
+    expect(typeof hasPairedBluetoothPrinter()).toBe('boolean');
     const updated58 = updateBluetoothPrinterConfig({ paperWidth: '58mm', autoPrintOnAccept: true });
     expect(updated58.paperWidth).toBe('58mm');
     expect(updated58.autoPrintOnAccept).toBe(true);
@@ -234,7 +291,7 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(updated80.paperWidth).toBe('80mm');
   });
 
-  it('wires 58mm/80mm Bluetooth printer connection and accept-to-print across POS, Online Orders, Receipt modals, and Settings', () => {
+  it('routes all Print actions (Online Order, POS Receipt, Delivery Label, Sales Summary) directly to Bluetooth when paired/connected', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, '../../App.tsx'), 'utf-8');
     const navSource = fs.readFileSync(path.resolve(__dirname, '../../components/Navigation.tsx'), 'utf-8');
     const modalsSource = fs.readFileSync(
@@ -245,8 +302,20 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
       path.resolve(__dirname, '../../components/ReceiptModal.tsx'),
       'utf-8'
     );
+    const deliveryModalSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/DeliveryAddressModal.tsx'),
+      'utf-8'
+    );
+    const summaryModalSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/SalesSummaryPrintModal.tsx'),
+      'utf-8'
+    );
     const onlineMgrSource = fs.readFileSync(
       path.resolve(__dirname, '../../pages/OnlineOrdersManagerPage.tsx'),
+      'utf-8'
+    );
+    const posSource = fs.readFileSync(
+      path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
       'utf-8'
     );
     const settingsSource = fs.readFileSync(
@@ -257,13 +326,27 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
 
     expect(navSource).toContain('onOpenBluetoothPrinter');
     expect(appSource).toContain('<BluetoothPrinterModal');
+    expect(appSource).toContain('hasPairedBluetoothPrinter');
     expect(appSource).toContain('printOnlineOrderBluetooth');
+    expect(modalsSource).toContain('hasPairedBluetoothPrinter');
     expect(modalsSource).toContain('printOnlineOrderBluetooth');
     expect(modalsSource).toContain('data-paper-width={paperWidth}');
+    // OnlineOrderReceiptModal autoPrint must never auto-pop Windows print dialog
+    expect(modalsSource).not.toContain('window.setTimeout(() => {\n      try {\n        window.print()');
+    expect(receiptSource).toContain('hasPairedBluetoothPrinter');
     expect(receiptSource).toContain('printPosBillBluetooth');
     expect(receiptSource).toContain('data-paper-width={paperWidth}');
+    expect(deliveryModalSource).toContain('hasPairedBluetoothPrinter');
+    expect(deliveryModalSource).toContain('printReceiptLinesBluetooth');
+    expect(deliveryModalSource).toContain('data-paper-width={paperWidth}');
+    expect(summaryModalSource).toContain('hasPairedBluetoothPrinter');
+    expect(summaryModalSource).toContain('printReceiptLinesBluetooth');
+    expect(summaryModalSource).toContain('data-paper-width={paperWidth}');
+    expect(onlineMgrSource).toContain('hasPairedBluetoothPrinter');
     expect(onlineMgrSource).toContain('printOnlineOrderBluetooth');
     expect(onlineMgrSource).toContain('<BluetoothPrinterModal');
+    expect(posSource).toContain('hasPairedBluetoothPrinter');
+    expect(posSource).toContain('printOnlineOrderBluetooth');
     expect(settingsSource).toContain('<BluetoothPrinterModal');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="58mm"]');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="80mm"]');

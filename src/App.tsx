@@ -57,7 +57,7 @@ import { CustomerManagerModal } from './components/CustomerManagerModal';
 import { OrderSoundPickerModal } from './components/OrderSoundPickerModal';
 import { BluetoothPrinterModal } from './components/BluetoothPrinterModal';
 import {
-  isBluetoothPrinterConnected,
+  hasPairedBluetoothPrinter,
   printOnlineOrderBluetooth,
   useBluetoothPrinter,
 } from './utils/bluetoothPrinter';
@@ -658,7 +658,7 @@ export default function App() {
       await updateOnlineOrderByOwner(order.id, 'accepted');
       const acceptedOrder: OnlineOrderDoc = { ...order, status: 'accepted' };
       if (btPrinter.config.autoPrintOnAccept) {
-        if (isBluetoothPrinterConnected() && settings) {
+        if (hasPairedBluetoothPrinter() && settings) {
           printOnlineOrderBluetooth(
             acceptedOrder,
             onlineOrderNumberingMap.get(order.id),

@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from 'react';
-import { BillDoc, Language, OnlineOrderDoc, SettingsDoc } from '../types';
+import { BillDoc, Language, OnlineOrderDoc, OrderItem, SettingsDoc } from '../types';
 import { formatMoney } from '../engine/calculations';
 import { OnlineOrderDisplayIds, toDateSafe } from '../engine/onlineOrdering';
+import type {
+  PaymentMethodStat,
+  ReportChannelFilter,
+  SalesSummaryMetrics,
+} from '../engine/salesReports';
 
 // =============================================================================
 // Types & Web Bluetooth Minimal Interfaces (works without @types/web-bluetooth)
@@ -125,9 +130,15 @@ export const BLE_PRINTER_SERVICE_UUIDS: string[] = [
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2', // Common BLE Thermal Printer Service (Xprinter/MTP/PT)
   '49535343-fe7d-4ae5-8fa9-9fafd205e455', // ISSC / Microchip Transparent UART
   '0000ffe0-0000-1000-8000-00805f9b34fb', // HM-10 / JDY / Generic BLE UART
+  '0000fff0-0000-1000-8000-00805f9b34fb', // Generic BLE Thermal Printer Service (FFF0)
   '0000ff00-0000-1000-8000-00805f9b34fb', // Gprinter / Rongta custom BLE Service
+  '0000ff10-0000-1000-8000-00805f9b34fb', // Custom Printer BLE Service
+  '0000ff80-0000-1000-8000-00805f9b34fb', // Custom Printer BLE Service
   '0000ae30-0000-1000-8000-00805f9b34fb', // Generic ESC/POS BLE Service
+  '0000ae00-0000-1000-8000-00805f9b34fb', // Generic ESC/POS BLE Service variant
   '0000fee7-0000-1000-8000-00805f9b34fb', // WeChat/POS BLE UART Service
+  '0000fee0-0000-1000-8000-00805f9b34fb', // Generic BLE UART Service
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART Service (NUS)
 ];
 
 const BLE_PRINTER_WRITE_CHAR_UUIDS: string[] = [
@@ -135,11 +146,21 @@ const BLE_PRINTER_WRITE_CHAR_UUIDS: string[] = [
   'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
   '49535343-8841-43f4-a8d4-ecbe34729bb3',
   '0000ffe1-0000-1000-8000-00805f9b34fb',
+  '0000fff2-0000-1000-8000-00805f9b34fb',
+  '0000fff1-0000-1000-8000-00805f9b34fb',
   '0000ff02-0000-1000-8000-00805f9b34fb',
   '0000ae01-0000-1000-8000-00805f9b34fb',
   '0000ae02-0000-1000-8000-00805f9b34fb',
   '0000fec7-0000-1000-8000-00805f9b34fb',
+  '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
 ];
+
+const IGNORED_SYSTEM_SERVICE_UUIDS = new Set([
+  '00001800-0000-1000-8000-00805f9b34fb', // Generic Access
+  '00001801-0000-1000-8000-00805f9b34fb', // Generic Attribute
+  '0000180a-0000-1000-8000-00805f9b34fb', // Device Information
+  '0000180f-0000-1000-8000-00805f9b34fb', // Battery Service
+]);
 
 export function getThermalPaperSpec(width: ThermalPaperWidth): ThermalPaperSpec {
   return width === '58mm' ? THERMAL_PAPER_SPECS['58mm'] : THERMAL_PAPER_SPECS['80mm'];
@@ -628,6 +649,241 @@ export function buildBluetoothTestReceiptLines(
   ];
 }
 
+export function buildDeliveryAddressLabelLines(params: {
+  customerName: string;
+  customerPhone: string;
+  deliveryAddress: string;
+  billNumber?: string;
+  workDate?: string;
+  items?: OrderItem[];
+  grandTotal?: number;
+  status?: 'saved' | 'paid' | 'voided';
+  settings: SettingsDoc;
+  lang: Language;
+}): ReceiptLine[] {
+  const {
+    customerName,
+    customerPhone,
+    deliveryAddress,
+    billNumber,
+    workDate,
+    items = [],
+    grandTotal,
+    status,
+    settings,
+    lang,
+  } = params;
+  const isTh = lang === 'th';
+  const lines: ReceiptLine[] = [
+    {
+      type: 'center',
+      bold: true,
+      text: isTh ? '*** DELIVERY · สำหรับติดหน้าถุง ***' : '*** DELIVERY · BAG LABEL ***',
+    },
+    { type: 'title', text: settings.shopName || "Tony's Kit" },
+  ];
+  if (settings.shopPhone) {
+    lines.push({
+      type: 'center',
+      text: `${isTh ? 'โทรร้าน:' : 'Shop Tel:'} ${settings.shopPhone}`,
+      small: true,
+    });
+  }
+  lines.push({ type: 'divider' });
+  if (billNumber) {
+    lines.push({
+      type: 'kv',
+      left: isTh ? 'เลขที่บิล:' : 'Bill #:',
+      right: billNumber,
+      bold: true,
+    });
+  }
+  const timeStr = new Date().toLocaleTimeString(isTh ? 'th-TH' : 'en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'วัน/เวลา:' : 'Date/Time:',
+    right: `${workDate || new Date().toISOString().slice(0, 10)} ${timeStr}`,
+  });
+  lines.push({ type: 'divider' });
+  lines.push({
+    type: 'text',
+    text: `${isTh ? 'ผู้รับ:' : 'Recipient:'} ${customerName || (isTh ? 'ไม่ระบุชื่อ' : 'Unspecified')}`,
+    bold: true,
+  });
+  if (customerPhone) {
+    lines.push({
+      type: 'text',
+      text: `${isTh ? 'เบอร์โทร:' : 'Phone:'} ${customerPhone}`,
+      bold: true,
+    });
+  }
+  lines.push({
+    type: 'text',
+    text: `${isTh ? 'ที่อยู่จัดส่ง:' : 'Address:'} ${deliveryAddress || (isTh ? 'ไม่ระบุที่อยู่' : 'No address')}`,
+    bold: true,
+  });
+
+  if (items.length > 0) {
+    lines.push({ type: 'divider' });
+    const count = items.reduce((s, it) => s + (it.quantity || 1), 0);
+    lines.push({
+      type: 'kv',
+      left: isTh ? 'รายการอาหาร:' : 'Order Items:',
+      right: `${count} ${isTh ? 'รายการ' : 'items'}`,
+      bold: true,
+    });
+    for (const item of items) {
+      const variantSuffix =
+        item.variantName && item.variantName !== 'Standard' ? ` (${item.variantName})` : '';
+      lines.push({
+        type: 'kv',
+        left: `${item.quantity}x ${item.dishName}${variantSuffix}`,
+        right: `฿${formatMoney(item.unitPrice * item.quantity)}`,
+      });
+    }
+  }
+
+  if (typeof grandTotal === 'number') {
+    lines.push({ type: 'divider' });
+    lines.push({
+      type: 'kv',
+      left: isTh ? 'ยอดรวม:' : 'TOTAL:',
+      right: `฿${formatMoney(grandTotal)}`,
+      bold: true,
+      large: true,
+    });
+    lines.push({
+      type: 'center',
+      bold: true,
+      text:
+        status === 'paid'
+          ? isTh
+            ? 'ชำระเงินเรียบร้อยแล้ว (PAID)'
+            : 'PAID'
+          : isTh
+          ? 'รอเก็บเงินปลายทาง / ยังไม่ชำระ'
+          : 'COLLECT ON DELIVERY / UNPAID',
+    });
+  }
+
+  lines.push({ type: 'spacer', height: 10 });
+  return lines;
+}
+
+export function buildSalesSummaryReceiptLines(params: {
+  summary: SalesSummaryMetrics;
+  paymentStats: PaymentMethodStat[];
+  dateDisplayLabel: string;
+  channelFilter: ReportChannelFilter;
+  settings: SettingsDoc;
+  lang: Language;
+}): ReceiptLine[] {
+  const { summary, paymentStats, dateDisplayLabel, channelFilter, settings, lang } = params;
+  const isTh = lang === 'th';
+
+  const getChannelLabel = (id: ReportChannelFilter) => {
+    if (id === 'all') return isTh ? 'ทั้งหมด' : 'All';
+    if (id === 'dine_in') return isTh ? 'ทานที่ร้าน' : 'Dine-In';
+    if (id === 'takeaway') return isTh ? 'สั่งกลับบ้าน' : 'Takeaway';
+    return 'Delivery';
+  };
+
+  const getPaymentLabel = (method: string) => {
+    if (method === 'cash') return isTh ? 'เงินสด' : 'Cash';
+    if (method === 'qr') return isTh ? 'พร้อมเพย์ / QR' : 'QR Payment';
+    if (method === 'card') return isTh ? 'บัตรเครดิต' : 'Credit Card';
+    return isTh ? 'โอนเงิน' : 'Bank Transfer';
+  };
+
+  const lines: ReceiptLine[] = [
+    {
+      type: 'center',
+      bold: true,
+      text: isTh ? '*** ใบสรุปยอดขาย ***' : '*** SALES SUMMARY ***',
+    },
+    { type: 'title', text: settings.shopName || "Tony's Kit" },
+    { type: 'center', text: dateDisplayLabel, small: true },
+    {
+      type: 'center',
+      text: `${isTh ? 'ช่องทาง:' : 'Channel:'} ${getChannelLabel(channelFilter)}`,
+      small: true,
+    },
+    { type: 'divider' },
+  ];
+
+  for (const row of summary.channelRows) {
+    lines.push({
+      type: 'kv',
+      left: `${getChannelLabel(row.id)} (${row.billCount})`,
+      right: `฿${formatMoney(row.receivedTotal)}`,
+      bold: row.id === 'all',
+    });
+  }
+
+  lines.push({ type: 'divider' });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'จำนวนบิลชำระแล้ว' : 'Paid Bills',
+    right: String(summary.billCount),
+  });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'ยอดขายเฉลี่ยต่อบิล' : 'Avg per Bill',
+    right: `฿${formatMoney(summary.avgPerBill)}`,
+  });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'ยอดรวมอาหาร' : 'Subtotal',
+    right: `฿${formatMoney(summary.subtotal)}`,
+  });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'ส่วนลด' : 'Discounts',
+    right: `-฿${formatMoney(summary.discountTotal)}`,
+  });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'ค่าบริการ' : 'Service Charge',
+    right: `฿${formatMoney(summary.serviceChargeTotal)}`,
+  });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'ภาษี (VAT)' : 'Tax (VAT)',
+    right: `฿${formatMoney(summary.vatTotal)}`,
+  });
+  lines.push({ type: 'divider' });
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'รวมยอดเงินที่ได้รับ' : 'Total Received',
+    right: `฿${formatMoney(summary.totalReceived)}`,
+    bold: true,
+    large: true,
+  });
+
+  if (paymentStats.length > 0) {
+    lines.push({ type: 'divider' });
+    lines.push({
+      type: 'text',
+      bold: true,
+      small: true,
+      text: isTh ? 'แยกตามวิธีการชำระเงิน' : 'By Payment Method',
+    });
+    for (const pm of paymentStats) {
+      lines.push({
+        type: 'kv',
+        left: `${getPaymentLabel(pm.method)} (${pm.billCount})`,
+        right: `฿${formatMoney(pm.amount)}`,
+      });
+    }
+  }
+
+  lines.push({ type: 'spacer', height: 10 });
+  return lines;
+}
+
 // =============================================================================
 // Canvas Text Wrapping & Raster Rendering (Browser Runtime)
 // =============================================================================
@@ -943,6 +1199,10 @@ export function updateBluetoothPrinterConfig(
   return next;
 }
 
+interface BleServiceWithUuid extends BleServiceLike {
+  uuid?: string;
+}
+
 async function resolveWritableCharacteristic(
   server: BleGattServerLike
 ): Promise<BleCharacteristicLike> {
@@ -961,23 +1221,26 @@ async function resolveWritableCharacteristic(
         }
       }
       const chars = await svc.getCharacteristics();
-      const writable = chars.find(
-        (c) => c.properties?.writeWithoutResponse || c.properties?.write
-      );
+      const writable =
+        chars.find((c) => c.properties?.write) ||
+        chars.find((c) => c.properties?.writeWithoutResponse);
       if (writable) return writable;
     } catch {
       // Service not present on this device
     }
   }
 
-  // 2. Fallback: inspect all primary services advertised by the printer
-  const allServices = await server.getPrimaryServices();
+  // 2. Fallback: inspect all primary services advertised by the printer (excluding generic system services)
+  const allServices = (await server.getPrimaryServices()) as BleServiceWithUuid[];
   for (const svc of allServices) {
+    if (svc.uuid && IGNORED_SYSTEM_SERVICE_UUIDS.has(svc.uuid.toLowerCase())) {
+      continue;
+    }
     try {
       const chars = await svc.getCharacteristics();
-      const writable = chars.find(
-        (c) => c.properties?.writeWithoutResponse || c.properties?.write
-      );
+      const writable =
+        chars.find((c) => c.properties?.write) ||
+        chars.find((c) => c.properties?.writeWithoutResponse);
       if (writable) return writable;
     } catch {
       // Ignore inaccessible service
@@ -995,6 +1258,8 @@ function attachDeviceDisconnectHandler(device: BleDeviceLike): void {
   }
   const onDisconnected = () => {
     activeWriteChar = null;
+    // Keep activeDevice reference so ensureConnectedWriteChar() can wake/reconnect automatically
+    // unless the user explicitly clicked Disconnect.
     updateState({
       status: 'disconnected',
       lastError: null,
@@ -1004,20 +1269,58 @@ function attachDeviceDisconnectHandler(device: BleDeviceLike): void {
   device.addEventListener('gattserverdisconnected', onDisconnected);
 }
 
+async function tryRestorePairedDeviceFromBrowser(): Promise<BleDeviceLike | null> {
+  if (activeDevice?.gatt) return activeDevice;
+  const navBt =
+    typeof navigator !== 'undefined'
+      ? (navigator as unknown as { bluetooth?: NavigatorBluetoothLike }).bluetooth
+      : undefined;
+  if (!navBt?.getDevices) return null;
+  try {
+    const devices = await navBt.getDevices();
+    if (!devices.length) return null;
+    const lastId = currentState.config.lastDeviceId;
+    const matched =
+      (lastId ? devices.find((d) => d.id === lastId) : undefined) || devices[0];
+    if (matched?.gatt) {
+      activeDevice = matched;
+      attachDeviceDisconnectHandler(matched);
+      updateState({
+        deviceId: matched.id,
+        deviceName:
+          matched.name || currentState.config.lastDeviceName || 'Bluetooth Printer',
+      });
+      return matched;
+    }
+  } catch {
+    // Browser may restrict getDevices() when flag not enabled
+  }
+  return null;
+}
+
+if (typeof window !== 'undefined') {
+  void tryRestorePairedDeviceFromBrowser();
+}
+
 async function ensureConnectedWriteChar(): Promise<BleCharacteristicLike> {
-  if (!activeDevice?.gatt) {
+  let targetDevice = activeDevice;
+  if (!targetDevice?.gatt) {
+    targetDevice = await tryRestorePairedDeviceFromBrowser();
+  }
+  if (!targetDevice?.gatt) {
     throw new Error('ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ Bluetooth');
   }
-  if (activeDevice.gatt.connected && activeWriteChar) {
+  if (targetDevice.gatt.connected && activeWriteChar) {
     return activeWriteChar;
   }
-  const server = await activeDevice.gatt.connect();
+  const server = await targetDevice.gatt.connect();
   const ch = await resolveWritableCharacteristic(server);
   activeWriteChar = ch;
   updateState({
     status: 'connected',
-    deviceId: activeDevice.id,
-    deviceName: activeDevice.name || currentState.config.lastDeviceName || 'Bluetooth Printer',
+    deviceId: targetDevice.id,
+    deviceName:
+      targetDevice.name || currentState.config.lastDeviceName || 'Bluetooth Printer',
     lastError: null,
   });
   return ch;
@@ -1102,9 +1405,16 @@ export async function disconnectBluetoothPrinter(): Promise<void> {
       activeDevice.gatt.disconnect();
     }
   } finally {
+    if (activeDevice && disconnectListener && activeDevice.removeEventListener) {
+      activeDevice.removeEventListener('gattserverdisconnected', disconnectListener);
+    }
+    disconnectListener = null;
+    activeDevice = null;
     activeWriteChar = null;
     updateState({
       status: 'disconnected',
+      deviceId: null,
+      deviceName: null,
       lastError: null,
     });
   }
@@ -1114,6 +1424,19 @@ export function isBluetoothPrinterConnected(): boolean {
   return Boolean(activeDevice?.gatt?.connected && activeWriteChar);
 }
 
+/**
+ * Returns true whenever a Bluetooth printer is actively connected OR currently paired
+ * in this browser session (even if idle-sleeping) so print actions wake & print via Bluetooth
+ * instead of falling back to the Windows OS print dialog.
+ */
+export function hasPairedBluetoothPrinter(): boolean {
+  return Boolean(
+    activeDevice?.gatt ||
+      currentState.status === 'connected' ||
+      currentState.status === 'printing'
+  );
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
@@ -1121,25 +1444,30 @@ function sleep(ms: number): Promise<void> {
 async function writeChunkToCharacteristic(
   ch: BleCharacteristicLike,
   chunk: Uint8Array
-): Promise<void> {
+): Promise<'withResponse' | 'withoutResponse'> {
   // Use a clean ArrayBuffer copy sized to chunk length for strict BLE BufferSource typing
   const buffer = new ArrayBuffer(chunk.byteLength);
   new Uint8Array(buffer).set(chunk);
+  // Prefer writeValueWithResponse when supported so the printer flow-controls every chunk
+  if (ch.properties?.write && ch.writeValueWithResponse) {
+    await ch.writeValueWithResponse(buffer);
+    return 'withResponse';
+  }
   if (ch.properties?.writeWithoutResponse && ch.writeValueWithoutResponse) {
     await ch.writeValueWithoutResponse(buffer);
-    return;
+    return 'withoutResponse';
   }
   if (ch.writeValueWithResponse) {
     await ch.writeValueWithResponse(buffer);
-    return;
+    return 'withResponse';
   }
   if (ch.writeValueWithoutResponse) {
     await ch.writeValueWithoutResponse(buffer);
-    return;
+    return 'withoutResponse';
   }
   if (ch.writeValue) {
     await ch.writeValue(buffer);
-    return;
+    return 'withResponse';
   }
   throw new Error('Bluetooth characteristic has no write method');
 }
@@ -1149,23 +1477,27 @@ async function sendBytesQueued(payload: Uint8Array): Promise<void> {
     const ch = await ensureConnectedWriteChar();
     updateState({ status: 'printing', lastError: null });
     try {
-      let chunkSize = 100;
+      // Write-without-response must stay at safe 20-byte BLE ATT MTU so Windows/Android never drops bytes
+      const supportsWithResponse = Boolean(
+        ch.properties?.write && ch.writeValueWithResponse
+      );
+      let chunkSize = supportsWithResponse ? 64 : 20;
       let offset = 0;
       while (offset < payload.length) {
         const end = Math.min(payload.length, offset + chunkSize);
         const slice = payload.subarray(offset, end);
         try {
-          await writeChunkToCharacteristic(ch, slice);
+          const mode = await writeChunkToCharacteristic(ch, slice);
           offset = end;
+          await sleep(mode === 'withResponse' ? 4 : 14);
         } catch (err) {
-          // If printer MTU is small (classic BLE 20-byte MTU), step down automatically
+          // If printer MTU is 23 bytes (20-byte payload), step down automatically
           if (chunkSize > 20) {
             chunkSize = 20;
             continue;
           }
           throw err;
         }
-        await sleep(16);
       }
       updateState({
         status: activeDevice?.gatt?.connected ? 'connected' : 'disconnected',

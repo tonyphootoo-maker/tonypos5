@@ -81,7 +81,7 @@ import { StorageService } from '../costing/services/storageService';
 import { OrderSoundPickerModal } from '../components/OrderSoundPickerModal';
 import { BluetoothPrinterModal } from '../components/BluetoothPrinterModal';
 import {
-  isBluetoothPrinterConnected,
+  hasPairedBluetoothPrinter,
   printOnlineOrderBluetooth,
   useBluetoothPrinter,
 } from '../utils/bluetoothPrinter';
@@ -531,7 +531,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
       if (order.status === 'pending' && nextStatus === 'accepted') {
         const acceptedOrder = { ...order, status: 'accepted' as const };
         if (printer.config.autoPrintOnAccept) {
-          if (isBluetoothPrinterConnected()) {
+          if (hasPairedBluetoothPrinter()) {
             const ids = orderNumberingMap.get(order.id);
             setBtPrintBanner(null);
             printOnlineOrderBluetooth(

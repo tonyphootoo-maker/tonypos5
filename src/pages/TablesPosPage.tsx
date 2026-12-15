@@ -172,7 +172,7 @@ import {
 } from 'lucide-react';
 import { CENTRAL_RECIPE_BUTTON_LABELS } from '../costing/utils/centralRecipeNav';
 import {
-  isBluetoothPrinterConnected,
+  hasPairedBluetoothPrinter,
   printOnlineOrderBluetooth,
   useBluetoothPrinter,
 } from '../utils/bluetoothPrinter';
@@ -547,7 +547,7 @@ export const TablesPosPage: React.FC<Props> = ({
       if (order.status === 'pending' && nextStatus === 'accepted') {
         const acceptedOrder = { ...order, status: 'accepted' as const };
         if (btPrinter.config.autoPrintOnAccept) {
-          if (isBluetoothPrinterConnected()) {
+          if (hasPairedBluetoothPrinter()) {
             const ids = onlineOrderNumberingMap.get(order.id);
             printOnlineOrderBluetooth(
               acceptedOrder,

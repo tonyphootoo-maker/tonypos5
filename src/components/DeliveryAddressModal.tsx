@@ -2,7 +2,24 @@ import React, { useState } from 'react';
 import { OrderItem, SettingsDoc, Language } from '../types';
 import { translations } from '../i18n/translations';
 import { formatMoney } from '../engine/calculations';
-import { Printer, X, MapPin } from 'lucide-react';
+import {
+  Printer,
+  X,
+  MapPin,
+  Bluetooth,
+  BluetoothConnected,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
+import {
+  buildDeliveryAddressLabelLines,
+  hasPairedBluetoothPrinter,
+  printReceiptLinesBluetooth,
+  updateBluetoothPrinterConfig,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
+import { BluetoothPrinterModal } from './BluetoothPrinterModal';
 
 interface Props {
   customerName: string;
@@ -31,10 +48,60 @@ export const DeliveryAddressModal: React.FC<Props> = ({
   lang,
   onClose,
 }) => {
-  const [paperWidth, setPaperWidth] = useState<'80mm' | '58mm'>('80mm');
+  const printer = useBluetoothPrinter();
+  const paperWidth = printer.config.paperWidth;
   const t = translations[lang];
+  const isTh = lang === 'th';
+  const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
+  const [isPrintingBt, setIsPrintingBt] = useState(false);
+  const [btFeedback, setBtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
+  const hasBtPrinter =
+    isBtConnected || Boolean(printer.deviceId) || hasPairedBluetoothPrinter();
 
   const totalItemCount = items.reduce((sum, item) => sum + (item.quantity || 1), 0);
+
+  const handlePrintBluetooth = async () => {
+    setBtFeedback(null);
+    setIsPrintingBt(true);
+    try {
+      const lines = buildDeliveryAddressLabelLines({
+        customerName,
+        customerPhone,
+        deliveryAddress,
+        billNumber,
+        workDate,
+        items,
+        grandTotal,
+        status,
+        settings,
+        lang,
+      });
+      await printReceiptLinesBluetooth(lines, paperWidth);
+      setBtFeedback({
+        type: 'ok',
+        text: isTh
+          ? `ส่งพิมพ์ใบปะหน้า (${paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
+          : `Address label (${paperWidth}) sent to Bluetooth printer.`,
+      });
+    } catch (err) {
+      setBtFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsPrintingBt(false);
+    }
+  };
+
+  const handlePrimaryPrint = () => {
+    if (hasBtPrinter) {
+      void handlePrintBluetooth();
+      return;
+    }
+    window.print();
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-neutral-950/60 backdrop-blur-xs">
@@ -44,7 +111,7 @@ export const DeliveryAddressModal: React.FC<Props> = ({
           <div className="flex items-center gap-2">
             <MapPin className="w-5 h-5 text-amber-200" />
             <h3 className="font-extrabold text-base">
-              {lang === 'th' ? 'พิมพ์ใบปะหน้าจัดส่ง (Delivery)' : 'Print Delivery Address Label'}
+              {isTh ? 'พิมพ์ใบปะหน้าจัดส่ง (Delivery)' : 'Print Delivery Address Label'}
             </h3>
           </div>
           <button
@@ -56,59 +123,137 @@ export const DeliveryAddressModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Paper Format Selector & Print Button */}
-        <div className="p-3 bg-neutral-100 border-b border-neutral-200 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-neutral-300">
-            <button
-              type="button"
-              onClick={() => setPaperWidth('80mm')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                paperWidth === '80mm'
-                  ? 'bg-orange-500 text-white shadow-xs'
-                  : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              {t.pos.receipt80mm}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaperWidth('58mm')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                paperWidth === '58mm'
-                  ? 'bg-orange-500 text-white shadow-xs'
-                  : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              {t.pos.receipt58mm}
-            </button>
+        {/* Paper Format Selector & Print Buttons */}
+        <div className="p-3 bg-neutral-100 border-b border-neutral-200 space-y-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-neutral-300">
+              <button
+                type="button"
+                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '80mm' })}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  paperWidth === '80mm'
+                    ? 'bg-orange-500 text-white shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-900'
+                }`}
+              >
+                {t.pos.receipt80mm}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '58mm' })}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  paperWidth === '58mm'
+                    ? 'bg-orange-500 text-white shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-900'
+                }`}
+              >
+                {t.pos.receipt58mm}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hasBtPrinter ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isPrintingBt || printer.status === 'printing'}
+                    onClick={handlePrimaryPrint}
+                    className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105 disabled:opacity-60"
+                  >
+                    {isPrintingBt || printer.status === 'printing' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <BluetoothConnected className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isTh
+                        ? `พิมพ์ผ่าน Bluetooth (${paperWidth})`
+                        : `Print Bluetooth (${paperWidth})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    title={isTh ? 'พิมพ์ผ่านระบบ (Windows)' : 'System Print'}
+                    className="px-2.5 py-2 bg-white hover:bg-neutral-50 border border-neutral-300 text-neutral-600 rounded-xl font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{isTh ? 'ระบบ/Windows' : 'System'}</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsBluetoothModalOpen(true)}
+                    className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Bluetooth className="w-4 h-4" />
+                    <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Bluetooth'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrimaryPrint}
+                    className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>{isTh ? 'พิมพ์ที่อยู่ลูกค้า' : 'Print Address Label'}</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105"
-          >
-            <Printer className="w-4 h-4" />
-            <span>{lang === 'th' ? 'พิมพ์ที่อยู่ลูกค้า' : 'Print Address Label'}</span>
-          </button>
+          {hasBtPrinter && (
+            <div className="flex items-center justify-between text-[11px] text-neutral-600 px-0.5">
+              <span className="font-semibold text-emerald-700 truncate">
+                ✓ {printer.deviceName || printer.config.lastDeviceName || 'Bluetooth Printer'} ({paperWidth})
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsBluetoothModalOpen(true)}
+                className="text-sky-700 font-bold hover:underline cursor-pointer shrink-0"
+              >
+                {isTh ? 'ตั้งค่าเครื่องพิมพ์' : 'Printer Settings'}
+              </button>
+            </div>
+          )}
+
+          {btFeedback && (
+            <div
+              className={`p-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                btFeedback.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {btFeedback.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{btFeedback.text}</span>
+            </div>
+          )}
         </div>
 
         {/* Printable Label Area */}
         <div className="modal-body bg-neutral-200/70 flex justify-center">
           <div
             id="printable-thermal-receipt"
+            data-paper-width={paperWidth}
             className={`bg-white p-4 shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed ${
               paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
             }`}
           >
             <div className="text-center pb-2.5 border-b-2 border-dashed border-neutral-500">
               <div className="text-xs font-black border-2 border-neutral-900 rounded-md py-1 px-2 mb-1.5 uppercase tracking-wide">
-                {lang === 'th' ? 'DELIVERY • สำหรับติดหน้าถุง' : 'DELIVERY • BAG LABEL'}
+                {isTh ? 'DELIVERY • สำหรับติดหน้าถุง' : 'DELIVERY • BAG LABEL'}
               </div>
               <div className="font-bold text-xs">{settings.shopName}</div>
               {settings.shopPhone && (
                 <div className="text-[10px] text-neutral-600">
-                  {lang === 'th' ? 'โทรร้าน:' : 'Shop Tel:'} {settings.shopPhone}
+                  {isTh ? 'โทรร้าน:' : 'Shop Tel:'} {settings.shopPhone}
                 </div>
               )}
             </div>
@@ -117,15 +262,15 @@ export const DeliveryAddressModal: React.FC<Props> = ({
             <div className="py-2 border-b border-dashed border-neutral-400 text-[11px] space-y-0.5">
               {billNumber && (
                 <div className="flex justify-between">
-                  <span>{lang === 'th' ? 'เลขที่บิล:' : 'Bill #:'}</span>
+                  <span>{isTh ? 'เลขที่บิล:' : 'Bill #:'}</span>
                   <span className="font-bold">{billNumber}</span>
                 </div>
               )}
               <div className="flex justify-between">
-                <span>{lang === 'th' ? 'วัน/เวลา:' : 'Date/Time:'}</span>
+                <span>{isTh ? 'วัน/เวลา:' : 'Date/Time:'}</span>
                 <span>
                   {workDate || new Date().toISOString().slice(0, 10)}{' '}
-                  {new Date().toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', {
+                  {new Date().toLocaleTimeString(isTh ? 'th-TH' : 'en-US', {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}
@@ -137,17 +282,17 @@ export const DeliveryAddressModal: React.FC<Props> = ({
             <div className="py-3 border-b-2 border-dashed border-neutral-500 space-y-2">
               <div>
                 <div className="text-[10px] uppercase text-neutral-500 font-bold">
-                  {lang === 'th' ? 'ผู้รับ (Customer):' : 'Recipient:'}
+                  {isTh ? 'ผู้รับ (Customer):' : 'Recipient:'}
                 </div>
                 <div className="text-sm font-black text-neutral-950">
-                  {customerName || (lang === 'th' ? 'ไม่ระบุชื่อ' : 'Unspecified')}
+                  {customerName || (isTh ? 'ไม่ระบุชื่อ' : 'Unspecified')}
                 </div>
               </div>
 
               {customerPhone && (
                 <div>
                   <div className="text-[10px] uppercase text-neutral-500 font-bold">
-                    {lang === 'th' ? 'เบอร์โทร (Tel):' : 'Phone:'}
+                    {isTh ? 'เบอร์โทร (Tel):' : 'Phone:'}
                   </div>
                   <div className="text-sm font-black text-neutral-950 tabular-nums">
                     {customerPhone}
@@ -157,10 +302,10 @@ export const DeliveryAddressModal: React.FC<Props> = ({
 
               <div>
                 <div className="text-[10px] uppercase text-neutral-500 font-bold">
-                  {lang === 'th' ? 'ที่อยู่จัดส่ง (Address):' : 'Delivery Address:'}
+                  {isTh ? 'ที่อยู่จัดส่ง (Address):' : 'Delivery Address:'}
                 </div>
                 <div className="text-sm font-black text-neutral-950 whitespace-pre-wrap break-words leading-snug border border-neutral-400 rounded-md p-2 mt-0.5">
-                  {deliveryAddress || (lang === 'th' ? 'ไม่ระบุที่อยู่' : 'No address')}
+                  {deliveryAddress || (isTh ? 'ไม่ระบุที่อยู่' : 'No address')}
                 </div>
               </div>
             </div>
@@ -169,9 +314,9 @@ export const DeliveryAddressModal: React.FC<Props> = ({
             {items.length > 0 && (
               <div className="py-2.5 border-b border-dashed border-neutral-400 space-y-1 text-[11px]">
                 <div className="flex justify-between font-bold">
-                  <span>{lang === 'th' ? 'รายการอาหาร:' : 'Order Items:'}</span>
+                  <span>{isTh ? 'รายการอาหาร:' : 'Order Items:'}</span>
                   <span>
-                    {totalItemCount} {lang === 'th' ? 'รายการ' : 'items'}
+                    {totalItemCount} {isTh ? 'รายการ' : 'items'}
                   </span>
                 </div>
                 {items.map((item, idx) => (
@@ -194,15 +339,15 @@ export const DeliveryAddressModal: React.FC<Props> = ({
             {typeof grandTotal === 'number' && (
               <div className="pt-2.5 text-xs space-y-1">
                 <div className="flex justify-between font-black text-sm">
-                  <span>{lang === 'th' ? 'ยอดรวม:' : 'TOTAL:'}</span>
+                  <span>{isTh ? 'ยอดรวม:' : 'TOTAL:'}</span>
                   <span>฿{formatMoney(grandTotal)}</span>
                 </div>
                 <div className="text-center text-[11px] font-bold border border-neutral-400 rounded py-0.5">
                   {status === 'paid'
-                    ? lang === 'th'
+                    ? isTh
                       ? 'ชำระเงินเรียบร้อยแล้ว (PAID)'
                       : 'PAID'
-                    : lang === 'th'
+                    : isTh
                     ? 'รอเก็บเงินปลายทาง / ยังไม่ชำระ'
                     : 'COLLECT ON DELIVERY / UNPAID'}
                 </div>
@@ -222,6 +367,13 @@ export const DeliveryAddressModal: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      <BluetoothPrinterModal
+        isOpen={isBluetoothModalOpen}
+        onClose={() => setIsBluetoothModalOpen(false)}
+        settings={settings}
+        lang={lang}
+      />
     </div>
   );
 };
