@@ -29,6 +29,8 @@ import {
   Phone,
   MapPin,
   Clock,
+  Bluetooth,
+  BluetoothConnected,
 } from 'lucide-react';
 import {
   CategoryDoc,
@@ -77,6 +79,12 @@ import { MenuItem as CostMenuItem } from '../costing/types';
 import { COST_COLLECTIONS } from '../costing/services/firebaseSyncService';
 import { StorageService } from '../costing/services/storageService';
 import { OrderSoundPickerModal } from '../components/OrderSoundPickerModal';
+import { BluetoothPrinterModal } from '../components/BluetoothPrinterModal';
+import {
+  isBluetoothPrinterConnected,
+  printOnlineOrderBluetooth,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
 
 interface Props {
   user?: FirebaseUser;
@@ -170,8 +178,12 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
   const [copiedKey, setCopiedKey] = useState<'customer' | 'rider' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const printer = useBluetoothPrinter();
+  const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
   const [printingOrder, setPrintingOrder] = useState<OnlineOrderDoc | null>(null);
   const [printingOrderAutoPrint, setPrintingOrderAutoPrint] = useState(false);
+  const [printingOrderError, setPrintingOrderError] = useState<string | null>(null);
+  const [btPrintBanner, setBtPrintBanner] = useState<string | null>(null);
   const [deleteTargetOrder, setDeleteTargetOrder] = useState<OnlineOrderDoc | null>(null);
 
   const initialOrdersLoadedRef = useRef(false);
@@ -517,8 +529,42 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
           : o
       );
       if (order.status === 'pending' && nextStatus === 'accepted') {
-        setPrintingOrderAutoPrint(true);
-        setPrintingOrder({ ...order, status: 'accepted' });
+        const acceptedOrder = { ...order, status: 'accepted' as const };
+        if (printer.config.autoPrintOnAccept) {
+          if (isBluetoothPrinterConnected()) {
+            const ids = orderNumberingMap.get(order.id);
+            setBtPrintBanner(null);
+            printOnlineOrderBluetooth(
+              acceptedOrder,
+              ids,
+              settings,
+              lang,
+              printer.config.paperWidth
+            )
+              .then(() => {
+                setBtPrintBanner(
+                  lang === 'th'
+                    ? `รับออเดอร์ ${ids?.displayNumber || order.orderNumber} และพิมพ์ออกเครื่อง Bluetooth (${printer.config.paperWidth}) แล้ว`
+                    : `Accepted ${ids?.displayNumber || order.orderNumber} & printed via Bluetooth (${printer.config.paperWidth}).`
+                );
+              })
+              .catch((btErr) => {
+                setPrintingOrderError(
+                  btErr instanceof Error
+                    ? btErr.message
+                    : lang === 'th'
+                    ? 'ส่งพิมพ์ Bluetooth ไม่สำเร็จ'
+                    : 'Bluetooth print failed'
+                );
+                setPrintingOrderAutoPrint(false);
+                setPrintingOrder(acceptedOrder);
+              });
+          } else {
+            setPrintingOrderError(null);
+            setPrintingOrderAutoPrint(true);
+            setPrintingOrder(acceptedOrder);
+          }
+        }
       }
       if (
         selectedOrderId === order.id &&
@@ -702,6 +748,39 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
 
           <button
             type="button"
+            onClick={() => setIsBluetoothModalOpen(true)}
+            title={
+              lang === 'th'
+                ? 'เชื่อมต่อเครื่องพิมพ์ Bluetooth (58mm / 80mm)'
+                : 'Bluetooth Printer Settings (58mm / 80mm)'
+            }
+            aria-label={
+              lang === 'th'
+                ? 'เชื่อมต่อเครื่องพิมพ์ Bluetooth'
+                : 'Bluetooth Printer Settings'
+            }
+            className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              printer.status === 'connected' || printer.status === 'printing'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
+            }`}
+          >
+            {printer.status === 'connected' || printer.status === 'printing' ? (
+              <BluetoothConnected className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <Bluetooth className="w-4 h-4 text-sky-600 shrink-0" />
+            )}
+            <span>
+              {printer.status === 'connected' || printer.status === 'printing'
+                ? `${printer.deviceName || 'BT'} · ${printer.config.paperWidth}`
+                : lang === 'th'
+                ? `เครื่องพิมพ์ (${printer.config.paperWidth})`
+                : `Printer (${printer.config.paperWidth})`}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsConfigOpen((v) => !v)}
             className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               isConfigOpen
@@ -759,6 +838,21 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
         <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-900 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0" />
           <span>{pnlSyncMessage}</span>
+        </div>
+      )}
+      {btPrintBanner && (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BluetoothConnected className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{btPrintBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBtPrintBanner(null)}
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -1459,13 +1553,22 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
           settings={settings}
           lang={lang}
           autoPrint={printingOrderAutoPrint}
-          silentAutoPrint={printingOrderAutoPrint}
+          silentAutoPrint={false}
+          initialError={printingOrderError}
           onClose={() => {
             setPrintingOrder(null);
             setPrintingOrderAutoPrint(false);
+            setPrintingOrderError(null);
           }}
         />
       )}
+
+      <BluetoothPrinterModal
+        isOpen={isBluetoothModalOpen}
+        onClose={() => setIsBluetoothModalOpen(false)}
+        settings={settings}
+        lang={lang}
+      />
 
       {deleteTargetOrder && (
         <ConfirmModal

@@ -24,7 +24,10 @@ import {
   Volume2,
   VolumeX,
   Music2,
+  Bluetooth,
+  BluetoothConnected,
 } from 'lucide-react';
+import { useBluetoothPrinter } from '../utils/bluetoothPrinter';
 import { Language, ShiftDoc } from '../types';
 import { translations } from '../i18n/translations';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -109,6 +112,7 @@ interface Props {
   hasPendingOnlineOrders?: boolean;
   onToggleOnlineSound?: () => void;
   onOpenOrderSoundPicker?: () => void;
+  onOpenBluetoothPrinter?: () => void;
 }
 
 type NavMenuActionId = AppPage | 'customer_database';
@@ -143,12 +147,15 @@ export const Navigation: React.FC<Props> = ({
   hasPendingOnlineOrders = false,
   onToggleOnlineSound,
   onOpenOrderSoundPicker,
+  onOpenBluetoothPrinter,
 }) => {
   const activeStoreLogoSrc = storeLogoDataUrl || DEFAULT_STORE_LOGO_SRC;
   const activeStoreLogoKey = storeLogoDataUrl ? 'custom' : 'default';
   const [isOpen, setIsOpen] = useState(false);
   const { lang: ctxLang, toggleLang: ctxToggleLang } = useLanguage();
   const lang = propLang ?? ctxLang;
+  const printer = useBluetoothPrinter();
+  const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
   const onToggleLang = propOnToggleLang ?? ctxToggleLang;
   const t = translations[lang];
 
@@ -606,6 +613,46 @@ export const Navigation: React.FC<Props> = ({
                 </button>
               )}
             </div>
+          )}
+
+          {/* Compact Bluetooth Thermal Printer Button (58mm / 80mm) */}
+          {onOpenBluetoothPrinter && (
+            <button
+              type="button"
+              onClick={onOpenBluetoothPrinter}
+              aria-label={
+                isBtConnected
+                  ? lang === 'th'
+                    ? `เครื่องพิมพ์ Bluetooth เชื่อมต่อแล้ว (${printer.config.paperWidth})`
+                    : `Bluetooth printer connected (${printer.config.paperWidth})`
+                  : lang === 'th'
+                  ? `ตั้งค่าเครื่องพิมพ์ Bluetooth (${printer.config.paperWidth})`
+                  : `Connect Bluetooth Printer (${printer.config.paperWidth})`
+              }
+              title={
+                isBtConnected
+                  ? lang === 'th'
+                    ? `เชื่อมต่ออยู่: ${printer.deviceName || 'Bluetooth'} (${printer.config.paperWidth})`
+                    : `Connected: ${printer.deviceName || 'Bluetooth'} (${printer.config.paperWidth})`
+                  : lang === 'th'
+                  ? `เชื่อมต่อเครื่องพิมพ์ Bluetooth (${printer.config.paperWidth})`
+                  : `Connect Bluetooth Printer (${printer.config.paperWidth})`
+              }
+              className={`relative w-9 h-9 rounded-xl text-xs font-bold flex items-center justify-center border transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
+                isBtConnected
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
+                  : 'bg-sky-50 text-sky-700 border-sky-200 shadow-[0_2px_0_#bae6fd] hover:bg-sky-100'
+              }`}
+            >
+              {isBtConnected ? (
+                <BluetoothConnected className="w-4 h-4 shrink-0 text-emerald-600" />
+              ) : (
+                <Bluetooth className="w-4 h-4 shrink-0 text-sky-600" />
+              )}
+              <span className="absolute -bottom-0.5 -right-0.5 px-1 rounded bg-slate-900 text-white text-[8px] leading-[11px] font-black tabular-nums">
+                {printer.config.paperWidth === '58mm' ? '58' : '80'}
+              </span>
+            </button>
           )}
 
           {/* Compact Online status indicator */}

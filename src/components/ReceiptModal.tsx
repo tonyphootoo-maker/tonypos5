@@ -3,8 +3,23 @@ import { BillDoc, SettingsDoc, Language } from '../types';
 import { translations } from '../i18n/translations';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatMoney } from '../engine/calculations';
-import { Printer, X, FileText } from 'lucide-react';
+import {
+  Printer,
+  X,
+  FileText,
+  Bluetooth,
+  BluetoothConnected,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
 import { LanguageToggle } from './LanguageToggle';
+import {
+  printPosBillBluetooth,
+  updateBluetoothPrinterConfig,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
+import { BluetoothPrinterModal } from './BluetoothPrinterModal';
 
 interface Props {
   bill: BillDoc;
@@ -21,13 +36,41 @@ export const ReceiptModal: React.FC<Props> = ({
   onClose,
   isCheckReceipt = false,
 }) => {
-  const [paperWidth, setPaperWidth] = useState<'80mm' | '58mm'>('80mm');
+  const printer = useBluetoothPrinter();
+  const paperWidth = printer.config.paperWidth;
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
   const t = translations[lang];
+  const isTh = lang === 'th';
+  const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
+  const [isPrintingBt, setIsPrintingBt] = useState(false);
+  const [btFeedback, setBtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handlePrintBluetooth = async () => {
+    setBtFeedback(null);
+    setIsPrintingBt(true);
+    try {
+      await printPosBillBluetooth(bill, settings, lang, isCheckReceipt, paperWidth);
+      setBtFeedback({
+        type: 'ok',
+        text: isTh
+          ? `ส่งพิมพ์ใบเสร็จ (${paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
+          : `Receipt (${paperWidth}) sent to Bluetooth printer.`,
+      });
+    } catch (err) {
+      setBtFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsPrintingBt(false);
+    }
   };
 
   return (
@@ -52,44 +95,96 @@ export const ReceiptModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Paper Format Selector & Print Action */}
-        <div className="p-3 bg-neutral-100 border-b border-neutral-200 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-neutral-300">
-            <button
-              onClick={() => setPaperWidth('80mm')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                paperWidth === '80mm'
-                  ? 'bg-orange-500 text-white shadow-xs'
-                  : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              {t.pos.receipt80mm}
-            </button>
-            <button
-              onClick={() => setPaperWidth('58mm')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                paperWidth === '58mm'
-                  ? 'bg-orange-500 text-white shadow-xs'
-                  : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              {t.pos.receipt58mm}
-            </button>
+        {/* Paper Format Selector & Print Actions */}
+        <div className="p-3 bg-neutral-100 border-b border-neutral-200 space-y-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-neutral-300">
+              <button
+                type="button"
+                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '80mm' })}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  paperWidth === '80mm'
+                    ? 'bg-orange-500 text-white shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-900'
+                }`}
+              >
+                {t.pos.receipt80mm}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '58mm' })}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  paperWidth === '58mm'
+                    ? 'bg-orange-500 text-white shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-900'
+                }`}
+              >
+                {t.pos.receipt58mm}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isBtConnected ? (
+                <button
+                  type="button"
+                  disabled={isPrintingBt || printer.status === 'printing'}
+                  onClick={handlePrintBluetooth}
+                  className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60"
+                >
+                  {isPrintingBt || printer.status === 'printing' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <BluetoothConnected className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isTh ? `Bluetooth (${paperWidth})` : `Bluetooth (${paperWidth})`}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsBluetoothModalOpen(true)}
+                  className="px-3 py-2 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Bluetooth className="w-4 h-4 text-sky-600" />
+                  <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Bluetooth'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105"
+              >
+                <Printer className="w-4 h-4" />
+                <span>{t.common.print}</span>
+              </button>
+            </div>
           </div>
 
-          <button
-            onClick={handlePrint}
-            className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105"
-          >
-            <Printer className="w-4 h-4" />
-            <span>{t.common.print}</span>
-          </button>
+          {btFeedback && (
+            <div
+              className={`p-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                btFeedback.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {btFeedback.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{btFeedback.text}</span>
+            </div>
+          )}
         </div>
 
         {/* Thermal Receipt Preview Area */}
         <div className="modal-body bg-neutral-200/70 flex justify-center">
           <div
             id="printable-thermal-receipt"
+            data-paper-width={paperWidth}
             className={`bg-white p-4 shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed select-none ${
               paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
             }`}
@@ -344,6 +439,13 @@ export const ReceiptModal: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      <BluetoothPrinterModal
+        isOpen={isBluetoothModalOpen}
+        onClose={() => setIsBluetoothModalOpen(false)}
+        settings={settings}
+        lang={lang}
+      />
     </div>
   );
 };

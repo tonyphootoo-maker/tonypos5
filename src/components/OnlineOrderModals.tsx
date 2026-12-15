@@ -12,6 +12,11 @@ import {
   Trash2,
   XCircle,
   FileText,
+  Bluetooth,
+  BluetoothConnected,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import { Language, OnlineOrderDoc, OnlineOrderStatus, SettingsDoc } from '../types';
 import { formatMoney } from '../engine/calculations';
@@ -20,6 +25,13 @@ import {
   resolveNextReadyActionStatus,
   toDateSafe,
 } from '../engine/onlineOrdering';
+import {
+  isBluetoothPrinterConnected,
+  printOnlineOrderBluetooth,
+  updateBluetoothPrinterConfig,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
+import { BluetoothPrinterModal } from './BluetoothPrinterModal';
 
 export const ONLINE_STATUS_META: Record<
   OnlineOrderStatus,
@@ -393,6 +405,7 @@ interface ReceiptModalProps {
   lang: Language;
   autoPrint?: boolean;
   silentAutoPrint?: boolean;
+  initialError?: string | null;
   onClose: () => void;
 }
 
@@ -403,17 +416,92 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
   lang,
   autoPrint = false,
   silentAutoPrint = false,
+  initialError = null,
   onClose,
 }) => {
-  const [paperWidth, setPaperWidth] = useState<'80mm' | '58mm'>('80mm');
+  const printer = useBluetoothPrinter();
+  const paperWidth = printer.config.paperWidth;
+  const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
+  const [isPrintingBt, setIsPrintingBt] = useState(false);
+  const [btFeedback, setBtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    initialError ? { type: 'err', text: initialError } : null
+  );
+  const isTh = lang === 'th';
+
+  const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
+
+  const handleSelectPaperWidth = (width: '80mm' | '58mm') => {
+    updateBluetoothPrinterConfig({ paperWidth: width });
+  };
+
+  const handlePrintBluetooth = async () => {
+    setBtFeedback(null);
+    setIsPrintingBt(true);
+    try {
+      await printOnlineOrderBluetooth(order, displayIds, settings, lang, paperWidth);
+      setBtFeedback({
+        type: 'ok',
+        text: isTh
+          ? `ส่งพิมพ์ใบออเดอร์ (${paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
+          : `Order slip (${paperWidth}) sent to Bluetooth printer.`,
+      });
+    } catch (err) {
+      setBtFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsPrintingBt(false);
+    }
+  };
 
   useEffect(() => {
     if (!autoPrint && !silentAutoPrint) return;
 
-    let cleanedUp = false;
+    let cancelled = false;
+    let fallbackTimer: number | null = null;
+
+    if (isBluetoothPrinterConnected()) {
+      setIsPrintingBt(true);
+      printOnlineOrderBluetooth(order, displayIds, settings, lang, printer.config.paperWidth)
+        .then(() => {
+          if (cancelled) return;
+          setIsPrintingBt(false);
+          setBtFeedback({
+            type: 'ok',
+            text: isTh
+              ? `พิมพ์ใบออเดอร์ (${printer.config.paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
+              : `Order slip (${printer.config.paperWidth}) printed via Bluetooth.`,
+          });
+          if (silentAutoPrint) {
+            fallbackTimer = window.setTimeout(() => {
+              if (!cancelled) onClose();
+            }, 900);
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setIsPrintingBt(false);
+          setBtFeedback({
+            type: 'err',
+            text:
+              err instanceof Error
+                ? err.message
+                : isTh
+                ? 'พิมพ์ผ่าน Bluetooth ไม่สำเร็จ'
+                : 'Bluetooth print failed',
+          });
+        });
+
+      return () => {
+        cancelled = true;
+        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      };
+    }
+
+    // No Bluetooth printer connected: open visible slip preview and trigger browser print
     const handleAfterPrint = () => {
-      if (cleanedUp) return;
-      cleanedUp = true;
+      if (cancelled) return;
       if (silentAutoPrint) onClose();
     };
 
@@ -428,22 +516,35 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
         // Ignore print failures in restricted embedded environments
       }
       if (silentAutoPrint) {
-        // Fallback cleanup if afterprint event doesn't fire in embedded WebViews
-        window.setTimeout(handleAfterPrint, 1200);
+        fallbackTimer = window.setTimeout(handleAfterPrint, 1200);
       }
     }, 150);
 
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       if (silentAutoPrint) {
         window.removeEventListener('afterprint', handleAfterPrint);
       }
     };
-  }, [autoPrint, silentAutoPrint, order.id, onClose]);
+  }, [autoPrint, silentAutoPrint, order.id]);
+
+  const created = toDateSafe(order.createdAt);
+  const createdStr = created
+    ? created.toLocaleString(isTh ? 'th-TH' : 'en-US', {
+        day: '2-digit',
+        month: '2-digit',
+        year: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '-';
 
   const printableReceiptMarkup = (
     <div
       id="printable-thermal-receipt"
+      data-paper-width={paperWidth}
       className={`bg-white p-4 text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed ${
         paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
       }`}
@@ -451,46 +552,70 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
       <div className="text-center pb-3 border-b border-dashed border-neutral-400">
         <h2 className="text-sm font-bold">{settings.shopName}</h2>
         {settings.shopAddress && <p className="text-[10px]">{settings.shopAddress}</p>}
-        {settings.shopPhone && <p className="text-[10px]">Tel: {settings.shopPhone}</p>}
+        {settings.shopPhone && (
+          <p className="text-[10px]">
+            {isTh ? 'โทร:' : 'Tel:'} {settings.shopPhone}
+          </p>
+        )}
         <p className="text-[10px] font-bold mt-1">
-          *** ONLINE {order.orderMode === 'delivery' ? 'DELIVERY' : 'PICKUP'} ***
+          {order.orderMode === 'delivery'
+            ? isTh
+              ? '*** ออเดอร์ออนไลน์ (DELIVERY) ***'
+              : '*** ONLINE DELIVERY ***'
+            : isTh
+            ? '*** ออเดอร์ออนไลน์ (รับที่ร้าน) ***'
+            : '*** ONLINE PICKUP ***'}
         </p>
       </div>
 
       <div className="py-2 border-b border-dashed border-neutral-400 text-[11px] space-y-0.5">
         <div className="flex justify-between">
-          <span>Order #:</span>
+          <span>{isTh ? 'เลขออเดอร์:' : 'Order #:'}</span>
           <span className="font-bold text-sm">
             {displayIds?.displayNumber || order.orderNumber}
           </span>
         </div>
         <div className="flex justify-between">
-          <span>Ref #:</span>
+          <span>{isTh ? 'เลขอ้างอิง:' : 'Ref #:'}</span>
           <span className="font-bold">
             {displayIds?.referenceNumber || order.orderNumber}
           </span>
         </div>
         <div className="flex justify-between">
-          <span>Customer:</span>
+          <span>{isTh ? 'เวลาสั่ง:' : 'Time:'}</span>
+          <span>{createdStr}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>{isTh ? 'ลูกค้า:' : 'Customer:'}</span>
           <span className="font-bold">{order.customerName}</span>
         </div>
         <div className="flex justify-between">
-          <span>Phone:</span>
+          <span>{isTh ? 'เบอร์โทร:' : 'Phone:'}</span>
           <span>{order.customerPhone}</span>
         </div>
         {order.deliveryAddress && (
           <div className="text-[10px] pt-0.5">
-            <span>Address: {order.deliveryAddress}</span>
+            <span>
+              {isTh ? 'ที่อยู่:' : 'Address:'} {order.deliveryAddress}
+            </span>
           </div>
         )}
         {order.customerNote && (
           <div className="text-[10px] pt-0.5 font-bold">
-            <span>Note: {order.customerNote}</span>
+            <span>
+              {isTh ? 'หมายเหตุ:' : 'Note:'} {order.customerNote}
+            </span>
           </div>
         )}
         <div className="flex justify-between">
-          <span>Payment:</span>
-          <span>{order.paymentMethod === 'qr_payment' ? 'QR PromptPay' : 'Cash'}</span>
+          <span>{isTh ? 'ชำระเงิน:' : 'Payment:'}</span>
+          <span>
+            {order.paymentMethod === 'qr_payment'
+              ? 'QR PromptPay'
+              : isTh
+              ? 'เงินสด'
+              : 'Cash'}
+          </span>
         </div>
       </div>
 
@@ -521,28 +646,28 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
 
       <div className="py-2 text-[11px] space-y-1">
         <div className="flex justify-between">
-          <span>Subtotal:</span>
+          <span>{isTh ? 'รวมค่าอาหาร:' : 'Subtotal:'}</span>
           <span>{formatMoney(order.subtotal)}</span>
         </div>
         {order.deliveryFee > 0 && (
           <div className="flex justify-between">
-            <span>Delivery Fee:</span>
+            <span>{isTh ? 'ค่าจัดส่ง:' : 'Delivery Fee:'}</span>
             <span>{formatMoney(order.deliveryFee)}</span>
           </div>
         )}
         <div className="flex justify-between text-sm font-bold pt-1 border-t border-neutral-400">
-          <span>TOTAL:</span>
+          <span>{isTh ? 'ยอดรวมสุทธิ:' : 'TOTAL:'}</span>
           <span>฿{formatMoney(order.totalAmount)}</span>
         </div>
       </div>
 
       <div className="pt-2 text-center text-[10px] text-neutral-500">
-        {settings.receiptFooter || 'Thank you!'}
+        {settings.receiptFooter || (isTh ? 'ขอบคุณที่ใช้บริการ' : 'Thank you!')}
       </div>
     </div>
   );
 
-  if (silentAutoPrint) {
+  if (silentAutoPrint && isBtConnected) {
     return (
       <div
         className="fixed -left-[9999px] top-0 pointer-events-none print:static print:left-0 print:top-0"
@@ -566,7 +691,7 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <FileText className="w-5 h-5 shrink-0" />
             <h3 className="font-extrabold text-base truncate">
-              {lang === 'th' ? 'พิมพ์ใบรายการออเดอร์' : 'Order Slip'} ·{' '}
+              {isTh ? 'พิมพ์ใบรายการออเดอร์' : 'Order Slip'} ·{' '}
               {displayIds?.displayNumber || order.orderNumber}
             </h3>
           </div>
@@ -579,41 +704,113 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
           </button>
         </div>
 
-        <div className="p-3 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-300">
-            <button
-              type="button"
-              onClick={() => setPaperWidth('80mm')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                paperWidth === '80mm' ? 'bg-orange-500 text-white' : 'text-slate-600'
-              }`}
-            >
-              80mm
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaperWidth('58mm')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                paperWidth === '58mm' ? 'bg-orange-500 text-white' : 'text-slate-600'
-              }`}
-            >
-              58mm
-            </button>
+        {/* Paper Size + Bluetooth Printer + Browser Print Controls */}
+        <div className="p-3 bg-slate-100 border-b border-slate-200 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-300">
+              <button
+                type="button"
+                onClick={() => handleSelectPaperWidth('80mm')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  paperWidth === '80mm' ? 'bg-orange-500 text-white' : 'text-slate-600'
+                }`}
+              >
+                80mm
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPaperWidth('58mm')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  paperWidth === '58mm' ? 'bg-orange-500 text-white' : 'text-slate-600'
+                }`}
+              >
+                58mm
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isBtConnected ? (
+                <button
+                  type="button"
+                  disabled={isPrintingBt || printer.status === 'printing'}
+                  onClick={handlePrintBluetooth}
+                  className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {isPrintingBt || printer.status === 'printing' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <BluetoothConnected className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isTh ? `พิมพ์ Bluetooth (${paperWidth})` : `Bluetooth (${paperWidth})`}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsBluetoothModalOpen(true)}
+                  className="px-3 py-2 bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Bluetooth className="w-4 h-4 text-sky-600" />
+                  <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Connect Bluetooth'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3.5 py-2 bg-orange-600 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>{isTh ? 'พิมพ์ผ่านระบบ' : 'System Print'}</span>
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-4 py-2 bg-orange-600 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            <span>{lang === 'th' ? 'พิมพ์ใบรายการ' : 'Print'}</span>
-          </button>
+
+          {isBtConnected && (
+            <div className="flex items-center justify-between text-[11px] text-slate-600 px-0.5">
+              <span className="font-semibold text-emerald-700 truncate">
+                ✓ {printer.deviceName} ({paperWidth})
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsBluetoothModalOpen(true)}
+                className="text-sky-700 font-bold hover:underline cursor-pointer shrink-0"
+              >
+                {isTh ? 'ตั้งค่าเครื่องพิมพ์' : 'Printer Settings'}
+              </button>
+            </div>
+          )}
+
+          {btFeedback && (
+            <div
+              className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                btFeedback.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {btFeedback.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{btFeedback.text}</span>
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 bg-slate-200/70 flex justify-center">
           {printableReceiptMarkup}
         </div>
       </div>
+
+      <BluetoothPrinterModal
+        isOpen={isBluetoothModalOpen}
+        onClose={() => setIsBluetoothModalOpen(false)}
+        settings={settings}
+        lang={lang}
+      />
     </div>
   );
 };

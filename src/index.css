@@ -167,6 +167,14 @@
     background: white !important;
     color: black !important;
   }
+  #printable-thermal-receipt[data-paper-width="58mm"] {
+    max-width: 58mm !important;
+    width: 58mm !important;
+  }
+  #printable-thermal-receipt[data-paper-width="80mm"] {
+    max-width: 80mm !important;
+    width: 80mm !important;
+  }
 }
 
 /* ========================================================

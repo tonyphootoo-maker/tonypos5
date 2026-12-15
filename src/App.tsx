@@ -55,6 +55,12 @@ import { LanguageToggle } from './components/LanguageToggle';
 import { ShiftModal } from './components/ShiftModal';
 import { CustomerManagerModal } from './components/CustomerManagerModal';
 import { OrderSoundPickerModal } from './components/OrderSoundPickerModal';
+import { BluetoothPrinterModal } from './components/BluetoothPrinterModal';
+import {
+  isBluetoothPrinterConnected,
+  printOnlineOrderBluetooth,
+  useBluetoothPrinter,
+} from './utils/bluetoothPrinter';
 import { TablesPosPage } from './pages/TablesPosPage';
 import { FloorPlanPage } from './pages/FloorPlanPage';
 import { MenuFoodCostPage } from './pages/MenuFoodCostPage';
@@ -277,10 +283,13 @@ export default function App() {
     isOrderAlertAudioUnlocked()
   );
   const [isOrderSoundPickerOpen, setIsOrderSoundPickerOpen] = useState(false);
+  const [isBluetoothPrinterOpen, setIsBluetoothPrinterOpen] = useState(false);
+  const btPrinter = useBluetoothPrinter();
   const [acceptingOnlineOrderId, setAcceptingOnlineOrderId] = useState<string | null>(null);
   const [floatingAlertError, setFloatingAlertError] = useState<string | null>(null);
   const [cancelledOrderAlerts, setCancelledOrderAlerts] = useState<OnlineOrderDoc[]>([]);
   const [autoPrintOnlineOrder, setAutoPrintOnlineOrder] = useState<OnlineOrderDoc | null>(null);
+  const [autoPrintError, setAutoPrintError] = useState<string | null>(null);
   const onlineSoundEnabledRef = useRef(onlineSoundEnabled);
   onlineSoundEnabledRef.current = onlineSoundEnabled;
   const initialOnlineOrdersLoadedRef = useRef(false);
@@ -647,7 +656,30 @@ export default function App() {
     setFloatingAlertError(null);
     try {
       await updateOnlineOrderByOwner(order.id, 'accepted');
-      setAutoPrintOnlineOrder({ ...order, status: 'accepted' });
+      const acceptedOrder: OnlineOrderDoc = { ...order, status: 'accepted' };
+      if (btPrinter.config.autoPrintOnAccept) {
+        if (isBluetoothPrinterConnected() && settings) {
+          printOnlineOrderBluetooth(
+            acceptedOrder,
+            onlineOrderNumberingMap.get(order.id),
+            settings,
+            lang,
+            btPrinter.config.paperWidth
+          ).catch((btErr) => {
+            setAutoPrintError(
+              btErr instanceof Error
+                ? btErr.message
+                : lang === 'th'
+                ? 'พิมพ์ผ่าน Bluetooth ไม่สำเร็จ'
+                : 'Bluetooth print failed'
+            );
+            setAutoPrintOnlineOrder(acceptedOrder);
+          });
+        } else {
+          setAutoPrintError(null);
+          setAutoPrintOnlineOrder(acceptedOrder);
+        }
+      }
     } catch (err) {
       setFloatingAlertError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -874,6 +906,7 @@ export default function App() {
         hasPendingOnlineOrders={pendingOnlineOrders.length > 0}
         onToggleOnlineSound={handleToggleOnlineSound}
         onOpenOrderSoundPicker={() => setIsOrderSoundPickerOpen(true)}
+        onOpenBluetoothPrinter={() => setIsBluetoothPrinterOpen(true)}
       />
 
       {/* Main Active Page Content */}
@@ -1017,16 +1050,20 @@ export default function App() {
         onDismissAll={() => setCancelledOrderAlerts([])}
       />
 
-      {/* Immediate Silent Thermal Receipt Print upon Accepting Online Order */}
+      {/* Thermal Receipt Print Modal upon Accepting Online Order */}
       {autoPrintOnlineOrder && settings && (
         <OnlineOrderReceiptModal
           order={autoPrintOnlineOrder}
           displayIds={onlineOrderNumberingMap.get(autoPrintOnlineOrder.id)}
           settings={settings}
           lang={lang}
-          autoPrint={true}
-          silentAutoPrint={true}
-          onClose={() => setAutoPrintOnlineOrder(null)}
+          autoPrint={!autoPrintError}
+          silentAutoPrint={false}
+          initialError={autoPrintError}
+          onClose={() => {
+            setAutoPrintOnlineOrder(null);
+            setAutoPrintError(null);
+          }}
         />
       )}
 
@@ -1060,6 +1097,16 @@ export default function App() {
         onToggleSoundEnabled={handleToggleOnlineSound}
         theme="light"
       />
+
+      {/* Global Bluetooth Thermal Printer Modal (58mm / 80mm) */}
+      {settings && (
+        <BluetoothPrinterModal
+          isOpen={isBluetoothPrinterOpen}
+          onClose={() => setIsBluetoothPrinterOpen(false)}
+          settings={settings}
+          lang={lang}
+        />
+      )}
 
       <OfflineIndicator lang={lang} />
     </div>

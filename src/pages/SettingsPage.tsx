@@ -58,10 +58,18 @@ import {
   RotateCcw,
   Image as ImageIcon,
   Loader2,
+  Bluetooth,
+  BluetoothConnected,
+  Printer,
 } from 'lucide-react';
 import { NumericInput } from '../costing/components/common/NumericInput';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { FoodDictionaryModal } from '../components/FoodDictionaryModal';
+import { BluetoothPrinterModal } from '../components/BluetoothPrinterModal';
+import {
+  updateBluetoothPrinterConfig,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
 import {
   getShopTranslationGlossary,
   subscribeShopTranslationGlossary,
@@ -113,6 +121,8 @@ export const SettingsPage: React.FC<Props> = ({
   }>({ skippedManualCount: 0, unresolvedCount: 0 });
   const [retranslateFeedback, setRetranslateFeedback] = useState<string | null>(null);
   const [isDictionaryModalOpen, setIsDictionaryModalOpen] = useState(false);
+  const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
+  const btPrinter = useBluetoothPrinter();
   const [customDictCount, setCustomDictCount] = useState<number>(
     () => Object.keys(getShopTranslationGlossary()).length
   );
@@ -725,6 +735,87 @@ export const SettingsPage: React.FC<Props> = ({
       )}
 
       <PWAInstallButton lang={lang} variant="card" />
+
+      {/* Bluetooth Thermal Printer Card (58mm / 80mm) */}
+      <div className="p-5 bg-white rounded-3xl border border-neutral-200 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                btPrinter.status === 'connected' || btPrinter.status === 'printing'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-sky-50 text-sky-600 border border-sky-200'
+              }`}
+            >
+              {btPrinter.status === 'connected' || btPrinter.status === 'printing' ? (
+                <BluetoothConnected className="w-5 h-5" />
+              ) : (
+                <Bluetooth className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-extrabold text-sm text-neutral-900">
+                {lang === 'th'
+                  ? 'เครื่องพิมพ์ใบเสร็จ Bluetooth (58 มม. / 80 มม.)'
+                  : 'Bluetooth Thermal Printer (58mm / 80mm)'}
+              </h3>
+              <p className="text-[11px] text-neutral-500 truncate">
+                {btPrinter.status === 'connected' || btPrinter.status === 'printing'
+                  ? lang === 'th'
+                    ? `เชื่อมต่อแล้ว: ${btPrinter.deviceName || 'Bluetooth'} • ขนาดกระดาษ ${btPrinter.config.paperWidth}`
+                    : `Connected: ${btPrinter.deviceName || 'Bluetooth'} • ${btPrinter.config.paperWidth}`
+                  : lang === 'th'
+                  ? `ยังไม่ได้เชื่อมต่อ • ขนาดกระดาษที่เลือก: ${btPrinter.config.paperWidth}`
+                  : `Not connected • Selected paper width: ${btPrinter.config.paperWidth}`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 bg-neutral-100 p-1 rounded-xl border border-neutral-200">
+              <button
+                type="button"
+                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '58mm' })}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  btPrinter.config.paperWidth === '58mm'
+                    ? 'bg-orange-500 text-white'
+                    : 'text-neutral-600'
+                }`}
+              >
+                58mm
+              </button>
+              <button
+                type="button"
+                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '80mm' })}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  btPrinter.config.paperWidth === '80mm'
+                    ? 'bg-orange-500 text-white'
+                    : 'text-neutral-600'
+                }`}
+              >
+                80mm
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsBluetoothModalOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>
+                {btPrinter.status === 'connected' || btPrinter.status === 'printing'
+                  ? lang === 'th'
+                    ? 'จัดการเครื่องพิมพ์'
+                    : 'Manage Printer'
+                  : lang === 'th'
+                  ? 'เชื่อมต่อ Bluetooth'
+                  : 'Connect Bluetooth'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Shop Profile & Receipt */}
@@ -1693,6 +1784,12 @@ export const SettingsPage: React.FC<Props> = ({
         lang={lang}
         onClose={() => setIsDictionaryModalOpen(false)}
         onRetranslateClick={handleScanRetranslations}
+      />
+      <BluetoothPrinterModal
+        isOpen={isBluetoothModalOpen}
+        onClose={() => setIsBluetoothModalOpen(false)}
+        settings={form}
+        lang={lang}
       />
     </div>
   );

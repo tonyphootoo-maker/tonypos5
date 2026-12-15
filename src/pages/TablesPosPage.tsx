@@ -171,6 +171,11 @@ import {
   FolderPlus,
 } from 'lucide-react';
 import { CENTRAL_RECIPE_BUTTON_LABELS } from '../costing/utils/centralRecipeNav';
+import {
+  isBluetoothPrinterConnected,
+  printOnlineOrderBluetooth,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
 
 interface Props {
   storeId?: string;
@@ -224,8 +229,10 @@ export const TablesPosPage: React.FC<Props> = ({
   const [topViewMode, setTopViewMode] = useState<'bills' | 'floor' | 'online' | 'rider'>('bills');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null); // null = bills/floor/online/rider view visible
   const [selectedOnlineOrderId, setSelectedOnlineOrderId] = useState<string | null>(null);
+  const btPrinter = useBluetoothPrinter();
   const [printingOnlineOrder, setPrintingOnlineOrder] = useState<OnlineOrderDoc | null>(null);
   const [printingOnlineOrderAutoPrint, setPrintingOnlineOrderAutoPrint] = useState(false);
+  const [printingOnlineOrderError, setPrintingOnlineOrderError] = useState<string | null>(null);
   const [completingOnlineOrderId, setCompletingOnlineOrderId] = useState<string | null>(null);
   const [onlineZoneError, setOnlineZoneError] = useState<string | null>(null);
 
@@ -538,8 +545,33 @@ export const TablesPosPage: React.FC<Props> = ({
         nextStatus === 'cancelled' ? { cancelReason: 'ร้านค้ายกเลิกออเดอร์' } : undefined
       );
       if (order.status === 'pending' && nextStatus === 'accepted') {
-        setPrintingOnlineOrderAutoPrint(true);
-        setPrintingOnlineOrder({ ...order, status: 'accepted' });
+        const acceptedOrder = { ...order, status: 'accepted' as const };
+        if (btPrinter.config.autoPrintOnAccept) {
+          if (isBluetoothPrinterConnected()) {
+            const ids = onlineOrderNumberingMap.get(order.id);
+            printOnlineOrderBluetooth(
+              acceptedOrder,
+              ids,
+              settings,
+              lang,
+              btPrinter.config.paperWidth
+            ).catch((btErr) => {
+              setPrintingOnlineOrderError(
+                btErr instanceof Error
+                  ? btErr.message
+                  : lang === 'th'
+                  ? 'ส่งพิมพ์ Bluetooth ไม่สำเร็จ'
+                  : 'Bluetooth print failed'
+              );
+              setPrintingOnlineOrderAutoPrint(false);
+              setPrintingOnlineOrder(acceptedOrder);
+            });
+          } else {
+            setPrintingOnlineOrderError(null);
+            setPrintingOnlineOrderAutoPrint(true);
+            setPrintingOnlineOrder(acceptedOrder);
+          }
+        }
       }
       const updatedOrders = onlineOrders.map((o) =>
         o.id === order.id ? { ...o, status: nextStatus } : o
@@ -6503,10 +6535,12 @@ export const TablesPosPage: React.FC<Props> = ({
           settings={settings}
           lang={lang}
           autoPrint={printingOnlineOrderAutoPrint}
-          silentAutoPrint={printingOnlineOrderAutoPrint}
+          silentAutoPrint={false}
+          initialError={printingOnlineOrderError}
           onClose={() => {
             setPrintingOnlineOrder(null);
             setPrintingOnlineOrderAutoPrint(false);
+            setPrintingOnlineOrderError(null);
           }}
         />
       )}
