@@ -16,6 +16,7 @@ export type ThermalPaperWidth = '58mm' | '80mm';
 export type PrinterConnectionTransport = 'bluetooth' | 'usb' | 'serial';
 export type PrintSpeedMode = 'fast' | 'high_quality';
 export type PrintFontSize = 'normal' | 'large' | 'xlarge';
+export type PrintBottomFeedLines = 1 | 2 | 3;
 
 export interface BluetoothPrinterConfig {
   paperWidth: ThermalPaperWidth;
@@ -23,6 +24,7 @@ export interface BluetoothPrinterConfig {
   cutPaperOnFinish: boolean;
   printSpeedMode?: PrintSpeedMode;
   printFontSize?: PrintFontSize;
+  bottomFeedLines?: PrintBottomFeedLines;
   preferredTransport?: PrinterConnectionTransport;
   serialBaudRate?: number;
   lastTransport?: PrinterConnectionTransport;
@@ -188,6 +190,7 @@ export const DEFAULT_BLUETOOTH_PRINTER_CONFIG: BluetoothPrinterConfig = {
   cutPaperOnFinish: true,
   printSpeedMode: 'fast',
   printFontSize: 'large',
+  bottomFeedLines: 2,
   preferredTransport: 'bluetooth',
   serialBaudRate: 9600,
 };
@@ -287,6 +290,10 @@ export function loadBluetoothPrinterConfig(): BluetoothPrinterConfig {
         parsed.printFontSize === 'normal' || parsed.printFontSize === 'xlarge'
           ? parsed.printFontSize
           : 'large',
+      bottomFeedLines:
+        parsed.bottomFeedLines === 1 || parsed.bottomFeedLines === 3
+          ? parsed.bottomFeedLines
+          : 2,
       preferredTransport:
         parsed.preferredTransport === 'usb' || parsed.preferredTransport === 'serial'
           ? parsed.preferredTransport
@@ -1144,26 +1151,35 @@ function wrapCanvasText(
 
 export function getThermalFontSizes(
   paperWidth: ThermalPaperWidth,
-  fontSize: PrintFontSize = 'large'
+  fontSize: PrintFontSize = 'large',
+  speedMode: PrintSpeedMode = 'fast'
 ): {
   titlePx: number;
   largePx: number;
   bodyPx: number;
   centerPx: number;
   smallPx: number;
+  lineGapPx: number;
   multiplier: number;
 } {
   const paperScale = paperWidth === '58mm' ? 1.0 : 1.25;
   const sizeMultiplier = fontSize === 'normal' ? 0.85 : fontSize === 'xlarge' ? 1.2 : 1.0;
   const combined = paperScale * sizeMultiplier;
   return {
-    titlePx: Math.round(34 * combined),
-    largePx: Math.round(30 * combined),
-    bodyPx: Math.round(25 * combined),
-    centerPx: Math.round(24 * combined),
-    smallPx: Math.round(22 * combined),
+    titlePx: Math.round(38 * combined),
+    largePx: Math.round(34 * combined),
+    bodyPx: Math.round(28 * combined),
+    centerPx: Math.round(27 * combined),
+    smallPx: Math.round(25 * combined),
+    lineGapPx: Math.round((speedMode === 'fast' ? 16 : 19) * combined),
     multiplier: sizeMultiplier,
   };
+}
+
+export function getThermalBottomFeedEscLines(bottomFeedLines: PrintBottomFeedLines = 2): number {
+  const normalized = bottomFeedLines === 1 || bottomFeedLines === 3 ? bottomFeedLines : 2;
+  // +2 base lines account for printhead-to-tear-bar offset on 58mm/80mm thermal units
+  return Math.min(10, normalized + 2);
 }
 
 export function renderReceiptLinesToEscPos(
@@ -1171,7 +1187,8 @@ export function renderReceiptLinesToEscPos(
   paperWidth: ThermalPaperWidth,
   cutPaper: boolean,
   speedMode: PrintSpeedMode = currentState.config.printSpeedMode ?? 'fast',
-  fontSize: PrintFontSize = currentState.config.printFontSize ?? 'large'
+  fontSize: PrintFontSize = currentState.config.printFontSize ?? 'large',
+  bottomFeedLines: PrintBottomFeedLines = currentState.config.bottomFeedLines ?? 2
 ): Uint8Array {
   if (typeof document === 'undefined') {
     throw new Error('Canvas rendering requires a browser document');
@@ -1183,7 +1200,7 @@ export function renderReceiptLinesToEscPos(
   const padX = paperWidth === '58mm' ? 4 : 10;
   const contentWidth = width - padX * 2;
   const scale = paperWidth === '58mm' ? 1 : 1.25;
-  const sizes = getThermalFontSizes(paperWidth, fontSize);
+  const sizes = getThermalFontSizes(paperWidth, fontSize, speedMode);
 
   const fontFamily =
     '"Noto Sans Thai", "Tahoma", "Leelawadee UI", "Inter", system-ui, -apple-system, sans-serif';
@@ -1202,28 +1219,28 @@ export function renderReceiptLinesToEscPos(
   }
 
   const ops: DrawOp[] = [];
-  let cursorY = isFast ? 4 : 10;
-  const lineGapAdd = Math.round((isFast ? 7 : 10) * sizes.multiplier * scale);
+  let cursorY = isFast ? 6 : 12;
+  const lineGapAdd = sizes.lineGapPx;
 
-  const makeFont = (px: number, bold = false, italic = false, extraHeavy = false) =>
-    `${italic ? 'italic ' : ''}${extraHeavy ? '800 ' : bold ? '700 ' : '600 '}${px}px ${fontFamily}`;
+  const makeFont = (px: number, italic = false) =>
+    `${italic ? 'italic ' : ''}400 ${px}px ${fontFamily}`;
 
   for (const line of lines) {
     if (line.type === 'spacer') {
-      const rawH = line.height ?? 8;
-      cursorY += Math.round((isFast ? Math.max(4, Math.round(rawH * 0.65)) : rawH) * scale);
+      const rawH = line.height ?? 10;
+      cursorY += Math.round((isFast ? Math.max(8, Math.round(rawH * 0.9)) : Math.max(10, rawH)) * scale);
       continue;
     }
 
     if (line.type === 'divider') {
-      const divH = isFast ? 10 : 15;
+      const divH = isFast ? 18 : 22;
       const y = cursorY + Math.round((divH / 2) * scale);
       ops.push({
         y,
         draw: (ctx) => {
           ctx.save();
           ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.5;
           ctx.setLineDash([8, 5]);
           ctx.beginPath();
           ctx.moveTo(padX, y);
@@ -1237,9 +1254,9 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'title') {
-      const font = makeFont(sizes.titlePx, true, false, true);
-      const lineHeight = sizes.titlePx + Math.round((isFast ? 8 : 11) * sizes.multiplier * scale);
-      const baselineOffset = Math.round(lineHeight * 0.23);
+      const font = makeFont(sizes.titlePx);
+      const lineHeight = sizes.titlePx + Math.round((isFast ? 18 : 22) * sizes.multiplier * scale);
+      const baselineOffset = Math.round(lineHeight * 0.25);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth);
       for (const wline of wrapped) {
@@ -1260,9 +1277,9 @@ export function renderReceiptLinesToEscPos(
 
     if (line.type === 'center') {
       const px = line.small ? sizes.smallPx : sizes.centerPx;
-      const font = makeFont(px, Boolean(line.bold));
+      const font = makeFont(px);
       const lineHeight = px + lineGapAdd;
-      const baselineOffset = Math.round(lineHeight * 0.23);
+      const baselineOffset = Math.round(lineHeight * 0.25);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth);
       for (const wline of wrapped) {
@@ -1286,11 +1303,10 @@ export function renderReceiptLinesToEscPos(
       const px = line.type === 'subitem' || line.small ? sizes.smallPx : sizes.bodyPx;
       const font = makeFont(
         px,
-        line.type === 'text' ? Boolean(line.bold) : false,
         line.type === 'subitem' ? Boolean(line.italic) : false
       );
       const lineHeight = px + lineGapAdd;
-      const baselineOffset = Math.round(lineHeight * 0.23);
+      const baselineOffset = Math.round(lineHeight * 0.25);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth - indent);
       for (const wline of wrapped) {
@@ -1311,17 +1327,15 @@ export function renderReceiptLinesToEscPos(
 
     if (line.type === 'kv') {
       const px = line.large ? sizes.largePx : sizes.bodyPx;
-      const leftFont = makeFont(px, Boolean(line.bold), false, Boolean(line.large));
-      const rightFont = makeFont(px, Boolean(line.bold || line.large), false, Boolean(line.large));
+      const kvFont = makeFont(px);
       const lineHeight = px + lineGapAdd;
-      const baselineOffset = Math.round(lineHeight * 0.23);
+      const baselineOffset = Math.round(lineHeight * 0.25);
 
-      mctx.font = rightFont;
+      mctx.font = kvFont;
       const rightWidth = mctx.measureText(line.right).width;
       const gap = Math.round(8 * scale);
       const maxLeftWidth = Math.max(80, contentWidth - rightWidth - gap);
 
-      mctx.font = leftFont;
       const leftWrapped = wrapCanvasText(mctx, line.left, maxLeftWidth);
 
       leftWrapped.forEach((wline, idx) => {
@@ -1331,11 +1345,10 @@ export function renderReceiptLinesToEscPos(
           y,
           draw: (ctx) => {
             ctx.fillStyle = '#000000';
-            ctx.font = leftFont;
+            ctx.font = kvFont;
             ctx.textAlign = 'left';
             ctx.fillText(wline, padX, y);
             if (rightText) {
-              ctx.font = rightFont;
               ctx.textAlign = 'right';
               ctx.fillText(rightText, width - padX, y);
             }
@@ -1346,7 +1359,7 @@ export function renderReceiptLinesToEscPos(
     }
   }
 
-  const totalHeight = Math.max(64, cursorY + (isFast ? 6 : 16));
+  const totalHeight = Math.max(64, cursorY + (isFast ? 8 : 16));
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = totalHeight;
@@ -1365,9 +1378,9 @@ export function renderReceiptLinesToEscPos(
   const imgData = ctx.getImageData(0, 0, width, totalHeight);
   return encodeEscPosRasterBands(imgData.data, width, totalHeight, {
     bandHeight: isFast ? 200 : 128,
-    feedLines: isFast ? 2 : 3,
+    feedLines: getThermalBottomFeedEscLines(bottomFeedLines),
     cutPaper,
-    luminanceThreshold: 195,
+    luminanceThreshold: 170,
     skipBlankRows: true,
   });
 }
@@ -2298,7 +2311,8 @@ export async function printReceiptLinesBluetooth(
     width,
     currentState.config.cutPaperOnFinish,
     currentState.config.printSpeedMode ?? 'fast',
-    currentState.config.printFontSize ?? 'large'
+    currentState.config.printFontSize ?? 'large',
+    currentState.config.bottomFeedLines ?? 2
   );
   await sendBytesQueued(escPosBytes);
 }

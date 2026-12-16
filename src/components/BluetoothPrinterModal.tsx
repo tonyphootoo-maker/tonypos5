@@ -23,6 +23,7 @@ import {
   connectUsbPrinter,
   disconnectBluetoothPrinter,
   printBluetoothTestSlip,
+  PrintBottomFeedLines,
   PrinterConnectionTransport,
   PrintFontSize,
   ThermalPaperWidth,
@@ -75,6 +76,7 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   const activeTransport = printer.transport;
   const speedMode = printer.config.printSpeedMode ?? 'fast';
   const fontSize: PrintFontSize = printer.config.printFontSize ?? 'large';
+  const bottomFeedLines: PrintBottomFeedLines = printer.config.bottomFeedLines ?? 2;
   const serialBaudRate = printer.config.serialBaudRate ?? 9600;
 
   const handleSelectTab = (tab: PrinterConnectionTransport) => {
@@ -567,7 +569,7 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                     th: 'ใหญ่ (แนะนำ)',
                     en: 'Large',
                     descTh: 'คมชัด อ่านง่าย',
-                    descEn: 'Clear & Bold',
+                    descEn: 'Clear & Clean',
                   },
                   {
                     id: 'xlarge' as PrintFontSize,
@@ -607,6 +609,71 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Bottom Feed Lines Selector (Space below receipt before tear/cut) */}
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <Scissors className="w-3.5 h-3.5 text-amber-600" />
+              <span>
+                {isTh
+                  ? 'เว้นบรรทัดด้านล่างของบิล (พื้นที่ว่างสำหรับตัดกระดาษ)'
+                  : 'Bottom Blank Feed (Paper Cut Margin)'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    lines: 1 as PrintBottomFeedLines,
+                    th: '1 บรรทัด',
+                    en: '1 Line',
+                    descTh: 'ประหยัดกระดาษ',
+                    descEn: 'Minimal gap',
+                  },
+                  {
+                    lines: 2 as PrintBottomFeedLines,
+                    th: '2 บรรทัด (แนะนำ)',
+                    en: '2 Lines (Rec.)',
+                    descTh: 'ตัดไม่โดนข้อความ',
+                    descEn: 'Balanced margin',
+                  },
+                  {
+                    lines: 3 as PrintBottomFeedLines,
+                    th: '3 บรรทัด',
+                    en: '3 Lines',
+                    descTh: 'เหลือพื้นที่ฉีกเยอะ',
+                    descEn: 'Extra tear space',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.lines}
+                  type="button"
+                  onClick={() => {
+                    updateBluetoothPrinterConfig({ bottomFeedLines: opt.lines });
+                    setActionMsg({
+                      type: 'ok',
+                      text: isTh
+                        ? `ตั้งค่าเว้นบรรทัดด้านล่าง ${opt.lines} บรรทัดเรียบร้อยแล้ว`
+                        : `Bottom feed set to ${opt.lines} line(s).`,
+                    });
+                  }}
+                  className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    bottomFeedLines === opt.lines
+                      ? 'border-amber-500 bg-amber-50/80 shadow-xs'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-black text-slate-900">
+                    {isTh ? opt.th : opt.en}
+                  </div>
+                  <div className="text-[10px] text-slate-600 mt-0.5">
+                    {isTh ? opt.descTh : opt.descEn}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Print Speed & Behavior Toggles */}
           <div className="space-y-2 pt-1">
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 cursor-pointer">
@@ -615,13 +682,13 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                 <div>
                   <div className="text-xs font-bold text-slate-900">
                     {isTh
-                      ? 'โหมดพิมพ์ความเร็วสูง (ลดช่องว่าง + ส่งข้อมูลไว)'
-                      : 'High-speed print mode (compact spacing + fast transfer)'}
+                      ? 'โหมดพิมพ์ความเร็วสูง (ส่งข้อมูลไว + ข้ามช่องว่าง)'
+                      : 'High-speed print mode (fast transfer + skip blank bands)'}
                   </div>
                   <div className="text-[11px] text-slate-600 mt-0.5">
                     {isTh
-                      ? 'ย่นความยาวสลิปและข้ามบรรทัดว่างอัตโนมัติ ช่วยให้พิมพ์ออกเร็วขึ้นมากทั้ง USB และ Bluetooth'
-                      : 'Compacts vertical layout and skips blank rows for faster USB & Bluetooth printing'}
+                      ? 'ข้ามบรรทัดว่างอัตโนมัติในระดับคำสั่งเครื่องพิมพ์ ช่วยให้พิมพ์ออกเร็วทั้ง USB และ Bluetooth โดยบรรทัดไม่ติดกัน'
+                      : 'Uses fast blank-line skip commands so USB & Bluetooth print rapidly with clean line spacing'}
                   </div>
                 </div>
               </div>
