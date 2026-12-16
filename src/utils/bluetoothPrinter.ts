@@ -591,7 +591,8 @@ export function buildOnlineOrderReceiptLines(
 
   lines.push({ type: 'divider' });
 
-  for (const item of order.items) {
+  for (let i = 0; i < order.items.length; i++) {
+    const item = order.items[i];
     const variantSuffix =
       item.variantName && item.variantName !== 'Standard' ? ` (${item.variantName})` : '';
     lines.push({
@@ -602,12 +603,16 @@ export function buildOnlineOrderReceiptLines(
     });
     if (item.options?.length) {
       for (const opt of item.options) {
+        const cleanChoice = opt.choiceName.replace(/^[+•\s]+/, '');
         const qtyTxt = opt.quantity && opt.quantity > 1 ? ` x${opt.quantity}` : '';
-        lines.push({ type: 'subitem', text: `+ ${opt.choiceName}${qtyTxt}` });
+        lines.push({ type: 'subitem', text: `+ ${cleanChoice}${qtyTxt}` });
       }
     }
     if (item.notes) {
       lines.push({ type: 'subitem', text: `* ${item.notes}`, italic: true });
+    }
+    if (i < order.items.length - 1) {
+      lines.push({ type: 'spacer', height: 6 });
     }
   }
 
@@ -723,7 +728,8 @@ export function buildPosBillReceiptLines(
 
   lines.push({ type: 'divider' });
 
-  for (const item of bill.items) {
+  for (let i = 0; i < bill.items.length; i++) {
+    const item = bill.items[i];
     const itemTotal = item.unitPrice * item.quantity;
     const variantSuffix =
       item.variantName && item.variantName !== 'Standard' ? ` (${item.variantName})` : '';
@@ -735,14 +741,18 @@ export function buildPosBillReceiptLines(
     });
     if (item.options?.length) {
       for (const opt of item.options) {
+        const cleanChoice = opt.choiceName.replace(/^[+•\s]+/, '');
         lines.push({
           type: 'subitem',
-          text: `+ ${opt.choiceName}${opt.price > 0 ? ` (+${formatMoney(opt.price)})` : ''}`,
+          text: `+ ${cleanChoice}${opt.price > 0 ? ` (+${formatMoney(opt.price)})` : ''}`,
         });
       }
     }
     if (item.notes) {
       lines.push({ type: 'subitem', text: `* ${item.notes}`, italic: true });
+    }
+    if (i < bill.items.length - 1) {
+      lines.push({ type: 'spacer', height: 6 });
     }
   }
 
@@ -1233,15 +1243,15 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'divider') {
-      const divH = isFast ? 18 : 22;
+      const divH = isFast ? 26 : 30;
       const y = cursorY + Math.round((divH / 2) * scale);
       ops.push({
         y,
         draw: (ctx) => {
           ctx.save();
           ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash([8, 5]);
+          ctx.lineWidth = 2;
+          ctx.setLineDash([]);
           ctx.beginPath();
           ctx.moveTo(padX, y);
           ctx.lineTo(width - padX, y);
@@ -1381,7 +1391,8 @@ export function renderReceiptLinesToEscPos(
     feedLines: getThermalBottomFeedEscLines(bottomFeedLines),
     cutPaper,
     luminanceThreshold: 170,
-    skipBlankRows: true,
+    // Keep continuous 1:1 raster rows so 58mm/80mm firmware never collapses ESC J gaps into overlapping lines
+    skipBlankRows: false,
   });
 }
 

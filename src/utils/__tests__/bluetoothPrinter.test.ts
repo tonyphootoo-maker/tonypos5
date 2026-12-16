@@ -337,6 +337,7 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     );
     expect(printerUtilSource).toContain('400 ${px}px');
     expect(printerUtilSource).not.toContain("extraHeavy ? '800 ' : bold ? '700 '");
+    expect(printerUtilSource).toContain('skipBlankRows: false');
 
     expect(f58Normal.bodyPx).toBeLessThan(f58Large.bodyPx);
     expect(f58XLarge.bodyPx).toBeGreaterThan(f58Large.bodyPx);

@@ -687,8 +687,8 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                   </div>
                   <div className="text-[11px] text-slate-600 mt-0.5">
                     {isTh
-                      ? 'ข้ามบรรทัดว่างอัตโนมัติในระดับคำสั่งเครื่องพิมพ์ ช่วยให้พิมพ์ออกเร็วทั้ง USB และ Bluetooth โดยบรรทัดไม่ติดกัน'
-                      : 'Uses fast blank-line skip commands so USB & Bluetooth print rapidly with clean line spacing'}
+                      ? 'ส่งข้อมูลแพ็กเก็ตขนาดใหญ่เต็มสปีดทั้งสาย USB และ Bluetooth โดยรักษาระยะห่างบรรทัดชัดเจน'
+                      : 'Uses maximum-throughput USB & Bluetooth packets while keeping clean 1:1 line spacing'}
                   </div>
                 </div>
               </div>
