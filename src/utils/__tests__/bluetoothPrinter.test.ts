@@ -281,19 +281,72 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(summaryText).toContain('15 ธ.ค. 2569');
   });
 
-  it('updates and persists Bluetooth paperWidth (58mm/80mm) configuration cleanly', () => {
-    expect(typeof hasPairedBluetoothPrinter()).toBe('boolean');
-    const updated58 = updateBluetoothPrinterConfig({ paperWidth: '58mm', autoPrintOnAccept: true });
-    expect(updated58.paperWidth).toBe('58mm');
-    expect(updated58.autoPrintOnAccept).toBe(true);
+  it('skips large blank vertical gaps via ESC J dot-feeds to accelerate receipt transmission', () => {
+    const width = 16; // 2 bytes/row
+    const height = 24;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    rgba.fill(255);
 
-    const updated80 = updateBluetoothPrinterConfig({ paperWidth: '80mm' });
-    expect(updated80.paperWidth).toBe('80mm');
+    // Row 0 dark pixel and Row 23 dark pixel, leaving rows 1..22 (22 blank rows) in between
+    rgba[0] = 0;
+    rgba[1] = 0;
+    rgba[2] = 0;
+    const row23 = 23 * width * 4;
+    rgba[row23] = 0;
+    rgba[row23 + 1] = 0;
+    rgba[row23 + 2] = 0;
+
+    const rawBytes = encodeEscPosRasterBands(rgba, width, height, {
+      bandHeight: 64,
+      feedLines: 2,
+      cutPaper: false,
+      skipBlankRows: false,
+    });
+    const compactBytes = encodeEscPosRasterBands(rgba, width, height, {
+      bandHeight: 64,
+      feedLines: 2,
+      cutPaper: false,
+      skipBlankRows: true,
+    });
+
+    expect(compactBytes.length).toBeLessThan(rawBytes.length);
+    // Contains ESC J (0x1B 0x4A) dot feed command instead of 22 rows of zero bytes
+    const hasEscJ = Array.from(compactBytes).some(
+      (b, idx, arr) => b === 0x1b && arr[idx + 1] === 0x4a
+    );
+    expect(hasEscJ).toBe(true);
   });
 
-  it('routes all Print actions (Online Order, POS Receipt, Delivery Label, Sales Summary) directly to Bluetooth when paired/connected', () => {
+  it('updates and persists Bluetooth/USB/Serial paperWidth, speedMode, and transport configuration cleanly', () => {
+    expect(typeof hasPairedBluetoothPrinter()).toBe('boolean');
+    const updated58 = updateBluetoothPrinterConfig({
+      paperWidth: '58mm',
+      autoPrintOnAccept: true,
+      preferredTransport: 'usb',
+      serialBaudRate: 115200,
+      printSpeedMode: 'fast',
+    });
+    expect(updated58.paperWidth).toBe('58mm');
+    expect(updated58.autoPrintOnAccept).toBe(true);
+    expect(updated58.preferredTransport).toBe('usb');
+    expect(updated58.serialBaudRate).toBe(115200);
+    expect(updated58.printSpeedMode).toBe('fast');
+
+    const updated80 = updateBluetoothPrinterConfig({
+      paperWidth: '80mm',
+      printSpeedMode: 'high_quality',
+    });
+    expect(updated80.paperWidth).toBe('80mm');
+    expect(updated80.printSpeedMode).toBe('high_quality');
+  });
+
+  it('routes all Print actions (Online Order, POS Receipt, Delivery Label, Sales Summary) directly to USB or Bluetooth printer without OS print dialog fallback when paired', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, '../../App.tsx'), 'utf-8');
     const navSource = fs.readFileSync(path.resolve(__dirname, '../../components/Navigation.tsx'), 'utf-8');
+    const printerModalSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/BluetoothPrinterModal.tsx'),
+      'utf-8'
+    );
     const modalsSource = fs.readFileSync(
       path.resolve(__dirname, '../../components/OnlineOrderModals.tsx'),
       'utf-8'
@@ -325,6 +378,12 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     const cssSource = fs.readFileSync(path.resolve(__dirname, '../../index.css'), 'utf-8');
 
     expect(navSource).toContain('onOpenBluetoothPrinter');
+    expect(navSource).toContain('Usb');
+    expect(printerModalSource).toContain('connectUsbPrinter');
+    expect(printerModalSource).toContain('connectSerialPrinter');
+    expect(printerModalSource).toContain('connectBluetoothPrinter');
+    expect(printerModalSource).toContain('printSpeedMode');
+    expect(printerModalSource).toContain('USB (A-B)');
     expect(appSource).toContain('<BluetoothPrinterModal');
     expect(appSource).toContain('hasPairedBluetoothPrinter');
     expect(appSource).toContain('printOnlineOrderBluetooth');

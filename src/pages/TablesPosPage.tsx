@@ -560,8 +560,8 @@ export const TablesPosPage: React.FC<Props> = ({
                 btErr instanceof Error
                   ? btErr.message
                   : lang === 'th'
-                  ? 'ส่งพิมพ์ Bluetooth ไม่สำเร็จ'
-                  : 'Bluetooth print failed'
+                  ? 'ส่งพิมพ์ไม่สำเร็จ'
+                  : 'Thermal print failed'
               );
               setPrintingOnlineOrderAutoPrint(false);
               setPrintingOnlineOrder(acceptedOrder);

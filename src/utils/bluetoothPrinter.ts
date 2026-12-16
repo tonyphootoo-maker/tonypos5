@@ -13,13 +13,22 @@ import type {
 // =============================================================================
 
 export type ThermalPaperWidth = '58mm' | '80mm';
+export type PrinterConnectionTransport = 'bluetooth' | 'usb' | 'serial';
+export type PrintSpeedMode = 'fast' | 'high_quality';
 
 export interface BluetoothPrinterConfig {
   paperWidth: ThermalPaperWidth;
   autoPrintOnAccept: boolean;
   cutPaperOnFinish: boolean;
+  printSpeedMode?: PrintSpeedMode;
+  preferredTransport?: PrinterConnectionTransport;
+  serialBaudRate?: number;
+  lastTransport?: PrinterConnectionTransport;
   lastDeviceId?: string;
   lastDeviceName?: string;
+  lastUsbVendorId?: number;
+  lastUsbProductId?: number;
+  lastUsbDeviceName?: string;
 }
 
 export interface ThermalPaperSpec {
@@ -39,6 +48,9 @@ export type BluetoothConnectionStatus =
 
 export interface BluetoothPrinterSnapshot {
   isSupported: boolean;
+  isUsbSupported: boolean;
+  isSerialSupported: boolean;
+  transport: PrinterConnectionTransport | null;
   status: BluetoothConnectionStatus;
   deviceId: string | null;
   deviceName: string | null;
@@ -95,6 +107,73 @@ interface NavigatorBluetoothLike {
   getDevices?: () => Promise<BleDeviceLike[]>;
 }
 
+interface UsbEndpointLike {
+  endpointNumber: number;
+  direction: 'in' | 'out';
+  type: 'bulk' | 'interrupt' | 'isochronous';
+  packetSize?: number;
+}
+
+interface UsbAlternateInterfaceLike {
+  alternateSetting: number;
+  interfaceClass: number;
+  interfaceSubclass?: number;
+  interfaceProtocol?: number;
+  endpoints: UsbEndpointLike[];
+}
+
+interface UsbInterfaceLike {
+  interfaceNumber: number;
+  claimed?: boolean;
+  alternate: UsbAlternateInterfaceLike;
+  alternates: UsbAlternateInterfaceLike[];
+}
+
+interface UsbConfigurationLike {
+  configurationValue: number;
+  interfaces: UsbInterfaceLike[];
+}
+
+interface UsbDeviceLike {
+  vendorId: number;
+  productId: number;
+  manufacturerName?: string;
+  productName?: string;
+  serialNumber?: string;
+  opened: boolean;
+  configuration?: UsbConfigurationLike | null;
+  configurations?: UsbConfigurationLike[];
+  open: () => Promise<void>;
+  close: () => Promise<void>;
+  selectConfiguration: (configurationValue: number) => Promise<void>;
+  claimInterface: (interfaceNumber: number) => Promise<void>;
+  releaseInterface?: (interfaceNumber: number) => Promise<void>;
+  selectAlternateInterface?: (interfaceNumber: number, alternateSetting: number) => Promise<void>;
+  transferOut: (endpointNumber: number, data: BufferSource) => Promise<{ status: string; bytesWritten?: number }>;
+}
+
+interface NavigatorUsbLike {
+  requestDevice: (options: {
+    filters: Array<{ vendorId?: number; productId?: number; classCode?: number }>;
+  }) => Promise<UsbDeviceLike>;
+  getDevices?: () => Promise<UsbDeviceLike[]>;
+  addEventListener?: (type: string, listener: (ev: { device?: UsbDeviceLike }) => void) => void;
+}
+
+interface SerialPortLike {
+  readable?: unknown;
+  writable?: WritableStream<Uint8Array> | null;
+  open: (options: { baudRate: number; dataBits?: number; stopBits?: number; parity?: string }) => Promise<void>;
+  close: () => Promise<void>;
+  getInfo?: () => { usbVendorId?: number; usbProductId?: number };
+}
+
+interface NavigatorSerialLike {
+  requestPort: () => Promise<SerialPortLike>;
+  getPorts?: () => Promise<SerialPortLike[]>;
+  addEventListener?: (type: string, listener: (ev: { target?: SerialPortLike }) => void) => void;
+}
+
 // =============================================================================
 // Constants & Paper Specifications
 // =============================================================================
@@ -105,6 +184,9 @@ export const DEFAULT_BLUETOOTH_PRINTER_CONFIG: BluetoothPrinterConfig = {
   paperWidth: '80mm',
   autoPrintOnAccept: true,
   cutPaperOnFinish: true,
+  printSpeedMode: 'fast',
+  preferredTransport: 'bluetooth',
+  serialBaudRate: 9600,
 };
 
 export const THERMAL_PAPER_SPECS: Record<ThermalPaperWidth, ThermalPaperSpec> = {
@@ -171,6 +253,16 @@ export function isWebBluetoothSupported(): boolean {
   return Boolean((navigator as unknown as { bluetooth?: NavigatorBluetoothLike }).bluetooth);
 }
 
+export function isWebUsbSupported(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return Boolean((navigator as unknown as { usb?: NavigatorUsbLike }).usb);
+}
+
+export function isWebSerialSupported(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return Boolean((navigator as unknown as { serial?: NavigatorSerialLike }).serial);
+}
+
 // =============================================================================
 // Config Storage Helpers
 // =============================================================================
@@ -187,9 +279,30 @@ export function loadBluetoothPrinterConfig(): BluetoothPrinterConfig {
         typeof parsed.autoPrintOnAccept === 'boolean' ? parsed.autoPrintOnAccept : true,
       cutPaperOnFinish:
         typeof parsed.cutPaperOnFinish === 'boolean' ? parsed.cutPaperOnFinish : true,
+      printSpeedMode: parsed.printSpeedMode === 'high_quality' ? 'high_quality' : 'fast',
+      preferredTransport:
+        parsed.preferredTransport === 'usb' || parsed.preferredTransport === 'serial'
+          ? parsed.preferredTransport
+          : 'bluetooth',
+      serialBaudRate:
+        typeof parsed.serialBaudRate === 'number' && parsed.serialBaudRate > 0
+          ? parsed.serialBaudRate
+          : 9600,
+      lastTransport:
+        parsed.lastTransport === 'usb' ||
+        parsed.lastTransport === 'serial' ||
+        parsed.lastTransport === 'bluetooth'
+          ? parsed.lastTransport
+          : undefined,
       lastDeviceId: typeof parsed.lastDeviceId === 'string' ? parsed.lastDeviceId : undefined,
       lastDeviceName:
         typeof parsed.lastDeviceName === 'string' ? parsed.lastDeviceName : undefined,
+      lastUsbVendorId:
+        typeof parsed.lastUsbVendorId === 'number' ? parsed.lastUsbVendorId : undefined,
+      lastUsbProductId:
+        typeof parsed.lastUsbProductId === 'number' ? parsed.lastUsbProductId : undefined,
+      lastUsbDeviceName:
+        typeof parsed.lastUsbDeviceName === 'string' ? parsed.lastUsbDeviceName : undefined,
     };
   } catch {
     return { ...DEFAULT_BLUETOOTH_PRINTER_CONFIG };
@@ -206,12 +319,14 @@ function persistBluetoothPrinterConfig(next: BluetoothPrinterConfig): void {
 }
 
 // =============================================================================
-// Pure ESC/POS Raster Bitmap Encoder (GS v 0)
+// Pure ESC/POS Raster Bitmap Encoder (GS v 0 + Blank-Row ESC J Optimization)
 // =============================================================================
 
 /**
  * Encodes an RGBA pixel buffer (width must be divisible by 8: 384px for 58mm, 576px for 80mm)
  * into standard ESC/POS raster bit image (`GS v 0`) bands with init, feed, and optional cut.
+ * Automatically replaces long consecutive blank rows with lightweight `ESC J n` dot-feeds
+ * for real receipt heights (> 16px) so USB & Bluetooth transfers finish much faster.
  */
 export function encodeEscPosRasterBands(
   rgbaData: Uint8ClampedArray,
@@ -222,51 +337,118 @@ export function encodeEscPosRasterBands(
     feedLines?: number;
     cutPaper?: boolean;
     luminanceThreshold?: number;
+    skipBlankRows?: boolean;
   }
 ): Uint8Array {
   const bytesPerRow = Math.ceil(width / 8);
-  const bandHeight = Math.max(16, options?.bandHeight ?? 128);
+  const bandHeight = Math.max(16, options?.bandHeight ?? 180);
   const feedLines = Math.max(0, Math.min(10, options?.feedLines ?? 3));
   const cutPaper = options?.cutPaper ?? true;
   const threshold = options?.luminanceThreshold ?? 170;
+  const skipBlankRows = options?.skipBlankRows ?? height > 16;
+
+  // Pack all pixel rows into 1-bit packed monochrome buffer first
+  const packedRows = new Uint8Array(height * bytesPerRow);
+  const rowHasInk = new Uint8Array(height);
+
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * bytesPerRow;
+    let hasInk = 0;
+    for (let byteX = 0; byteX < bytesPerRow; byteX++) {
+      let byteVal = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const x = byteX * 8 + bit;
+        if (x < width) {
+          const idx = (y * width + x) * 4;
+          const r = rgbaData[idx] ?? 255;
+          const g = rgbaData[idx + 1] ?? 255;
+          const b = rgbaData[idx + 2] ?? 255;
+          const a = rgbaData[idx + 3] ?? 255;
+          const alpha = a / 255;
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) * alpha + 255 * (1 - alpha);
+          if (lum < threshold) {
+            byteVal |= 0x80 >> bit;
+          }
+        }
+      }
+      packedRows[rowOffset + byteX] = byteVal;
+      if (byteVal !== 0) hasInk = 1;
+    }
+    rowHasInk[y] = hasInk;
+  }
 
   const chunks: number[] = [];
 
   // ESC @ : Initialize printer
   chunks.push(0x1b, 0x40);
 
-  for (let startY = 0; startY < height; startY += bandHeight) {
-    const sliceHeight = Math.min(bandHeight, height - startY);
-    const xL = bytesPerRow & 0xff;
-    const xH = (bytesPerRow >> 8) & 0xff;
-    const yL = sliceHeight & 0xff;
-    const yH = (sliceHeight >> 8) & 0xff;
-
-    // GS v 0 m xL xH yL yH (m = 0 normal density)
-    chunks.push(0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH);
-
-    for (let row = 0; row < sliceHeight; row++) {
-      const y = startY + row;
-      for (let byteX = 0; byteX < bytesPerRow; byteX++) {
-        let byteVal = 0;
-        for (let bit = 0; bit < 8; bit++) {
-          const x = byteX * 8 + bit;
-          if (x < width) {
-            const idx = (y * width + x) * 4;
-            const r = rgbaData[idx] ?? 255;
-            const g = rgbaData[idx + 1] ?? 255;
-            const b = rgbaData[idx + 2] ?? 255;
-            const a = rgbaData[idx + 3] ?? 255;
-            // Composite over white background
-            const alpha = a / 255;
-            const lum = (0.299 * r + 0.587 * g + 0.114 * b) * alpha + 255 * (1 - alpha);
-            if (lum < threshold) {
-              byteVal |= 0x80 >> bit;
-            }
-          }
-        }
-        chunks.push(byteVal);
+  const emitBand = (startY: number, endY: number) => {
+    for (let y = startY; y < endY; y += bandHeight) {
+      const sliceHeight = Math.min(bandHeight, endY - y);
+      const xL = bytesPerRow & 0xff;
+      const xH = (bytesPerRow >> 8) & 0xff;
+      const yL = sliceHeight & 0xff;
+      const yH = (sliceHeight >> 8) & 0xff;
+      // GS v 0 m xL xH yL yH (m = 0 normal density)
+      chunks.push(0x1d, 0x76, 0x30, 0x00, xL, xH, yL, yH);
+      const sliceStart = y * bytesPerRow;
+      const sliceEnd = (y + sliceHeight) * bytesPerRow;
+      for (let i = sliceStart; i < sliceEnd; i++) {
+        chunks.push(packedRows[i]);
       }
+    }
+  };
+
+  if (!skipBlankRows) {
+    emitBand(0, height);
+  } else {
+    // Trim leading & trailing pure-blank rows, and compress internal >=6 blank rows into ESC J n
+    let firstInk = 0;
+    while (firstInk < height && !rowHasInk[firstInk]) firstInk++;
+    let lastInk = height - 1;
+    while (lastInk >= firstInk && !rowHasInk[lastInk]) lastInk--;
+
+    let y = firstInk;
+    while (y <= lastInk) {
+      // Find next run of >=6 consecutive blank rows
+      let runEnd = y;
+      let blankRunStart = -1;
+      while (runEnd <= lastInk) {
+        if (!rowHasInk[runEnd]) {
+          let blankCount = 1;
+          while (runEnd + blankCount <= lastInk && !rowHasInk[runEnd + blankCount]) {
+            blankCount++;
+          }
+          if (blankCount >= 6) {
+            blankRunStart = runEnd;
+            break;
+          }
+          runEnd += blankCount;
+        } else {
+          runEnd++;
+        }
+      }
+
+      if (blankRunStart === -1) {
+        emitBand(y, lastInk + 1);
+        break;
+      }
+
+      if (blankRunStart > y) {
+        emitBand(y, blankRunStart);
+      }
+
+      let blankCount = 0;
+      while (blankRunStart + blankCount <= lastInk && !rowHasInk[blankRunStart + blankCount]) {
+        blankCount++;
+      }
+      let remaining = blankCount;
+      while (remaining > 0) {
+        const step = Math.min(255, remaining);
+        chunks.push(0x1b, 0x4a, step); // ESC J n: advance paper n dot-lines without raster data
+        remaining -= step;
+      }
+      y = blankRunStart + blankCount;
     }
   }
 
@@ -614,6 +796,12 @@ export function buildBluetoothTestReceiptLines(
   lang: Language
 ): ReceiptLine[] {
   const isTh = lang === 'th';
+  const transportLabel =
+    currentState.transport === 'usb'
+      ? 'USB (A-to-B)'
+      : currentState.transport === 'serial'
+      ? 'USB Serial (COM)'
+      : 'Bluetooth';
   const nowStr = new Date().toLocaleString(isTh ? 'th-TH' : 'en-US', {
     day: '2-digit',
     month: 'short',
@@ -627,10 +815,11 @@ export function buildBluetoothTestReceiptLines(
       type: 'center',
       bold: true,
       text: isTh
-        ? `ทดสอบเครื่องพิมพ์ Bluetooth (${paperWidth})`
-        : `Bluetooth Printer Test (${paperWidth})`,
+        ? `ทดสอบเครื่องพิมพ์ ${transportLabel} (${paperWidth})`
+        : `${transportLabel} Printer Test (${paperWidth})`,
     },
     { type: 'divider' },
+    { type: 'kv', left: isTh ? 'การเชื่อมต่อ:' : 'Connection:', right: transportLabel, bold: true },
     { type: 'kv', left: isTh ? 'ขนาดกระดาษ:' : 'Paper Size:', right: paperWidth, bold: true },
     { type: 'kv', left: isTh ? 'ความกว้างจุด:' : 'Width Dots:', right: `${getThermalPaperSpec(paperWidth).dotsPerLine}px` },
     { type: 'kv', left: isTh ? 'เวลาทดสอบ:' : 'Timestamp:', right: nowStr },
@@ -949,15 +1138,17 @@ function wrapCanvasText(
 export function renderReceiptLinesToEscPos(
   lines: ReceiptLine[],
   paperWidth: ThermalPaperWidth,
-  cutPaper: boolean
+  cutPaper: boolean,
+  speedMode: PrintSpeedMode = currentState.config.printSpeedMode ?? 'fast'
 ): Uint8Array {
   if (typeof document === 'undefined') {
     throw new Error('Canvas rendering requires a browser document');
   }
 
+  const isFast = speedMode === 'fast';
   const spec = getThermalPaperSpec(paperWidth);
   const width = spec.dotsPerLine; // 384 (58mm) or 576 (80mm)
-  const padX = paperWidth === '58mm' ? 8 : 14;
+  const padX = paperWidth === '58mm' ? 6 : 12;
   const contentWidth = width - padX * 2;
   const scale = paperWidth === '58mm' ? 1 : 1.15;
 
@@ -978,19 +1169,23 @@ export function renderReceiptLinesToEscPos(
   }
 
   const ops: DrawOp[] = [];
-  let cursorY = 12;
+  let cursorY = isFast ? 4 : 10;
+  const lineGapAdd = isFast ? 4 : 7;
+  const baselineOffset = isFast ? 3 : 5;
 
   const makeFont = (px: number, bold = false, italic = false) =>
     `${italic ? 'italic ' : ''}${bold ? '700 ' : '500 '}${Math.round(px * scale)}px ${fontFamily}`;
 
   for (const line of lines) {
     if (line.type === 'spacer') {
-      cursorY += Math.round((line.height ?? 8) * scale);
+      const rawH = line.height ?? 8;
+      cursorY += Math.round((isFast ? Math.max(3, Math.round(rawH * 0.6)) : rawH) * scale);
       continue;
     }
 
     if (line.type === 'divider') {
-      const y = cursorY + Math.round(6 * scale);
+      const divH = isFast ? 9 : 14;
+      const y = cursorY + Math.round((divH / 2) * scale);
       ops.push({
         y,
         draw: (ctx) => {
@@ -1005,17 +1200,17 @@ export function renderReceiptLinesToEscPos(
           ctx.restore();
         },
       });
-      cursorY += Math.round(14 * scale);
+      cursorY += Math.round(divH * scale);
       continue;
     }
 
     if (line.type === 'title') {
-      const font = makeFont(24, true);
-      const lineHeight = Math.round(30 * scale);
+      const font = makeFont(23, true);
+      const lineHeight = Math.round((isFast ? 26 : 30) * scale);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth);
       for (const wline of wrapped) {
-        const y = cursorY + lineHeight - Math.round(5 * scale);
+        const y = cursorY + lineHeight - Math.round(baselineOffset * scale);
         ops.push({
           y,
           draw: (ctx) => {
@@ -1031,13 +1226,13 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'center') {
-      const basePx = line.small ? 17 : 20;
+      const basePx = line.small ? 16 : 19;
       const font = makeFont(basePx, Boolean(line.bold));
-      const lineHeight = Math.round((basePx + 7) * scale);
+      const lineHeight = Math.round((basePx + lineGapAdd) * scale);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth);
       for (const wline of wrapped) {
-        const y = cursorY + lineHeight - Math.round(5 * scale);
+        const y = cursorY + lineHeight - Math.round(baselineOffset * scale);
         ops.push({
           y,
           draw: (ctx) => {
@@ -1053,18 +1248,18 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'text' || line.type === 'subitem') {
-      const indent = line.type === 'subitem' ? Math.round(16 * scale) : 0;
-      const basePx = line.type === 'subitem' || line.small ? 17 : 19;
+      const indent = line.type === 'subitem' ? Math.round(14 * scale) : 0;
+      const basePx = line.type === 'subitem' || line.small ? 16 : 18;
       const font = makeFont(
         basePx,
         line.type === 'text' ? Boolean(line.bold) : false,
         line.type === 'subitem' ? Boolean(line.italic) : false
       );
-      const lineHeight = Math.round((basePx + 7) * scale);
+      const lineHeight = Math.round((basePx + lineGapAdd) * scale);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth - indent);
       for (const wline of wrapped) {
-        const y = cursorY + lineHeight - Math.round(5 * scale);
+        const y = cursorY + lineHeight - Math.round(baselineOffset * scale);
         ops.push({
           y,
           draw: (ctx) => {
@@ -1080,10 +1275,10 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'kv') {
-      const basePx = line.large ? 23 : 19;
+      const basePx = line.large ? 22 : 18;
       const leftFont = makeFont(basePx, Boolean(line.bold));
       const rightFont = makeFont(basePx, Boolean(line.bold || line.large));
-      const lineHeight = Math.round((basePx + 8) * scale);
+      const lineHeight = Math.round((basePx + (isFast ? 4 : 7)) * scale);
 
       mctx.font = rightFont;
       const rightWidth = mctx.measureText(line.right).width;
@@ -1094,7 +1289,7 @@ export function renderReceiptLinesToEscPos(
       const leftWrapped = wrapCanvasText(mctx, line.left, maxLeftWidth);
 
       leftWrapped.forEach((wline, idx) => {
-        const y = cursorY + lineHeight - Math.round(5 * scale);
+        const y = cursorY + lineHeight - Math.round(baselineOffset * scale);
         const rightText = idx === 0 ? line.right : '';
         ops.push({
           y,
@@ -1115,7 +1310,7 @@ export function renderReceiptLinesToEscPos(
     }
   }
 
-  const totalHeight = Math.max(64, cursorY + 18);
+  const totalHeight = Math.max(64, cursorY + (isFast ? 6 : 16));
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = totalHeight;
@@ -1132,18 +1327,22 @@ export function renderReceiptLinesToEscPos(
 
   const imgData = ctx.getImageData(0, 0, width, totalHeight);
   return encodeEscPosRasterBands(imgData.data, width, totalHeight, {
-    bandHeight: 120,
-    feedLines: 3,
+    bandHeight: isFast ? 200 : 128,
+    feedLines: isFast ? 2 : 3,
     cutPaper,
+    skipBlankRows: true,
   });
 }
 
 // =============================================================================
-// Reactive Singleton BLE Printer Connection & Queue Manager
+// Reactive Singleton Printer Connection (Bluetooth + WebUSB + Web Serial)
 // =============================================================================
 
 let currentState: BluetoothPrinterSnapshot = {
   isSupported: isWebBluetoothSupported(),
+  isUsbSupported: isWebUsbSupported(),
+  isSerialSupported: isWebSerialSupported(),
+  transport: null,
   status: 'disconnected',
   deviceId: null,
   deviceName: null,
@@ -1153,7 +1352,15 @@ let currentState: BluetoothPrinterSnapshot = {
 
 let activeDevice: BleDeviceLike | null = null;
 let activeWriteChar: BleCharacteristicLike | null = null;
+let negotiatedBleChunkSize: number | null = null;
 let disconnectListener: (() => void) | null = null;
+
+let activeUsbDevice: UsbDeviceLike | null = null;
+let activeUsbInterfaceNum: number | null = null;
+let activeUsbOutEndpointNum: number | null = null;
+
+let activeSerialPort: SerialPortLike | null = null;
+
 let printQueue: Promise<void> = Promise.resolve();
 const listeners = new Set<() => void>();
 
@@ -1286,6 +1493,7 @@ async function tryRestorePairedDeviceFromBrowser(): Promise<BleDeviceLike | null
       activeDevice = matched;
       attachDeviceDisconnectHandler(matched);
       updateState({
+        transport: activeUsbDevice || activeSerialPort ? currentState.transport : 'bluetooth',
         deviceId: matched.id,
         deviceName:
           matched.name || currentState.config.lastDeviceName || 'Bluetooth Printer',
@@ -1298,8 +1506,266 @@ async function tryRestorePairedDeviceFromBrowser(): Promise<BleDeviceLike | null
   return null;
 }
 
+async function releaseInactiveTransports(keep: PrinterConnectionTransport): Promise<void> {
+  if (keep !== 'bluetooth') {
+    if (activeDevice?.gatt?.connected) {
+      try {
+        activeDevice.gatt.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+    }
+    if (activeDevice && disconnectListener && activeDevice.removeEventListener) {
+      activeDevice.removeEventListener('gattserverdisconnected', disconnectListener);
+    }
+    disconnectListener = null;
+    activeDevice = null;
+    activeWriteChar = null;
+    negotiatedBleChunkSize = null;
+  }
+  if (keep !== 'usb' && activeUsbDevice) {
+    try {
+      if (activeUsbDevice.opened) {
+        if (activeUsbInterfaceNum !== null && activeUsbDevice.releaseInterface) {
+          await activeUsbDevice.releaseInterface(activeUsbInterfaceNum);
+        }
+        await activeUsbDevice.close();
+      }
+    } catch {
+      // Ignore USB close errors
+    }
+    activeUsbDevice = null;
+    activeUsbInterfaceNum = null;
+    activeUsbOutEndpointNum = null;
+  }
+  if (keep !== 'serial' && activeSerialPort) {
+    try {
+      await activeSerialPort.close();
+    } catch {
+      // Ignore serial close errors
+    }
+    activeSerialPort = null;
+  }
+}
+
+async function tryRestorePairedUsbFromBrowser(): Promise<UsbDeviceLike | null> {
+  if (activeUsbDevice?.opened && activeUsbOutEndpointNum !== null) return activeUsbDevice;
+  const navUsb =
+    typeof navigator !== 'undefined'
+      ? (navigator as unknown as { usb?: NavigatorUsbLike }).usb
+      : undefined;
+  if (!navUsb?.getDevices) return null;
+  try {
+    const devices = await navUsb.getDevices();
+    if (!devices.length) return null;
+    const matched =
+      (currentState.config.lastUsbVendorId
+        ? devices.find(
+            (d) =>
+              d.vendorId === currentState.config.lastUsbVendorId &&
+              (!currentState.config.lastUsbProductId ||
+                d.productId === currentState.config.lastUsbProductId)
+          )
+        : undefined) || devices[0];
+    if (matched) {
+      await openAndClaimUsbPrinter(matched);
+      return matched;
+    }
+  } catch {
+    // USB device may be unplugged or held by another OS driver
+  }
+  return null;
+}
+
+async function tryRestorePairedSerialFromBrowser(): Promise<SerialPortLike | null> {
+  if (activeSerialPort?.writable) return activeSerialPort;
+  const navSerial =
+    typeof navigator !== 'undefined'
+      ? (navigator as unknown as { serial?: NavigatorSerialLike }).serial
+      : undefined;
+  if (!navSerial?.getPorts) return null;
+  try {
+    const ports = await navSerial.getPorts();
+    if (!ports.length) return null;
+    const port = ports[0];
+    const baudRate = currentState.config.serialBaudRate ?? 9600;
+    if (!port.writable) {
+      await port.open({ baudRate });
+    }
+    activeSerialPort = port;
+    if (!activeUsbDevice && !activeDevice) {
+      const info = port.getInfo?.();
+      const label = info?.usbVendorId
+        ? `USB Serial (${info.usbVendorId.toString(16).toUpperCase()})`
+        : 'USB Serial Printer (COM)';
+      updateState({
+        transport: 'serial',
+        status: 'connected',
+        deviceId: `serial:${info?.usbVendorId ?? 'port'}`,
+        deviceName: label,
+        lastError: null,
+      });
+    }
+    return port;
+  } catch {
+    // Serial port might be disconnected
+  }
+  return null;
+}
+
+function findWritableUsbEndpoint(device: UsbDeviceLike): {
+  interfaceNumber: number;
+  alternateSetting: number;
+  endpointNumber: number;
+} | null {
+  const interfaces = device.configuration?.interfaces ?? [];
+  // Pass 1: Standard USB Printer Class (0x07) -> bulk OUT
+  // Pass 2: Vendor Specific (0xff) / CDC Data (0x0a) -> bulk OUT
+  // Pass 3: Any interface -> bulk or interrupt OUT
+  const classPriority = (cls: number) => (cls === 7 ? 0 : cls === 0xff ? 1 : cls === 0x0a ? 2 : 3);
+
+  const candidates: Array<{
+    priority: number;
+    interfaceNumber: number;
+    alternateSetting: number;
+    endpointNumber: number;
+    isBulk: boolean;
+  }> = [];
+
+  for (const iface of interfaces) {
+    const alts = iface.alternates?.length ? iface.alternates : [iface.alternate];
+    for (const alt of alts) {
+      if (!alt?.endpoints) continue;
+      for (const ep of alt.endpoints) {
+        if (ep.direction === 'out' && (ep.type === 'bulk' || ep.type === 'interrupt')) {
+          candidates.push({
+            priority: classPriority(alt.interfaceClass),
+            interfaceNumber: iface.interfaceNumber,
+            alternateSetting: alt.alternateSetting ?? 0,
+            endpointNumber: ep.endpointNumber,
+            isBulk: ep.type === 'bulk',
+          });
+        }
+      }
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.isBulk !== b.isBulk) return a.isBulk ? -1 : 1;
+    return a.interfaceNumber - b.interfaceNumber;
+  });
+
+  if (!candidates.length) return null;
+  const best = candidates[0];
+  return {
+    interfaceNumber: best.interfaceNumber,
+    alternateSetting: best.alternateSetting,
+    endpointNumber: best.endpointNumber,
+  };
+}
+
+async function openAndClaimUsbPrinter(device: UsbDeviceLike): Promise<{
+  device: UsbDeviceLike;
+  endpointNumber: number;
+}> {
+  if (!device.opened) {
+    await device.open();
+  }
+  if (!device.configuration) {
+    const cfgVal = device.configurations?.[0]?.configurationValue ?? 1;
+    await device.selectConfiguration(cfgVal);
+  }
+  const found = findWritableUsbEndpoint(device);
+  if (!found) {
+    throw new Error(
+      'ไม่พบช่องส่งข้อมูลพิมพ์ (USB Bulk OUT) บนอุปกรณ์ที่เลือก'
+    );
+  }
+  try {
+    await device.claimInterface(found.interfaceNumber);
+    if (found.alternateSetting > 0 && device.selectAlternateInterface) {
+      await device.selectAlternateInterface(found.interfaceNumber, found.alternateSetting);
+    }
+  } catch (claimErr) {
+    const msg = claimErr instanceof Error ? claimErr.message : String(claimErr);
+    if (
+      msg.toLowerCase().includes('claim') ||
+      msg.toLowerCase().includes('protected') ||
+      msg.toLowerCase().includes('access denied') ||
+      msg.toLowerCase().includes('security')
+    ) {
+      throw new Error(
+        'Windows กำลังใช้ไดรเวอร์เครื่องพิมพ์ปกติล็อกพอร์ต USB อยู่ • แนะนำให้เลือกแท็บ "USB Serial (COM)" หรือกดปุ่ม "ระบบ/Windows" หรือเปลี่ยนไดรเวอร์เป็น WinUSB (Zadig)'
+      );
+    }
+    throw claimErr;
+  }
+
+  await releaseInactiveTransports('usb');
+  activeUsbDevice = device;
+  activeUsbInterfaceNum = found.interfaceNumber;
+  activeUsbOutEndpointNum = found.endpointNumber;
+
+  const displayName =
+    [device.manufacturerName, device.productName].filter(Boolean).join(' ').trim() ||
+    `USB Printer (${device.vendorId.toString(16).toUpperCase()}:${device.productId
+      .toString(16)
+      .toUpperCase()})`;
+
+  const nextConfig: BluetoothPrinterConfig = {
+    ...currentState.config,
+    preferredTransport: 'usb',
+    lastTransport: 'usb',
+    lastUsbVendorId: device.vendorId,
+    lastUsbProductId: device.productId,
+    lastUsbDeviceName: displayName,
+    lastDeviceName: displayName,
+  };
+  persistBluetoothPrinterConfig(nextConfig);
+
+  updateState({
+    transport: 'usb',
+    status: 'connected',
+    deviceId: `usb:${device.vendorId}:${device.productId}`,
+    deviceName: displayName,
+    lastError: null,
+    config: nextConfig,
+  });
+
+  return { device, endpointNumber: found.endpointNumber };
+}
+
 if (typeof window !== 'undefined') {
-  void tryRestorePairedDeviceFromBrowser();
+  const navUsb = (navigator as unknown as { usb?: NavigatorUsbLike }).usb;
+  navUsb?.addEventListener?.('disconnect', (ev) => {
+    if (ev?.device && activeUsbDevice && ev.device === activeUsbDevice) {
+      activeUsbDevice = null;
+      activeUsbInterfaceNum = null;
+      activeUsbOutEndpointNum = null;
+      if (currentState.transport === 'usb') {
+        updateState({ transport: null, status: 'disconnected', lastError: null });
+      }
+    }
+  });
+  const navSerial = (navigator as unknown as { serial?: NavigatorSerialLike }).serial;
+  navSerial?.addEventListener?.('disconnect', (ev) => {
+    if (ev?.target && activeSerialPort && ev.target === activeSerialPort) {
+      activeSerialPort = null;
+      if (currentState.transport === 'serial') {
+        updateState({ transport: null, status: 'disconnected', lastError: null });
+      }
+    }
+  });
+
+  const lastTransport = currentState.config.lastTransport;
+  if (lastTransport === 'usb') {
+    void tryRestorePairedUsbFromBrowser();
+  } else if (lastTransport === 'serial') {
+    void tryRestorePairedSerialFromBrowser();
+  } else {
+    void tryRestorePairedDeviceFromBrowser();
+  }
 }
 
 async function ensureConnectedWriteChar(): Promise<BleCharacteristicLike> {
@@ -1308,7 +1774,7 @@ async function ensureConnectedWriteChar(): Promise<BleCharacteristicLike> {
     targetDevice = await tryRestorePairedDeviceFromBrowser();
   }
   if (!targetDevice?.gatt) {
-    throw new Error('ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ Bluetooth');
+    throw new Error('ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ Bluetooth หรือ USB');
   }
   if (targetDevice.gatt.connected && activeWriteChar) {
     return activeWriteChar;
@@ -1316,7 +1782,9 @@ async function ensureConnectedWriteChar(): Promise<BleCharacteristicLike> {
   const server = await targetDevice.gatt.connect();
   const ch = await resolveWritableCharacteristic(server);
   activeWriteChar = ch;
+  negotiatedBleChunkSize = null;
   updateState({
+    transport: 'bluetooth',
     status: 'connected',
     deviceId: targetDevice.id,
     deviceName:
@@ -1324,6 +1792,144 @@ async function ensureConnectedWriteChar(): Promise<BleCharacteristicLike> {
     lastError: null,
   });
   return ch;
+}
+
+export async function connectUsbPrinter(lang: Language = 'th'): Promise<void> {
+  const navUsb =
+    typeof navigator !== 'undefined'
+      ? (navigator as unknown as { usb?: NavigatorUsbLike }).usb
+      : undefined;
+
+  if (!navUsb) {
+    const msg =
+      lang === 'th'
+        ? 'เบราว์เซอร์นี้ไม่รองรับ WebUSB กรุณาใช้ Google Chrome / Microsoft Edge บน Windows, macOS หรือ Android'
+        : 'WebUSB is not supported in this browser. Please use Chrome or Edge.';
+    updateState({ isUsbSupported: false, status: 'error', lastError: msg });
+    throw new Error(msg);
+  }
+
+  updateState({ isUsbSupported: true, status: 'connecting', lastError: null });
+
+  try {
+    let device: UsbDeviceLike;
+    try {
+      device = await navUsb.requestDevice({ filters: [] });
+    } catch (firstErr) {
+      const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      if (msg.toLowerCase().includes('no device selected')) {
+        throw firstErr;
+      }
+      // Fallback common thermal printer USB classes & vendor IDs
+      device = await navUsb.requestDevice({
+        filters: [
+          { classCode: 7 }, // USB Printer Class
+          { classCode: 0xff }, // Vendor-specific thermal printer
+          { vendorId: 0x04b8 }, // Epson
+          { vendorId: 0x0483 }, // STMicro / POS58
+          { vendorId: 0x0fe6 }, // ICS Advent / Xprinter
+          { vendorId: 0x1fc9 }, // NXP / Thermal printer
+          { vendorId: 0x0416 }, // Winbond / Xprinter
+          { vendorId: 0x1a86 }, // QinHeng CH340/CH341
+          { vendorId: 0x067b }, // Prolific
+          { vendorId: 0x20d1 }, // Rongta
+          { vendorId: 0x0525 }, // Netchip / Gprinter
+          { vendorId: 0x28e9 }, // GigaDevice / 58mm POS
+          { vendorId: 0x1504 }, // Bixolon
+          { vendorId: 0x0dd4 }, // Custom
+          { vendorId: 0x0519 }, // Star Micronics
+        ],
+      });
+    }
+
+    await openAndClaimUsbPrinter(device);
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const isCancelled =
+      rawMsg.toLowerCase().includes('no device selected') ||
+      rawMsg.toLowerCase().includes('cancelled') ||
+      rawMsg.toLowerCase().includes('canceled');
+    if (isCancelled) {
+      updateState({
+        status: activeUsbDevice?.opened || activeDevice?.gatt?.connected || activeSerialPort?.writable
+          ? 'connected'
+          : 'disconnected',
+        lastError: null,
+      });
+      return;
+    }
+    updateState({ status: 'error', lastError: rawMsg });
+    throw err;
+  }
+}
+
+export async function connectSerialPrinter(
+  lang: Language = 'th',
+  baudRate?: number
+): Promise<void> {
+  const navSerial =
+    typeof navigator !== 'undefined'
+      ? (navigator as unknown as { serial?: NavigatorSerialLike }).serial
+      : undefined;
+
+  if (!navSerial) {
+    const msg =
+      lang === 'th'
+        ? 'เบราว์เซอร์นี้ไม่รองรับ Web Serial กรุณาใช้ Google Chrome / Microsoft Edge บน Windows หรือ macOS'
+        : 'Web Serial is not supported in this browser. Please use Chrome or Edge.';
+    updateState({ isSerialSupported: false, status: 'error', lastError: msg });
+    throw new Error(msg);
+  }
+
+  const effectiveBaud = baudRate ?? currentState.config.serialBaudRate ?? 9600;
+  updateState({ isSerialSupported: true, status: 'connecting', lastError: null });
+
+  try {
+    const port = await navSerial.requestPort();
+    if (!port.writable) {
+      await port.open({ baudRate: effectiveBaud });
+    }
+    activeSerialPort = port;
+    const info = port.getInfo?.();
+    const displayName = info?.usbVendorId
+      ? `USB Serial COM (${info.usbVendorId.toString(16).toUpperCase()} · ${effectiveBaud})`
+      : `USB Serial Printer (${effectiveBaud} bps)`;
+
+    const nextConfig: BluetoothPrinterConfig = {
+      ...currentState.config,
+      preferredTransport: 'serial',
+      lastTransport: 'serial',
+      serialBaudRate: effectiveBaud,
+      lastDeviceName: displayName,
+    };
+    persistBluetoothPrinterConfig(nextConfig);
+
+    updateState({
+      transport: 'serial',
+      status: 'connected',
+      deviceId: `serial:${info?.usbVendorId ?? 'port'}`,
+      deviceName: displayName,
+      lastError: null,
+      config: nextConfig,
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const isCancelled =
+      rawMsg.toLowerCase().includes('no port selected') ||
+      rawMsg.toLowerCase().includes('cancelled') ||
+      rawMsg.toLowerCase().includes('canceled');
+    if (isCancelled) {
+      updateState({
+        status: activeSerialPort?.writable || activeUsbDevice?.opened || activeDevice?.gatt?.connected
+          ? 'connected'
+          : 'disconnected',
+        lastError: null,
+      });
+      return;
+    }
+    updateState({ status: 'error', lastError: rawMsg });
+    throw err;
+  }
 }
 
 export async function connectBluetoothPrinter(lang: Language = 'th'): Promise<void> {
@@ -1359,8 +1965,10 @@ export async function connectBluetoothPrinter(lang: Language = 'th'): Promise<vo
     const server = await device.gatt.connect();
     const writeChar = await resolveWritableCharacteristic(server);
 
+    await releaseInactiveTransports('bluetooth');
     activeDevice = device;
     activeWriteChar = writeChar;
+    negotiatedBleChunkSize = null;
     attachDeviceDisconnectHandler(device);
 
     const resolvedName =
@@ -1368,12 +1976,15 @@ export async function connectBluetoothPrinter(lang: Language = 'th'): Promise<vo
 
     const nextConfig: BluetoothPrinterConfig = {
       ...currentState.config,
+      preferredTransport: 'bluetooth',
+      lastTransport: 'bluetooth',
       lastDeviceId: device.id,
       lastDeviceName: resolvedName,
     };
     persistBluetoothPrinterConfig(nextConfig);
 
     updateState({
+      transport: 'bluetooth',
       status: 'connected',
       deviceId: device.id,
       deviceName: resolvedName,
@@ -1386,7 +1997,9 @@ export async function connectBluetoothPrinter(lang: Language = 'th'): Promise<vo
       rawMsg.toLowerCase().includes('cancelled') || rawMsg.toLowerCase().includes('canceled');
     if (isUserCancelled) {
       updateState({
-        status: activeDevice?.gatt?.connected ? 'connected' : 'disconnected',
+        status: activeDevice?.gatt?.connected || activeUsbDevice?.opened || activeSerialPort?.writable
+          ? 'connected'
+          : 'disconnected',
         lastError: null,
       });
       return;
@@ -1404,6 +2017,23 @@ export async function disconnectBluetoothPrinter(): Promise<void> {
     if (activeDevice?.gatt?.connected) {
       activeDevice.gatt.disconnect();
     }
+    if (activeUsbDevice?.opened) {
+      try {
+        if (activeUsbInterfaceNum !== null && activeUsbDevice.releaseInterface) {
+          await activeUsbDevice.releaseInterface(activeUsbInterfaceNum);
+        }
+        await activeUsbDevice.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    if (activeSerialPort) {
+      try {
+        await activeSerialPort.close();
+      } catch {
+        // Ignore serial close errors
+      }
+    }
   } finally {
     if (activeDevice && disconnectListener && activeDevice.removeEventListener) {
       activeDevice.removeEventListener('gattserverdisconnected', disconnectListener);
@@ -1411,31 +2041,52 @@ export async function disconnectBluetoothPrinter(): Promise<void> {
     disconnectListener = null;
     activeDevice = null;
     activeWriteChar = null;
+    negotiatedBleChunkSize = null;
+    activeUsbDevice = null;
+    activeUsbInterfaceNum = null;
+    activeUsbOutEndpointNum = null;
+    activeSerialPort = null;
+    const nextConfig: BluetoothPrinterConfig = {
+      ...currentState.config,
+      lastTransport: undefined,
+    };
+    persistBluetoothPrinterConfig(nextConfig);
     updateState({
+      transport: null,
       status: 'disconnected',
       deviceId: null,
       deviceName: null,
       lastError: null,
+      config: nextConfig,
     });
   }
 }
 
 export function isBluetoothPrinterConnected(): boolean {
-  return Boolean(activeDevice?.gatt?.connected && activeWriteChar);
+  return Boolean(
+    (activeUsbDevice?.opened && activeUsbOutEndpointNum !== null) ||
+      activeSerialPort?.writable ||
+      (activeDevice?.gatt?.connected && activeWriteChar)
+  );
 }
 
 /**
- * Returns true whenever a Bluetooth printer is actively connected OR currently paired
- * in this browser session (even if idle-sleeping) so print actions wake & print via Bluetooth
+ * Returns true whenever a thermal printer (USB, USB Serial, OR Bluetooth) is actively connected
+ * or currently paired in this browser session so print actions print directly via thermal hardware
  * instead of falling back to the Windows OS print dialog.
  */
 export function hasPairedBluetoothPrinter(): boolean {
   return Boolean(
-    activeDevice?.gatt ||
+    activeUsbDevice ||
+      activeSerialPort ||
+      activeDevice?.gatt ||
       currentState.status === 'connected' ||
       currentState.status === 'printing'
   );
 }
+
+export const hasPairedThermalPrinter = hasPairedBluetoothPrinter;
+export const isThermalPrinterConnected = isBluetoothPrinterConnected;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -1445,10 +2096,8 @@ async function writeChunkToCharacteristic(
   ch: BleCharacteristicLike,
   chunk: Uint8Array
 ): Promise<'withResponse' | 'withoutResponse'> {
-  // Use a clean ArrayBuffer copy sized to chunk length for strict BLE BufferSource typing
   const buffer = new ArrayBuffer(chunk.byteLength);
   new Uint8Array(buffer).set(chunk);
-  // Prefer writeValueWithResponse when supported so the printer flow-controls every chunk
   if (ch.properties?.write && ch.writeValueWithResponse) {
     await ch.writeValueWithResponse(buffer);
     return 'withResponse';
@@ -1472,41 +2121,125 @@ async function writeChunkToCharacteristic(
   throw new Error('Bluetooth characteristic has no write method');
 }
 
-async function sendBytesQueued(payload: Uint8Array): Promise<void> {
-  const task = printQueue.then(async () => {
-    const ch = await ensureConnectedWriteChar();
-    updateState({ status: 'printing', lastError: null });
+async function sendBytesOverUsb(payload: Uint8Array): Promise<void> {
+  if (!activeUsbDevice || activeUsbOutEndpointNum === null) {
+    const restored = await tryRestorePairedUsbFromBrowser();
+    if (!restored || activeUsbOutEndpointNum === null) {
+      throw new Error('ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ USB');
+    }
+  }
+  const device = activeUsbDevice!;
+  const endpointNum = activeUsbOutEndpointNum!;
+  // Full USB 2.0 Bulk Out transfer in 4 KB chunks (instant ~10–50ms total)
+  const USB_CHUNK_SIZE = 4096;
+  for (let offset = 0; offset < payload.length; offset += USB_CHUNK_SIZE) {
+    const slice = payload.subarray(offset, Math.min(payload.length, offset + USB_CHUNK_SIZE));
+    const buffer = new ArrayBuffer(slice.byteLength);
+    new Uint8Array(buffer).set(slice);
+    await device.transferOut(endpointNum, buffer);
+  }
+}
+
+async function sendBytesOverSerial(payload: Uint8Array): Promise<void> {
+  let port = activeSerialPort;
+  if (!port?.writable) {
+    port = await tryRestorePairedSerialFromBrowser();
+  }
+  if (!port?.writable) {
+    throw new Error('ยังไม่ได้เชื่อมต่อพอร์ต USB Serial (COM)');
+  }
+  const writer = port.writable.getWriter();
+  try {
+    const SERIAL_CHUNK_SIZE = 2048;
+    for (let offset = 0; offset < payload.length; offset += SERIAL_CHUNK_SIZE) {
+      const slice = payload.subarray(offset, Math.min(payload.length, offset + SERIAL_CHUNK_SIZE));
+      await writer.write(slice);
+    }
+  } finally {
+    writer.releaseLock();
+  }
+}
+
+async function sendBytesOverBluetooth(payload: Uint8Array): Promise<void> {
+  const ch = await ensureConnectedWriteChar();
+  const supportsWithResponse = Boolean(ch.properties?.write && ch.writeValueWithResponse);
+  // Start with high-throughput BLE ATT MTU (244B / 180B) and step down automatically only if OS/chip rejects
+  const defaultStart = supportsWithResponse ? 244 : 180;
+  let chunkSize = negotiatedBleChunkSize ?? defaultStart;
+  const fallbackLadder = [244, 180, 128, 64, 20];
+
+  let offset = 0;
+  let packetsSinceYield = 0;
+
+  while (offset < payload.length) {
+    const end = Math.min(payload.length, offset + chunkSize);
+    const slice = payload.subarray(offset, end);
     try {
-      // Write-without-response must stay at safe 20-byte BLE ATT MTU so Windows/Android never drops bytes
-      const supportsWithResponse = Boolean(
-        ch.properties?.write && ch.writeValueWithResponse
-      );
-      let chunkSize = supportsWithResponse ? 64 : 20;
-      let offset = 0;
-      while (offset < payload.length) {
-        const end = Math.min(payload.length, offset + chunkSize);
-        const slice = payload.subarray(offset, end);
-        try {
-          const mode = await writeChunkToCharacteristic(ch, slice);
-          offset = end;
-          await sleep(mode === 'withResponse' ? 4 : 14);
-        } catch (err) {
-          // If printer MTU is 23 bytes (20-byte payload), step down automatically
-          if (chunkSize > 20) {
-            chunkSize = 20;
-            continue;
+      const mode = await writeChunkToCharacteristic(ch, slice);
+      negotiatedBleChunkSize = chunkSize;
+      offset = end;
+      packetsSinceYield++;
+      // writeValueWithResponse is already ACK-paced by the BLE controller — zero sleep needed!
+      if (mode === 'withoutResponse') {
+        if (chunkSize >= 100) {
+          if (packetsSinceYield >= 4) {
+            await sleep(6);
+            packetsSinceYield = 0;
           }
-          throw err;
+        } else {
+          await sleep(6);
         }
       }
+    } catch (err) {
+      const nextSmaller = fallbackLadder.find((s) => s < chunkSize);
+      if (nextSmaller) {
+        chunkSize = nextSmaller;
+        negotiatedBleChunkSize = nextSmaller;
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+async function sendBytesQueued(payload: Uint8Array): Promise<void> {
+  const task = printQueue.then(async () => {
+    updateState({ status: 'printing', lastError: null });
+    let activeTransport: PrinterConnectionTransport = 'bluetooth';
+    try {
+      if (
+        activeUsbDevice ||
+        (!activeDevice && !activeSerialPort && currentState.config.lastTransport === 'usb')
+      ) {
+        activeTransport = 'usb';
+        await sendBytesOverUsb(payload);
+      } else if (
+        activeSerialPort ||
+        (!activeDevice && !activeUsbDevice && currentState.config.lastTransport === 'serial')
+      ) {
+        activeTransport = 'serial';
+        await sendBytesOverSerial(payload);
+      } else {
+        activeTransport = 'bluetooth';
+        await sendBytesOverBluetooth(payload);
+      }
+
+      const stillConnected =
+        activeTransport === 'usb'
+          ? Boolean(activeUsbDevice?.opened)
+          : activeTransport === 'serial'
+          ? Boolean(activeSerialPort?.writable)
+          : Boolean(activeDevice?.gatt?.connected);
+
       updateState({
-        status: activeDevice?.gatt?.connected ? 'connected' : 'disconnected',
+        transport: stillConnected ? activeTransport : currentState.transport,
+        status: stillConnected ? 'connected' : 'disconnected',
         lastError: null,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       updateState({
-        status: activeDevice?.gatt?.connected ? 'error' : 'disconnected',
+        status: 'error',
         lastError: msg,
       });
       throw err;
@@ -1525,7 +2258,8 @@ export async function printReceiptLinesBluetooth(
   const escPosBytes = renderReceiptLinesToEscPos(
     lines,
     width,
-    currentState.config.cutPaperOnFinish
+    currentState.config.cutPaperOnFinish,
+    currentState.config.printSpeedMode ?? 'fast'
   );
   await sendBytesQueued(escPosBytes);
 }

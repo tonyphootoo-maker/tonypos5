@@ -31,6 +31,7 @@ import {
   Clock,
   Bluetooth,
   BluetoothConnected,
+  Usb,
 } from 'lucide-react';
 import {
   CategoryDoc,
@@ -542,10 +543,14 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
               printer.config.paperWidth
             )
               .then(() => {
+                const activeModeLabel =
+                  printer.transport === 'usb' || printer.transport === 'serial'
+                    ? 'USB'
+                    : 'Bluetooth';
                 setBtPrintBanner(
                   lang === 'th'
-                    ? `รับออเดอร์ ${ids?.displayNumber || order.orderNumber} และพิมพ์ออกเครื่อง Bluetooth (${printer.config.paperWidth}) แล้ว`
-                    : `Accepted ${ids?.displayNumber || order.orderNumber} & printed via Bluetooth (${printer.config.paperWidth}).`
+                    ? `รับออเดอร์ ${ids?.displayNumber || order.orderNumber} และพิมพ์ออกเครื่อง ${activeModeLabel} (${printer.config.paperWidth}) แล้ว`
+                    : `Accepted ${ids?.displayNumber || order.orderNumber} & printed via ${activeModeLabel} (${printer.config.paperWidth}).`
                 );
               })
               .catch((btErr) => {
@@ -553,8 +558,8 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
                   btErr instanceof Error
                     ? btErr.message
                     : lang === 'th'
-                    ? 'ส่งพิมพ์ Bluetooth ไม่สำเร็จ'
-                    : 'Bluetooth print failed'
+                    ? 'ส่งพิมพ์ไม่สำเร็จ'
+                    : 'Direct thermal print failed'
                 );
                 setPrintingOrderAutoPrint(false);
                 setPrintingOrder(acceptedOrder);
@@ -751,13 +756,13 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
             onClick={() => setIsBluetoothModalOpen(true)}
             title={
               lang === 'th'
-                ? 'เชื่อมต่อเครื่องพิมพ์ Bluetooth (58mm / 80mm)'
-                : 'Bluetooth Printer Settings (58mm / 80mm)'
+                ? 'เชื่อมต่อเครื่องพิมพ์ USB / Bluetooth (58mm / 80mm)'
+                : 'USB / Bluetooth Printer Settings (58mm / 80mm)'
             }
             aria-label={
               lang === 'th'
-                ? 'เชื่อมต่อเครื่องพิมพ์ Bluetooth'
-                : 'Bluetooth Printer Settings'
+                ? 'เชื่อมต่อเครื่องพิมพ์ USB / Bluetooth'
+                : 'USB / Bluetooth Printer Settings'
             }
             className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               printer.status === 'connected' || printer.status === 'printing'
@@ -765,14 +770,22 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
                 : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
             }`}
           >
-            {printer.status === 'connected' || printer.status === 'printing' ? (
+            {printer.transport === 'usb' || printer.transport === 'serial' ? (
+              <Usb
+                className={`w-4 h-4 shrink-0 ${
+                  printer.status === 'connected' || printer.status === 'printing'
+                    ? 'text-emerald-600'
+                    : 'text-sky-600'
+                }`}
+              />
+            ) : printer.status === 'connected' || printer.status === 'printing' ? (
               <BluetoothConnected className="w-4 h-4 text-emerald-600 shrink-0" />
             ) : (
               <Bluetooth className="w-4 h-4 text-sky-600 shrink-0" />
             )}
             <span>
               {printer.status === 'connected' || printer.status === 'printing'
-                ? `${printer.deviceName || 'BT'} · ${printer.config.paperWidth}`
+                ? `${printer.deviceName || (printer.transport === 'usb' || printer.transport === 'serial' ? 'USB' : 'BT')} · ${printer.config.paperWidth}`
                 : lang === 'th'
                 ? `เครื่องพิมพ์ (${printer.config.paperWidth})`
                 : `Printer (${printer.config.paperWidth})`}

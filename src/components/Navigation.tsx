@@ -26,6 +26,7 @@ import {
   Music2,
   Bluetooth,
   BluetoothConnected,
+  Usb,
 } from 'lucide-react';
 import { useBluetoothPrinter } from '../utils/bluetoothPrinter';
 import { Language, ShiftDoc } from '../types';
@@ -156,6 +157,7 @@ export const Navigation: React.FC<Props> = ({
   const lang = propLang ?? ctxLang;
   const printer = useBluetoothPrinter();
   const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
+  const isUsbActive = printer.transport === 'usb' || printer.transport === 'serial';
   const onToggleLang = propOnToggleLang ?? ctxToggleLang;
   const t = translations[lang];
 
@@ -615,7 +617,7 @@ export const Navigation: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Compact Bluetooth Thermal Printer Button (58mm / 80mm) */}
+          {/* Compact USB / Bluetooth Thermal Printer Button (58mm / 80mm) */}
           {onOpenBluetoothPrinter && (
             <button
               type="button"
@@ -623,20 +625,20 @@ export const Navigation: React.FC<Props> = ({
               aria-label={
                 isBtConnected
                   ? lang === 'th'
-                    ? `เครื่องพิมพ์ Bluetooth เชื่อมต่อแล้ว (${printer.config.paperWidth})`
-                    : `Bluetooth printer connected (${printer.config.paperWidth})`
+                    ? `เครื่องพิมพ์ ${isUsbActive ? 'USB' : 'Bluetooth'} เชื่อมต่อแล้ว (${printer.config.paperWidth})`
+                    : `${isUsbActive ? 'USB' : 'Bluetooth'} printer connected (${printer.config.paperWidth})`
                   : lang === 'th'
-                  ? `ตั้งค่าเครื่องพิมพ์ Bluetooth (${printer.config.paperWidth})`
-                  : `Connect Bluetooth Printer (${printer.config.paperWidth})`
+                  ? `ตั้งค่าเครื่องพิมพ์ USB / Bluetooth (${printer.config.paperWidth})`
+                  : `Connect USB / Bluetooth Printer (${printer.config.paperWidth})`
               }
               title={
                 isBtConnected
                   ? lang === 'th'
-                    ? `เชื่อมต่ออยู่: ${printer.deviceName || 'Bluetooth'} (${printer.config.paperWidth})`
-                    : `Connected: ${printer.deviceName || 'Bluetooth'} (${printer.config.paperWidth})`
+                    ? `เชื่อมต่ออยู่: ${printer.deviceName || (isUsbActive ? 'USB' : 'Bluetooth')} (${printer.config.paperWidth})`
+                    : `Connected: ${printer.deviceName || (isUsbActive ? 'USB' : 'Bluetooth')} (${printer.config.paperWidth})`
                   : lang === 'th'
-                  ? `เชื่อมต่อเครื่องพิมพ์ Bluetooth (${printer.config.paperWidth})`
-                  : `Connect Bluetooth Printer (${printer.config.paperWidth})`
+                  ? `เชื่อมต่อเครื่องพิมพ์ USB / Bluetooth (${printer.config.paperWidth})`
+                  : `Connect USB / Bluetooth Printer (${printer.config.paperWidth})`
               }
               className={`relative w-9 h-9 rounded-xl text-xs font-bold flex items-center justify-center border transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
                 isBtConnected
@@ -644,10 +646,12 @@ export const Navigation: React.FC<Props> = ({
                   : 'bg-sky-50 text-sky-700 border-sky-200 shadow-[0_2px_0_#bae6fd] hover:bg-sky-100'
               }`}
             >
-              {isBtConnected ? (
+              {isUsbActive && isBtConnected ? (
+                <Usb className="w-4 h-4 shrink-0 text-emerald-600" />
+              ) : isBtConnected ? (
                 <BluetoothConnected className="w-4 h-4 shrink-0 text-emerald-600" />
               ) : (
-                <Bluetooth className="w-4 h-4 shrink-0 text-sky-600" />
+                <Usb className="w-4 h-4 shrink-0 text-sky-600" />
               )}
               <span className="absolute -bottom-0.5 -right-0.5 px-1 rounded bg-slate-900 text-white text-[8px] leading-[11px] font-black tabular-nums">
                 {printer.config.paperWidth === '58mm' ? '58' : '80'}

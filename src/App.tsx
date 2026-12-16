@@ -670,8 +670,8 @@ export default function App() {
               btErr instanceof Error
                 ? btErr.message
                 : lang === 'th'
-                ? 'พิมพ์ผ่าน Bluetooth ไม่สำเร็จ'
-                : 'Bluetooth print failed'
+                ? 'ส่งพิมพ์ไม่สำเร็จ'
+                : 'Thermal print failed'
             );
             setAutoPrintOnlineOrder(acceptedOrder);
           });

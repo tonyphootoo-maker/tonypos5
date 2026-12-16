@@ -61,6 +61,7 @@ import {
   Bluetooth,
   BluetoothConnected,
   Printer,
+  Usb,
 } from 'lucide-react';
 import { NumericInput } from '../costing/components/common/NumericInput';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -736,7 +737,7 @@ export const SettingsPage: React.FC<Props> = ({
 
       <PWAInstallButton lang={lang} variant="card" />
 
-      {/* Bluetooth Thermal Printer Card (58mm / 80mm) */}
+      {/* Thermal Printer Card: USB (A-to-B) & Bluetooth (58mm / 80mm) */}
       <div className="p-5 bg-white rounded-3xl border border-neutral-200 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -747,7 +748,9 @@ export const SettingsPage: React.FC<Props> = ({
                   : 'bg-sky-50 text-sky-600 border border-sky-200'
               }`}
             >
-              {btPrinter.status === 'connected' || btPrinter.status === 'printing' ? (
+              {btPrinter.transport === 'usb' || btPrinter.transport === 'serial' ? (
+                <Usb className="w-5 h-5" />
+              ) : btPrinter.status === 'connected' || btPrinter.status === 'printing' ? (
                 <BluetoothConnected className="w-5 h-5" />
               ) : (
                 <Bluetooth className="w-5 h-5" />
@@ -756,14 +759,14 @@ export const SettingsPage: React.FC<Props> = ({
             <div className="min-w-0">
               <h3 className="font-extrabold text-sm text-neutral-900">
                 {lang === 'th'
-                  ? 'เครื่องพิมพ์ใบเสร็จ Bluetooth (58 มม. / 80 มม.)'
-                  : 'Bluetooth Thermal Printer (58mm / 80mm)'}
+                  ? 'เครื่องพิมพ์ใบเสร็จ USB / Bluetooth (58 มม. / 80 มม.)'
+                  : 'Thermal Printer USB / Bluetooth (58mm / 80mm)'}
               </h3>
               <p className="text-[11px] text-neutral-500 truncate">
                 {btPrinter.status === 'connected' || btPrinter.status === 'printing'
                   ? lang === 'th'
-                    ? `เชื่อมต่อแล้ว: ${btPrinter.deviceName || 'Bluetooth'} • ขนาดกระดาษ ${btPrinter.config.paperWidth}`
-                    : `Connected: ${btPrinter.deviceName || 'Bluetooth'} • ${btPrinter.config.paperWidth}`
+                    ? `เชื่อมต่อแล้ว: ${btPrinter.deviceName || (btPrinter.transport === 'usb' || btPrinter.transport === 'serial' ? 'USB' : 'Bluetooth')} • ขนาดกระดาษ ${btPrinter.config.paperWidth}`
+                    : `Connected: ${btPrinter.deviceName || 'Printer'} • ${btPrinter.config.paperWidth}`
                   : lang === 'th'
                   ? `ยังไม่ได้เชื่อมต่อ • ขนาดกระดาษที่เลือก: ${btPrinter.config.paperWidth}`
                   : `Not connected • Selected paper width: ${btPrinter.config.paperWidth}`}
@@ -809,8 +812,8 @@ export const SettingsPage: React.FC<Props> = ({
                     ? 'จัดการเครื่องพิมพ์'
                     : 'Manage Printer'
                   : lang === 'th'
-                  ? 'เชื่อมต่อ Bluetooth'
-                  : 'Connect Bluetooth'}
+                  ? 'เชื่อมต่อ USB / Bluetooth'
+                  : 'Connect USB / Bluetooth'}
               </span>
             </button>
           </div>

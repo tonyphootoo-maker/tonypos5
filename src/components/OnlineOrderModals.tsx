@@ -17,6 +17,7 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
+  Usb,
 } from 'lucide-react';
 import { Language, OnlineOrderDoc, OnlineOrderStatus, SettingsDoc } from '../types';
 import { formatMoney } from '../engine/calculations';
@@ -431,6 +432,12 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
   const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
   const hasBtPrinter =
     isBtConnected || Boolean(printer.deviceId) || hasPairedBluetoothPrinter();
+  const isUsbTransport =
+    printer.transport === 'usb' ||
+    printer.transport === 'serial' ||
+    (!printer.transport &&
+      (printer.config.lastTransport === 'usb' || printer.config.lastTransport === 'serial'));
+  const transportText = isUsbTransport ? 'USB' : 'Bluetooth';
 
   const handleSelectPaperWidth = (width: '80mm' | '58mm') => {
     updateBluetoothPrinterConfig({ paperWidth: width });
@@ -444,8 +451,8 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
       setBtFeedback({
         type: 'ok',
         text: isTh
-          ? `ส่งพิมพ์ใบออเดอร์ (${paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
-          : `Order slip (${paperWidth}) sent to Bluetooth printer.`,
+          ? `ส่งพิมพ์ใบออเดอร์ (${paperWidth}) ออกเครื่องพิมพ์ ${transportText} แล้ว`
+          : `Order slip (${paperWidth}) sent to ${transportText} printer.`,
       });
     } catch (err) {
       setBtFeedback({
@@ -461,7 +468,7 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
     if (!autoPrint && !silentAutoPrint) return;
     if (!hasPairedBluetoothPrinter()) {
       // Do not automatically hijack with Windows OS print dialog; keep visible slip modal open
-      // so staff can connect a Bluetooth printer or explicitly choose System Print.
+      // so staff can connect a USB / Bluetooth printer or explicitly choose System Print.
       return;
     }
 
@@ -476,8 +483,8 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
         setBtFeedback({
           type: 'ok',
           text: isTh
-            ? `พิมพ์ใบออเดอร์ (${printer.config.paperWidth}) ออกเครื่องพิมพ์ Bluetooth แล้ว`
-            : `Order slip (${printer.config.paperWidth}) printed via Bluetooth.`,
+            ? `พิมพ์ใบออเดอร์ (${printer.config.paperWidth}) ออกเครื่องพิมพ์ ${transportText} แล้ว`
+            : `Order slip (${printer.config.paperWidth}) printed via ${transportText}.`,
         });
         if (silentAutoPrint) {
           fallbackTimer = window.setTimeout(() => {
@@ -494,8 +501,8 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
             err instanceof Error
               ? err.message
               : isTh
-              ? 'พิมพ์ผ่าน Bluetooth ไม่สำเร็จ'
-              : 'Bluetooth print failed',
+              ? `พิมพ์ผ่าน ${transportText} ไม่สำเร็จ`
+              : `${transportText} print failed`,
         });
       });
 
@@ -714,13 +721,15 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
                   >
                     {isPrintingBt || printer.status === 'printing' ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : isUsbTransport ? (
+                      <Usb className="w-4 h-4" />
                     ) : (
                       <BluetoothConnected className="w-4 h-4" />
                     )}
                     <span>
                       {isTh
-                        ? `พิมพ์ผ่าน Bluetooth (${paperWidth})`
-                        : `Print Bluetooth (${paperWidth})`}
+                        ? `พิมพ์ผ่าน ${transportText} (${paperWidth})`
+                        : `Print ${transportText} (${paperWidth})`}
                     </span>
                   </button>
                   <button
@@ -740,8 +749,8 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
                     onClick={() => setIsBluetoothModalOpen(true)}
                     className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Bluetooth className="w-4 h-4" />
-                    <span>{isTh ? 'เชื่อมต่อ Bluetooth' : 'Connect Bluetooth'}</span>
+                    <Usb className="w-4 h-4" />
+                    <span>{isTh ? 'เชื่อมต่อ USB / Bluetooth' : 'Connect USB / BT'}</span>
                   </button>
                   <button
                     type="button"
@@ -759,7 +768,7 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
           {hasBtPrinter && (
             <div className="flex items-center justify-between text-[11px] text-slate-600 px-0.5">
               <span className="font-semibold text-emerald-700 truncate">
-                ✓ {printer.deviceName || printer.config.lastDeviceName || 'Bluetooth Printer'} ({paperWidth})
+                ✓ {printer.deviceName || printer.config.lastDeviceName || `${transportText} Printer`} ({paperWidth})
               </span>
               <button
                 type="button"

@@ -4,19 +4,25 @@ import {
   Bluetooth,
   BluetoothConnected,
   BluetoothOff,
+  Cable,
   CheckCircle2,
   Loader2,
   Printer,
   Scissors,
   SlidersHorizontal,
+  Usb,
   X,
+  Zap,
   AlertTriangle,
 } from 'lucide-react';
 import { Language, SettingsDoc } from '../types';
 import {
   connectBluetoothPrinter,
+  connectSerialPrinter,
+  connectUsbPrinter,
   disconnectBluetoothPrinter,
   printBluetoothTestSlip,
+  PrinterConnectionTransport,
   ThermalPaperWidth,
   updateBluetoothPrinterConfig,
   useBluetoothPrinter,
@@ -29,6 +35,8 @@ interface Props {
   lang: Language;
 }
 
+const SERIAL_BAUD_OPTIONS = [9600, 19200, 38400, 115200];
+
 export const BluetoothPrinterModal: React.FC<Props> = ({
   isOpen,
   onClose,
@@ -36,6 +44,9 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   lang,
 }) => {
   const printer = useBluetoothPrinter();
+  const [selectedTab, setSelectedTab] = useState<PrinterConnectionTransport>(
+    printer.transport || printer.config.preferredTransport || 'usb'
+  );
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [isTestingPrint, setIsTestingPrint] = useState(false);
   const isTh = lang === 'th';
@@ -43,6 +54,11 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen) return;
     setActionMsg(null);
+    if (printer.transport) {
+      setSelectedTab(printer.transport);
+    } else if (printer.config.preferredTransport) {
+      setSelectedTab(printer.config.preferredTransport);
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -54,6 +70,15 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
 
   const isConnected = printer.status === 'connected' || printer.status === 'printing';
   const isConnecting = printer.status === 'connecting';
+  const activeTransport = printer.transport;
+  const speedMode = printer.config.printSpeedMode ?? 'fast';
+  const serialBaudRate = printer.config.serialBaudRate ?? 9600;
+
+  const handleSelectTab = (tab: PrinterConnectionTransport) => {
+    setSelectedTab(tab);
+    setActionMsg(null);
+    updateBluetoothPrinterConfig({ preferredTransport: tab });
+  };
 
   const handleSelectPaperWidth = (width: ThermalPaperWidth) => {
     updateBluetoothPrinterConfig({ paperWidth: width });
@@ -68,13 +93,31 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   const handleConnect = async () => {
     setActionMsg(null);
     try {
-      await connectBluetoothPrinter(lang);
-      setActionMsg({
-        type: 'ok',
-        text: isTh
-          ? 'เชื่อมต่อเครื่องพิมพ์ Bluetooth สำเร็จ พร้อมพิมพ์ใบออเดอร์ทันที'
-          : 'Bluetooth printer connected successfully.',
-      });
+      if (selectedTab === 'usb') {
+        await connectUsbPrinter(lang);
+        setActionMsg({
+          type: 'ok',
+          text: isTh
+            ? `เชื่อมต่อเครื่องพิมพ์ผ่านสาย USB สำเร็จ (${printer.config.paperWidth}) พร้อมพิมพ์ทันที`
+            : `USB thermal printer connected (${printer.config.paperWidth}).`,
+        });
+      } else if (selectedTab === 'serial') {
+        await connectSerialPrinter(lang, serialBaudRate);
+        setActionMsg({
+          type: 'ok',
+          text: isTh
+            ? `เชื่อมต่อพอร์ต USB Serial (${serialBaudRate} bps) สำเร็จ`
+            : `USB Serial printer connected (${serialBaudRate} bps).`,
+        });
+      } else {
+        await connectBluetoothPrinter(lang);
+        setActionMsg({
+          type: 'ok',
+          text: isTh
+            ? 'เชื่อมต่อเครื่องพิมพ์ Bluetooth สำเร็จ พร้อมพิมพ์ใบออเดอร์ทันที'
+            : 'Bluetooth printer connected successfully.',
+        });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg) {
@@ -88,7 +131,7 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
     await disconnectBluetoothPrinter();
     setActionMsg({
       type: 'ok',
-      text: isTh ? 'ตัดการเชื่อมต่อเครื่องพิมพ์แล้ว' : 'Bluetooth printer disconnected.',
+      text: isTh ? 'ตัดการเชื่อมต่อเครื่องพิมพ์แล้ว' : 'Printer disconnected.',
     });
   };
 
@@ -113,6 +156,20 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
     }
   };
 
+  const isCurrentTabSupported =
+    selectedTab === 'usb'
+      ? printer.isUsbSupported
+      : selectedTab === 'serial'
+      ? printer.isSerialSupported
+      : printer.isSupported;
+
+  const transportDisplayLabel =
+    activeTransport === 'usb'
+      ? 'USB (A-to-B)'
+      : activeTransport === 'serial'
+      ? 'USB Serial (COM)'
+      : 'Bluetooth';
+
   const modalContent = (
     <div
       className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4"
@@ -126,20 +183,24 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
         <div className="modal-header border-b border-slate-200 flex items-center justify-between gap-3 bg-gradient-to-r from-sky-600 to-blue-600 text-white">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              {isConnected ? (
+              {activeTransport === 'usb' || activeTransport === 'serial' ? (
+                <Usb className="w-5 h-5 text-white" />
+              ) : isConnected ? (
                 <BluetoothConnected className="w-5 h-5 text-white" />
               ) : (
-                <Bluetooth className="w-5 h-5 text-white" />
+                <Printer className="w-5 h-5 text-white" />
               )}
             </div>
             <div className="min-w-0">
               <h3 className="text-base font-black truncate">
-                {isTh ? 'เครื่องพิมพ์ Bluetooth (58mm / 80mm)' : 'Bluetooth Thermal Printer'}
+                {isTh
+                  ? 'เครื่องพิมพ์ใบเสร็จ (สาย USB / Bluetooth)'
+                  : 'Thermal Printer (USB / Bluetooth)'}
               </h3>
               <p className="text-[11px] text-sky-100 truncate">
                 {isTh
-                  ? 'เชื่อมต่อเครื่องพิมพ์ใบเสร็จไร้สายและตั้งค่าขนาดกระดาษ'
-                  : 'Connect wireless thermal printer & configure receipt width'}
+                  ? 'รองรับ 58mm / 80mm • สาย USB A-to-B ความเร็วสูงและ Bluetooth'
+                  : 'Supports 58mm / 80mm • High-speed USB A-to-B & Bluetooth'}
               </p>
             </div>
           </div>
@@ -155,20 +216,108 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
 
         {/* Body */}
         <div className="modal-body overflow-y-auto space-y-4 p-4">
-          {/* Web Bluetooth Browser Warning if unsupported */}
-          {!printer.isSupported && (
+          {/* Connection Method Tabs: USB A-to-B | USB Serial (COM) | Bluetooth */}
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <Cable className="w-3.5 h-3.5 text-sky-600" />
+              <span>{isTh ? 'เลือกวิธีเชื่อมต่อเครื่องพิมพ์' : 'Connection Method'}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => handleSelectTab('usb')}
+                className={`py-2 px-2 rounded-lg text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  selectedTab === 'usb'
+                    ? 'bg-white text-sky-700 shadow-xs border border-sky-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Usb className="w-3.5 h-3.5 shrink-0" />
+                <span>{isTh ? 'สาย USB (A-B)' : 'USB Cable'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectTab('serial')}
+                className={`py-2 px-2 rounded-lg text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  selectedTab === 'serial'
+                    ? 'bg-white text-sky-700 shadow-xs border border-sky-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Cable className="w-3.5 h-3.5 shrink-0" />
+                <span>{isTh ? 'USB Serial' : 'USB Serial'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectTab('bluetooth')}
+                className={`py-2 px-2 rounded-lg text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  selectedTab === 'bluetooth'
+                    ? 'bg-white text-sky-700 shadow-xs border border-sky-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Bluetooth className="w-3.5 h-3.5 shrink-0" />
+                <span>Bluetooth</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Serial Baud Rate Selector (shown on USB Serial tab) */}
+          {selectedTab === 'serial' && (
+            <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-sky-900">
+                  {isTh ? 'ความเร็วพอร์ต (Baud Rate):' : 'Serial Baud Rate:'}
+                </span>
+                <div className="flex items-center gap-1">
+                  {SERIAL_BAUD_OPTIONS.map((baud) => (
+                    <button
+                      key={baud}
+                      type="button"
+                      onClick={() => updateBluetoothPrinterConfig({ serialBaudRate: baud })}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        serialBaudRate === baud
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-white text-slate-700 border border-slate-200'
+                      }`}
+                    >
+                      {baud}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="text-[11px] text-sky-800 leading-snug">
+                {isTh
+                  ? 'สำหรับเครื่องพิมพ์ 58mm สาย USB ที่เห็นเป็น COM Port (ค่าเริ่มต้น 9600 • หากเครื่องรองรับความเร็วสูงสามารถเลือก 38400 หรือ 115200 ได้)'
+                  : 'For USB thermal printers exposing a virtual COM port (default 9600).'}
+              </p>
+            </div>
+          )}
+
+          {/* Browser support warning if active tab API is unavailable */}
+          {!isCurrentTabSupported && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <div className="font-bold">
-                  {isTh
+                  {selectedTab === 'usb'
+                    ? isTh
+                      ? 'เบราว์เซอร์นี้ยังไม่รองรับ WebUSB โดยตรง'
+                      : 'WebUSB is unavailable in this browser'
+                    : selectedTab === 'serial'
+                    ? isTh
+                      ? 'เบราว์เซอร์นี้ยังไม่รองรับ Web Serial โดยตรง'
+                      : 'Web Serial is unavailable in this browser'
+                    : isTh
                     ? 'เบราว์เซอร์นี้ยังไม่รองรับ Web Bluetooth โดยตรง'
                     : 'Direct Web Bluetooth is unavailable in this browser'}
                 </div>
                 <p className="text-[11px] leading-relaxed text-amber-800">
                   {isTh
-                    ? 'แนะนำให้เปิดแอปผ่าน Google Chrome (Android / Windows / macOS) เพื่อเชื่อมต่อ Bluetooth โดยตรง หรือยังสามารถเลือกขนาดกระดาษ 58mm / 80mm เพื่อพิมพ์ผ่านระบบเครื่องได้ปกติ'
-                    : 'Open in Google Chrome (Android / Windows / macOS) for direct Bluetooth printing, or configure 58mm / 80mm for system printing.'}
+                    ? 'แนะนำให้เปิดแอปผ่าน Google Chrome หรือ Microsoft Edge บน Windows / macOS เพื่อเชื่อมต่อตรงผ่านสาย USB หรือ Bluetooth'
+                    : 'Open in Google Chrome or Microsoft Edge for direct USB / Bluetooth printing.'}
                 </p>
               </div>
             </div>
@@ -192,7 +341,13 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                   }`}
                 >
                   {isConnected ? (
-                    <BluetoothConnected className="w-5 h-5" />
+                    activeTransport === 'usb' || activeTransport === 'serial' ? (
+                      <Usb className="w-5 h-5" />
+                    ) : (
+                      <BluetoothConnected className="w-5 h-5" />
+                    )
+                  ) : selectedTab === 'usb' || selectedTab === 'serial' ? (
+                    <Usb className="w-5 h-5" />
                   ) : (
                     <BluetoothOff className="w-5 h-5" />
                   )}
@@ -200,7 +355,7 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                 <div className="min-w-0">
                   <div className="text-xs font-black text-slate-900 truncate">
                     {isConnected
-                      ? printer.deviceName || (isTh ? 'เครื่องพิมพ์ Bluetooth' : 'Bluetooth Printer')
+                      ? printer.deviceName || transportDisplayLabel
                       : printer.config.lastDeviceName
                       ? `${isTh ? 'เครื่องล่าสุด:' : 'Last:'} ${printer.config.lastDeviceName}`
                       : isTh
@@ -234,15 +389,23 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                           : 'Printing...'
                         : isConnected
                         ? isTh
-                          ? `เชื่อมต่ออยู่ • กระดาษ ${printer.config.paperWidth}`
-                          : `Connected • ${printer.config.paperWidth}`
+                          ? `เชื่อมต่อผ่าน ${transportDisplayLabel} • กระดาษ ${printer.config.paperWidth}`
+                          : `Connected (${transportDisplayLabel}) • ${printer.config.paperWidth}`
                         : isConnecting
                         ? isTh
-                          ? 'กำลังค้นหาอุปกรณ์ Bluetooth...'
+                          ? 'กำลังเชื่อมต่อเครื่องพิมพ์...'
                           : 'Connecting...'
+                        : selectedTab === 'usb'
+                        ? isTh
+                          ? 'เสียบสาย USB A-to-B แล้วกดปุ่มด้านล่าง'
+                          : 'Plug in USB A-to-B cable & click below'
+                        : selectedTab === 'serial'
+                        ? isTh
+                          ? 'เสียบสาย USB แล้วเลือกพอร์ต COM ด้านล่าง'
+                          : 'Plug in USB & select COM port below'
                         : isTh
-                        ? 'พร้อมเชื่อมต่อ (กดปุ่มด้านล่าง)'
-                        : 'Ready to connect'}
+                        ? 'พร้อมเชื่อมต่อ Bluetooth (กดปุ่มด้านล่าง)'
+                        : 'Ready to connect Bluetooth'}
                     </span>
                   </div>
                 </div>
@@ -252,20 +415,38 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={!printer.isSupported || isConnecting}
+                disabled={!isCurrentTabSupported || isConnecting}
                 onClick={handleConnect}
                 className="flex-1 min-w-[160px] px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs transition-colors"
               >
                 {isConnecting ? (
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : selectedTab === 'usb' || selectedTab === 'serial' ? (
+                  <Usb className="w-4 h-4 shrink-0" />
                 ) : (
                   <Bluetooth className="w-4 h-4 shrink-0" />
                 )}
                 <span>
-                  {isConnected
+                  {selectedTab === 'usb'
+                    ? isConnected && activeTransport === 'usb'
+                      ? isTh
+                        ? 'เปลี่ยนเครื่อง USB'
+                        : 'Switch USB Printer'
+                      : isTh
+                      ? 'ค้นหาและเชื่อมต่อสาย USB'
+                      : 'Connect USB Printer'
+                    : selectedTab === 'serial'
+                    ? isConnected && activeTransport === 'serial'
+                      ? isTh
+                        ? 'เปลี่ยนพอร์ต COM'
+                        : 'Switch COM Port'
+                      : isTh
+                      ? 'เลือกพอร์ต USB Serial (COM)'
+                      : 'Connect USB Serial'
+                    : isConnected && activeTransport === 'bluetooth'
                     ? isTh
-                      ? 'เปลี่ยนเครื่องพิมพ์'
-                      : 'Switch Printer'
+                      ? 'เปลี่ยนเครื่อง Bluetooth'
+                      : 'Switch Bluetooth Printer'
                     : isTh
                     ? 'ค้นหาและเชื่อมต่อ Bluetooth'
                     : 'Connect Bluetooth Printer'}
@@ -298,6 +479,14 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                 </>
               )}
             </div>
+
+            {selectedTab === 'usb' && !isConnected && (
+              <p className="text-[11px] text-slate-500 mt-2.5 leading-snug">
+                {isTh
+                  ? 'รองรับสาย USB แบบ A ไป B สำหรับเครื่องพิมพ์ 58mm / 80mm • หาก Windows แจ้งว่าพอร์ตถูกใช้งานโดยไดรเวอร์ ให้ลองกดแท็บ "USB Serial" หรือกดปุ่ม "ระบบ/Windows" ในหน้าพิมพ์'
+                  : 'Supports USB A-to-B thermal printers (58mm/80mm). If Windows driver locks the USB port, try "USB Serial" or System Print.'}
+              </p>
+            )}
           </div>
 
           {/* Paper Size Selector: 58mm vs 80mm */}
@@ -325,8 +514,8 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                 </div>
                 <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   {isTh
-                    ? 'เครื่องพิมพ์พกพา / หน้าแคบ (384 dots · 32 คอลัมน์)'
-                    : 'Portable / Compact (384 dots · 32 cols)'}
+                    ? 'เครื่องพิมพ์ 58mm USB / พกพา (384 dots · 32 คอลัมน์)'
+                    : '58mm USB / Portable (384 dots · 32 cols)'}
                 </p>
               </button>
 
@@ -354,8 +543,36 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Print Behavior Toggles */}
+          {/* Print Speed & Behavior Toggles */}
           <div className="space-y-2 pt-1">
+            <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 cursor-pointer">
+              <div className="flex items-start gap-2 min-w-0">
+                <Zap className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    {isTh
+                      ? 'โหมดพิมพ์ความเร็วสูง (ลดช่องว่าง + ส่งข้อมูลไว)'
+                      : 'High-speed print mode (compact spacing + fast transfer)'}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    {isTh
+                      ? 'ย่นความยาวสลิปและข้ามบรรทัดว่างอัตโนมัติ ช่วยให้พิมพ์ออกเร็วขึ้นมากทั้ง USB และ Bluetooth'
+                      : 'Compacts vertical layout and skips blank rows for faster USB & Bluetooth printing'}
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={speedMode === 'fast'}
+                onChange={(e) =>
+                  updateBluetoothPrinterConfig({
+                    printSpeedMode: e.target.checked ? 'fast' : 'high_quality',
+                  })
+                }
+                className="w-4 h-4 accent-emerald-600 shrink-0 cursor-pointer"
+              />
+            </label>
+
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-900">
@@ -365,8 +582,8 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
                   {isTh
-                    ? 'พิมพ์ออกเครื่อง Bluetooth ทันทีหากเชื่อมต่ออยู่ หรือเปิดหน้าพรีวิวพิมพ์ให้'
-                    : 'Prints directly via Bluetooth when connected, or opens print slip dialog'}
+                    ? 'พิมพ์ออกเครื่องพิมพ์ที่เชื่อมต่ออยู่ทันทีเมื่อกดรับออเดอร์'
+                    : 'Prints immediately to connected USB/Bluetooth printer on Accept'}
                 </div>
               </div>
               <input
@@ -391,7 +608,7 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                   <div className="text-[11px] text-slate-500 mt-0.5">
                     {isTh
                       ? 'รองรับเครื่อง 80mm ที่มีใบมีดตัด (รุ่น 58mm ที่ไม่มีใบมีดจะข้ามให้อัตโนมัติ)'
-                      : 'Supported on 80mm auto-cutter printers (safely ignored on tear-bar 58mm)'}
+                      : 'Supported on 80mm auto-cutter printers (safely ignored on 58mm)'}
                   </div>
                 </div>
               </div>
