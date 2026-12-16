@@ -10,6 +10,7 @@ import {
   Printer,
   Scissors,
   SlidersHorizontal,
+  Type,
   Usb,
   X,
   Zap,
@@ -23,6 +24,7 @@ import {
   disconnectBluetoothPrinter,
   printBluetoothTestSlip,
   PrinterConnectionTransport,
+  PrintFontSize,
   ThermalPaperWidth,
   updateBluetoothPrinterConfig,
   useBluetoothPrinter,
@@ -72,6 +74,7 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   const isConnecting = printer.status === 'connecting';
   const activeTransport = printer.transport;
   const speedMode = printer.config.printSpeedMode ?? 'fast';
+  const fontSize: PrintFontSize = printer.config.printFontSize ?? 'large';
   const serialBaudRate = printer.config.serialBaudRate ?? 9600;
 
   const handleSelectTab = (tab: PrinterConnectionTransport) => {
@@ -540,6 +543,67 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                     : 'Standard Counter POS (576 dots · 48 cols)'}
                 </p>
               </button>
+            </div>
+          </div>
+
+          {/* Font Size Selector */}
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <Type className="w-3.5 h-3.5 text-sky-600" />
+              <span>{isTh ? 'ขนาดตัวอักษรที่พิมพ์ออกกระดาษ' : 'Printed Font Size'}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'normal' as PrintFontSize,
+                    th: 'ปกติ',
+                    en: 'Normal',
+                    descTh: 'กะทัดรัด',
+                    descEn: 'Compact',
+                  },
+                  {
+                    id: 'large' as PrintFontSize,
+                    th: 'ใหญ่ (แนะนำ)',
+                    en: 'Large',
+                    descTh: 'คมชัด อ่านง่าย',
+                    descEn: 'Clear & Bold',
+                  },
+                  {
+                    id: 'xlarge' as PrintFontSize,
+                    th: 'ใหญ่มาก',
+                    en: 'Extra Large',
+                    descTh: 'ชัดสูงสุดในครัว',
+                    descEn: 'Max Visibility',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    updateBluetoothPrinterConfig({ printFontSize: opt.id });
+                    setActionMsg({
+                      type: 'ok',
+                      text: isTh
+                        ? `ตั้งค่าขนาดตัวอักษรเป็น "${opt.th}" เรียบร้อยแล้ว`
+                        : `Print font size set to ${opt.en}.`,
+                    });
+                  }}
+                  className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    fontSize === opt.id
+                      ? 'border-sky-500 bg-sky-50/80 shadow-xs'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-black text-slate-900">
+                    {isTh ? opt.th : opt.en}
+                  </div>
+                  <div className="text-[10px] text-slate-600 mt-0.5">
+                    {isTh ? opt.descTh : opt.descEn}
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
 

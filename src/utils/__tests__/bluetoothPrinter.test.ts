@@ -8,6 +8,7 @@ import {
   buildPosBillReceiptLines,
   buildSalesSummaryReceiptLines,
   encodeEscPosRasterBands,
+  getThermalFontSizes,
   getThermalPaperSpec,
   hasPairedBluetoothPrinter,
   THERMAL_PAPER_SPECS,
@@ -317,27 +318,44 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(hasEscJ).toBe(true);
   });
 
-  it('updates and persists Bluetooth/USB/Serial paperWidth, speedMode, and transport configuration cleanly', () => {
-    expect(typeof hasPairedBluetoothPrinter()).toBe('boolean');
-    const updated58 = updateBluetoothPrinterConfig({
+  it('provides large, high-legibility thermal font pixel presets for 58mm & 80mm and persists printFontSize', () => {
+    const f58Normal = getThermalFontSizes('58mm', 'normal');
+    const f58Large = getThermalFontSizes('58mm', 'large');
+    const f58XLarge = getThermalFontSizes('58mm', 'xlarge');
+    const f80Large = getThermalFontSizes('80mm', 'large');
+
+    expect(f58Large.bodyPx).toBeGreaterThanOrEqual(25);
+    expect(f58Large.smallPx).toBeGreaterThanOrEqual(22);
+    expect(f58Large.largePx).toBeGreaterThanOrEqual(30);
+    expect(f58Large.titlePx).toBeGreaterThanOrEqual(34);
+
+    expect(f58Normal.bodyPx).toBeLessThan(f58Large.bodyPx);
+    expect(f58XLarge.bodyPx).toBeGreaterThan(f58Large.bodyPx);
+    expect(f80Large.bodyPx).toBeGreaterThan(f58Large.bodyPx);
+
+    const cfgLarge = updateBluetoothPrinterConfig({
       paperWidth: '58mm',
-      autoPrintOnAccept: true,
       preferredTransport: 'usb',
       serialBaudRate: 115200,
       printSpeedMode: 'fast',
+      printFontSize: 'xlarge',
+      autoPrintOnAccept: true,
     });
-    expect(updated58.paperWidth).toBe('58mm');
-    expect(updated58.autoPrintOnAccept).toBe(true);
-    expect(updated58.preferredTransport).toBe('usb');
-    expect(updated58.serialBaudRate).toBe(115200);
-    expect(updated58.printSpeedMode).toBe('fast');
+    expect(cfgLarge.paperWidth).toBe('58mm');
+    expect(cfgLarge.autoPrintOnAccept).toBe(true);
+    expect(cfgLarge.preferredTransport).toBe('usb');
+    expect(cfgLarge.serialBaudRate).toBe(115200);
+    expect(cfgLarge.printSpeedMode).toBe('fast');
+    expect(cfgLarge.printFontSize).toBe('xlarge');
 
     const updated80 = updateBluetoothPrinterConfig({
       paperWidth: '80mm',
       printSpeedMode: 'high_quality',
+      printFontSize: 'large',
     });
     expect(updated80.paperWidth).toBe('80mm');
     expect(updated80.printSpeedMode).toBe('high_quality');
+    expect(updated80.printFontSize).toBe('large');
   });
 
   it('routes all Print actions (Online Order, POS Receipt, Delivery Label, Sales Summary) directly to USB or Bluetooth printer without OS print dialog fallback when paired', () => {
@@ -383,6 +401,7 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(printerModalSource).toContain('connectSerialPrinter');
     expect(printerModalSource).toContain('connectBluetoothPrinter');
     expect(printerModalSource).toContain('printSpeedMode');
+    expect(printerModalSource).toContain('printFontSize');
     expect(printerModalSource).toContain('USB (A-B)');
     expect(appSource).toContain('<BluetoothPrinterModal');
     expect(appSource).toContain('hasPairedBluetoothPrinter');
