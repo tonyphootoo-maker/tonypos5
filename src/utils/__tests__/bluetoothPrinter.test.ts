@@ -9,6 +9,7 @@ import {
   buildSalesSummaryReceiptLines,
   encodeEscPosRasterBands,
   getThermalBottomFeedEscLines,
+  getThermalBottomMarginRasterPx,
   getThermalFontSizes,
   getThermalPaperSpec,
   hasPairedBluetoothPrinter,
@@ -210,7 +211,16 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
           dishCostSnapshot: 40,
           optionsCostSnapshot: 0,
           totalUnitCostSnapshot: 40,
-          options: [],
+          options: [
+            {
+              groupId: 'g1',
+              groupName: 'ท็อปปิ้ง',
+              choiceId: 'c1',
+              choiceName: 'ไข่ดาว',
+              price: 15,
+              cost: 6,
+            },
+          ],
           hasRecipe: true,
         },
         {
@@ -253,6 +263,8 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(billLines.some((l) => l.type === 'item_divider')).toBe(true);
     expect(billText).toContain('INV-0012');
     expect(billText).toContain('1x ข้าวผัดปู');
+    expect(billText).toContain('+ ไข่ดาว');
+    expect(billText).not.toContain('15.00');
     expect(billText).toContain('1x ต้มยำกุ้ง');
     expect(billText).not.toContain("Tony's Kit");
     expect(billText).not.toContain('123 Sukhumvit Rd');
@@ -385,6 +397,13 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(getThermalBottomFeedEscLines(2)).toBe(4);
     expect(getThermalBottomFeedEscLines(3)).toBe(5);
 
+    expect(getThermalBottomMarginRasterPx(1, '58mm')).toBe(64);
+    expect(getThermalBottomMarginRasterPx(2, '58mm')).toBe(128);
+    expect(getThermalBottomMarginRasterPx(3, '58mm')).toBe(192);
+    expect(getThermalBottomMarginRasterPx(2, '80mm')).toBeGreaterThan(
+      getThermalBottomMarginRasterPx(2, '58mm')
+    );
+
     const cfgLarge = updateBluetoothPrinterConfig({
       paperWidth: '58mm',
       preferredTransport: 'usb',
@@ -478,8 +497,10 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(receiptSource).toContain('hasPairedBluetoothPrinter');
     expect(receiptSource).toContain('printPosBillBluetooth');
     expect(receiptSource).toContain('data-paper-width={paperWidth}');
+    expect(receiptSource).toContain('data-bottom-feed-lines={bottomFeedLines}');
     expect(receiptSource).toContain('useThermalReceiptLogo');
     expect(receiptSource).toContain('border-b border-neutral-300');
+    expect(receiptSource).not.toContain('opt.price > 0');
     expect(receiptSource).not.toContain('t.pos.receipt80mm');
     expect(receiptSource).not.toContain('t.pos.receipt58mm');
     expect(receiptSource).not.toContain('ตั้งค่าเครื่องพิมพ์');
@@ -500,5 +521,7 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(settingsSource).toContain('<BluetoothPrinterModal');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="58mm"]');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="80mm"]');
+    expect(cssSource).toContain('#printable-thermal-receipt[data-bottom-feed-lines="1"]');
+    expect(cssSource).toContain('#printable-thermal-receipt[data-bottom-feed-lines="3"]');
   });
 });

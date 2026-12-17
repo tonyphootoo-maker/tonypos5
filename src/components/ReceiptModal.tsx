@@ -40,6 +40,9 @@ export const ReceiptModal: React.FC<Props> = ({
   const printer = useBluetoothPrinter();
   const { logoUrl, showLogoOnReceipt } = useThermalReceiptLogo(settings);
   const paperWidth = printer.config.paperWidth;
+  const bottomFeedLines = printer.config.bottomFeedLines ?? 2;
+  const bottomFeedPadCls =
+    bottomFeedLines === 1 ? 'pb-8' : bottomFeedLines === 3 ? 'pb-16' : 'pb-12';
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
   const t = translations[lang];
@@ -113,7 +116,8 @@ export const ReceiptModal: React.FC<Props> = ({
           <div
             id="printable-thermal-receipt"
             data-paper-width={paperWidth}
-            className={`bg-white p-4 shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed select-none ${
+            data-bottom-feed-lines={bottomFeedLines}
+            className={`bg-white p-4 ${bottomFeedPadCls} shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed select-none ${
               paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
             }`}
           >
@@ -213,15 +217,25 @@ export const ReceiptModal: React.FC<Props> = ({
                       </span>
                     </div>
 
-                    {/* Options */}
+                    {/* Options (name only, without price) */}
                     {item.options && item.options.length > 0 && (
                       <div className="pl-2 text-[10px] text-neutral-600">
-                        {item.options.map((opt, oIdx) => (
-                          <div key={oIdx} className="flex justify-between">
-                            <span>+ {opt.choiceName}</span>
-                            {opt.price > 0 && <span>+{formatMoney(opt.price)}</span>}
-                          </div>
-                        ))}
+                        {item.options.map((opt, oIdx) => {
+                          const cleanChoice = opt.choiceName.replace(/^[+•\s]+/, '');
+                          const hasQtySuffix = /[×x]\s*\d+$/i.test(cleanChoice);
+                          const qtyTxt =
+                            !hasQtySuffix && opt.quantity && opt.quantity > 1
+                              ? ` x${opt.quantity}`
+                              : '';
+                          return (
+                            <div key={oIdx}>
+                              <span>
+                                + {cleanChoice}
+                                {qtyTxt}
+                              </span>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 

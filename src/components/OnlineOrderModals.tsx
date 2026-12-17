@@ -425,6 +425,9 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
   const printer = useBluetoothPrinter();
   const { logoUrl, showLogoOnReceipt } = useThermalReceiptLogo(settings);
   const paperWidth = printer.config.paperWidth;
+  const bottomFeedLines = printer.config.bottomFeedLines ?? 2;
+  const bottomFeedPadCls =
+    bottomFeedLines === 1 ? 'pb-8' : bottomFeedLines === 3 ? 'pb-16' : 'pb-12';
   const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
   const [isPrintingBt, setIsPrintingBt] = useState(false);
   const [btFeedback, setBtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
@@ -530,7 +533,8 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
     <div
       id="printable-thermal-receipt"
       data-paper-width={paperWidth}
-      className={`bg-white p-4 text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed ${
+      data-bottom-feed-lines={bottomFeedLines}
+      className={`bg-white p-4 ${bottomFeedPadCls} text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed ${
         paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
       }`}
     >

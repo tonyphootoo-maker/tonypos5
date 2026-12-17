@@ -838,9 +838,11 @@ export function buildPosBillReceiptLines(
     if (item.options?.length) {
       for (const opt of item.options) {
         const cleanChoice = opt.choiceName.replace(/^[+•\s]+/, '');
+        const hasQtySuffix = /[×x]\s*\d+$/i.test(cleanChoice);
+        const qtyTxt = !hasQtySuffix && opt.quantity && opt.quantity > 1 ? ` x${opt.quantity}` : '';
         lines.push({
           type: 'subitem',
-          text: `+ ${cleanChoice}${opt.price > 0 ? ` (+${formatMoney(opt.price)})` : ''}`,
+          text: `+ ${cleanChoice}${qtyTxt}`,
         });
       }
     }
@@ -1288,6 +1290,17 @@ export function getThermalBottomFeedEscLines(bottomFeedLines: PrintBottomFeedLin
   return Math.min(10, normalized + 2);
 }
 
+export function getThermalBottomMarginRasterPx(
+  bottomFeedLines: PrintBottomFeedLines = 2,
+  paperWidth: ThermalPaperWidth = '58mm'
+): number {
+  const normalized = bottomFeedLines === 1 || bottomFeedLines === 3 ? bottomFeedLines : 2;
+  const scale = paperWidth === '58mm' ? 1 : 1.2;
+  // 203 DPI (~8 dots/mm): physical blank white raster rows ensure every printer advances paper even if firmware ignores ESC d
+  const basePx = normalized === 1 ? 64 : normalized === 3 ? 192 : 128;
+  return Math.round(basePx * scale);
+}
+
 function loadImageElement(
   primarySrc: string,
   fallbackSrc?: string
@@ -1588,7 +1601,8 @@ export function renderReceiptLinesToEscPos(
     }
   }
 
-  const totalHeight = Math.max(64, cursorY + (isFast ? 8 : 16));
+  const bottomMarginPx = getThermalBottomMarginRasterPx(bottomFeedLines, paperWidth);
+  const totalHeight = Math.max(64, cursorY + bottomMarginPx);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = totalHeight;

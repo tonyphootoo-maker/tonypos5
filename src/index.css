@@ -175,6 +175,15 @@
     max-width: 80mm !important;
     width: 80mm !important;
   }
+  #printable-thermal-receipt[data-bottom-feed-lines="1"] {
+    padding-bottom: 8mm !important;
+  }
+  #printable-thermal-receipt[data-bottom-feed-lines="2"] {
+    padding-bottom: 15mm !important;
+  }
+  #printable-thermal-receipt[data-bottom-feed-lines="3"] {
+    padding-bottom: 22mm !important;
+  }
 }
 
 /* ========================================================
