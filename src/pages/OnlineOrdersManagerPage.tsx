@@ -32,6 +32,7 @@ import {
   Bluetooth,
   BluetoothConnected,
   Usb,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   CategoryDoc,
@@ -58,7 +59,10 @@ import {
 import { formatMoney } from '../engine/calculations';
 import {
   buildOnlineOrderNumberingMap,
+  getStaleUnfinishedOnlineOrders,
   isOnlineOrderInLocalPeriod,
+  isOnlineOrderStale,
+  isOnlineOrderUnfinished,
   matchesOnlineManagerStatusFilter,
   matchesOnlineOrderSearch,
   OnlineManagerStatusFilter,
@@ -186,6 +190,8 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
   const [printingOrderError, setPrintingOrderError] = useState<string | null>(null);
   const [btPrintBanner, setBtPrintBanner] = useState<string | null>(null);
   const [deleteTargetOrder, setDeleteTargetOrder] = useState<OnlineOrderDoc | null>(null);
+  const [isConfirmClearStaleOpen, setIsConfirmClearStaleOpen] = useState(false);
+  const [isClearingStaleOrders, setIsClearingStaleOrders] = useState(false);
 
   const initialOrdersLoadedRef = useRef(false);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
@@ -623,13 +629,58 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
     }
   };
 
+  const handleConfirmClearStaleOrders = async () => {
+    const targets = getStaleUnfinishedOnlineOrders(orders, {
+      dailyClosingTime: settings.dailyClosingTime,
+    });
+    setIsConfirmClearStaleOpen(false);
+    if (targets.length === 0) return;
+    setIsClearingStaleOrders(true);
+    setErrorMsg(null);
+    try {
+      for (const ord of targets) {
+        await updateOnlineOrderByOwner(ord.id, 'cancelled', {
+          cancelReason: 'ปิดออเดอร์ค้างเก่าจากวันก่อน',
+        });
+      }
+      if (selectedOrderId && targets.some((t) => t.id === selectedOrderId)) {
+        setSelectedOrderId(null);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsClearingStaleOrders(false);
+    }
+  };
+
   const periodOrders = useMemo(
     () => orders.filter((o) => isOnlineOrderInLocalPeriod(o.createdAt, periodFilter)),
     [orders, periodFilter]
   );
 
+  const staleUnfinishedOrders = useMemo(
+    () =>
+      getStaleUnfinishedOnlineOrders(orders, {
+        dailyClosingTime: settings.dailyClosingTime,
+      }),
+    [orders, settings.dailyClosingTime]
+  );
+
+  // Include current-shift unfinished orders even when midnight passed (matching POS badge 1:1)
+  const displayCandidateOrders = useMemo(() => {
+    if (periodFilter !== 'today') return periodOrders;
+    const seenIds = new Set(periodOrders.map((o) => o.id));
+    const currentShiftActive = orders.filter(
+      (o) =>
+        !seenIds.has(o.id) &&
+        isOnlineOrderUnfinished(o) &&
+        !isOnlineOrderStale(o, { dailyClosingTime: settings.dailyClosingTime })
+    );
+    return currentShiftActive.length > 0 ? [...currentShiftActive, ...periodOrders] : periodOrders;
+  }, [orders, periodOrders, periodFilter, settings.dailyClosingTime]);
+
   const filteredOrders = useMemo(() => {
-    return periodOrders.filter((o) => {
+    return displayCandidateOrders.filter((o) => {
       if (!matchesOnlineManagerStatusFilter(o, statusFilter)) {
         return false;
       }
@@ -638,20 +689,23 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
       }
       return true;
     });
-  }, [periodOrders, statusFilter, searchQuery, orderNumberingMap]);
+  }, [displayCandidateOrders, statusFilter, searchQuery, orderNumberingMap]);
 
   const kpi = useMemo(() => {
     let activeCount = 0;
     let completedCount = 0;
     let foodSalesTotal = 0;
     let deliveryFeeTotal = 0;
+    for (const o of displayCandidateOrders) {
+      if (o.status !== 'completed' && o.status !== 'cancelled') {
+        activeCount += 1;
+      }
+    }
     for (const o of periodOrders) {
       if (o.status === 'completed') {
         completedCount += 1;
         foodSalesTotal += o.subtotal || 0;
         deliveryFeeTotal += o.orderMode === 'delivery' ? o.deliveryFee || 0 : 0;
-      } else if (o.status !== 'cancelled') {
-        activeCount += 1;
       }
     }
     return {
@@ -661,7 +715,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
       foodSalesTotal,
       deliveryFeeTotal,
     };
-  }, [periodOrders]);
+  }, [displayCandidateOrders, periodOrders]);
 
   const selectedOrderIds = selectedOrder ? orderNumberingMap.get(selectedOrder.id) : undefined;
   const printingOrderIds = printingOrder ? orderNumberingMap.get(printingOrder.id) : undefined;
@@ -1182,6 +1236,59 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
         </div>
       </section>
 
+      {staleUnfinishedOrders.length > 0 && (
+        <section className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="min-w-0 text-xs">
+              <div className="font-bold text-amber-950">
+                {lang === 'th'
+                  ? `พบออเดอร์ค้างเก่าจากวันก่อน ${staleUnfinishedOrders.length} รายการที่ยังไม่ปิดงาน`
+                  : `Found ${staleUnfinishedOrders.length} unfinished order(s) from previous day(s)`}
+              </div>
+              <div className="text-[11px] text-amber-800 mt-0.5 truncate">
+                {lang === 'th'
+                  ? 'ระบบตัดออกจากตัวแจ้งเตือนวันนี้แล้ว สามารถกดดูทั้งหมดหรือปิดงานค้างเก่าได้ที่นี่'
+                  : 'Excluded from today’s active alert badge. View all or clear stale orders below.'}{' '}
+                (
+                {staleUnfinishedOrders
+                  .slice(0, 3)
+                  .map((o) => orderNumberingMap.get(o.id)?.displayNumber || o.orderNumber)
+                  .join(', ')}
+                {staleUnfinishedOrders.length > 3 ? ` +${staleUnfinishedOrders.length - 3}` : ''})
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setPeriodFilter('all');
+                setStatusFilter('all');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-semibold cursor-pointer transition-colors"
+            >
+              {lang === 'th' ? 'ดูรายการทั้งหมด' : 'View All'}
+            </button>
+            <button
+              type="button"
+              disabled={isClearingStaleOrders}
+              onClick={() => setIsConfirmClearStaleOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 transition-colors"
+            >
+              {isClearingStaleOrders
+                ? lang === 'th'
+                  ? 'กำลังล้าง...'
+                  : 'Clearing...'
+                : lang === 'th'
+                ? 'ล้างออเดอร์ค้างเก่า'
+                : 'Clear Stale'}
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Streamlined Compact Order Cards (Card #, Ref #, Customer Name, View Items CTA Only) */}
       <section>
         {filteredOrders.length === 0 ? (
@@ -1322,7 +1429,7 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
                   >
                     <div className="min-w-0">
                       <div className="text-[10px] font-semibold text-slate-500 tabular-nums">
-                        {order.items.reduce((s, i) => s + i.quantity, 0)}{' '}
+                        {(order.items || []).reduce((s, i) => s + (i.quantity || 0), 0)}{' '}
                         {lang === 'th' ? 'รายการ' : 'items'}
                       </div>
                       <div className="text-sm font-black text-orange-600 tabular-nums leading-tight">
@@ -1606,6 +1713,23 @@ export const OnlineOrdersManagerPage: React.FC<Props> = ({
           variant="danger"
           onConfirm={handleConfirmDelete}
           onCancel={() => setDeleteTargetOrder(null)}
+        />
+      )}
+
+      {isConfirmClearStaleOpen && (
+        <ConfirmModal
+          isOpen={true}
+          title={lang === 'th' ? 'ล้างออเดอร์ค้างเก่าจากวันก่อน' : 'Clear Stale Previous-Day Orders'}
+          message={
+            lang === 'th'
+              ? `ยืนยันปิดออเดอร์ค้างเก่าจำนวน ${staleUnfinishedOrders.length} รายการเป็นสถานะ "ยกเลิก"? (ไม่กระทบยอดขาย P&L และยังคงดูประวัติย้อนหลังได้ในแท็บ ยกเลิก)`
+              : `Close ${staleUnfinishedOrders.length} stale unfinished order(s) as Cancelled? (Does not affect P&L and remains visible under Cancelled.)`
+          }
+          confirmLabel={lang === 'th' ? 'ยืนยันล้างค้างเก่า' : 'Clear Stale Orders'}
+          cancelLabel={lang === 'th' ? 'ยกเลิก' : 'Cancel'}
+          variant="danger"
+          onConfirm={handleConfirmClearStaleOrders}
+          onCancel={() => setIsConfirmClearStaleOpen(false)}
         />
       )}
 

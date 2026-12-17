@@ -25,6 +25,7 @@ import {
   getOrderSoundPreset,
   getPendingOnlineOrders,
   getPresetLoopCycleMs,
+  getStaleUnfinishedOnlineOrders,
   groupRiderCompletedOrders,
   haversineMeters,
   isContinuousOrderAlertLoopActive,
@@ -32,6 +33,7 @@ import {
   isOnlineOrderInLocalPeriod,
   isOnlineOrderInRiderZone,
   isOnlineOrderPendingAlert,
+  isOnlineOrderStale,
   isOrderAlertAudioUnlocked,
   latLngToMercatorPixel,
   matchesOnlineManagerStatusFilter,
@@ -1966,6 +1968,115 @@ describe('Online Ordering Engine', () => {
         (globalThis as unknown as { Audio: unknown }).Audio = prevAudio;
       }
     }
+  });
+
+  it('excludes stale prior-day unfinished orders from live ONLINE, RIDER, and pending alert badges while preserving same-shift late-night orders', () => {
+    const baseOrder = {
+      storeId: 'store_1',
+      customerUid: 'cust_1',
+      customerName: 'Guest',
+      customerPhone: '0800000000',
+      orderMode: 'delivery' as const,
+      paymentMethod: 'cash' as const,
+      items: [],
+      subtotal: 100,
+      deliveryFee: 20,
+      totalAmount: 120,
+    };
+
+    // Reference time: 2026-12-17 12:32 ICT (05:32Z), dailyClosingTime = '04:00'
+    const nowNoonNextDay = new Date('2026-12-17T05:32:00.000Z');
+    // Late-night reference time: 2026-12-17 01:30 ICT (18:30Z on Dec 16), still business day 2026-12-16
+    const nowLateNight = new Date('2026-12-16T18:30:00.000Z');
+
+    const orders: OnlineOrderDoc[] = [
+      // Yesterday evening order stuck in 'accepted' (19:59 ICT on 2026-12-16 = 12:59Z)
+      {
+        ...baseOrder,
+        id: 'ord_stale_accepted',
+        orderNumber: 'ON-261216-0001',
+        status: 'accepted',
+        createdAt: '2026-12-16T12:59:00.000Z',
+      },
+      // Yesterday order stuck in 'pending'
+      {
+        ...baseOrder,
+        id: 'ord_stale_pending',
+        orderNumber: 'ON-261216-0002',
+        status: 'pending',
+        createdAt: '2026-12-16T11:00:00.000Z',
+      },
+      // Yesterday delivery order stuck in 'ready_for_pickup'
+      {
+        ...baseOrder,
+        id: 'ord_stale_rider',
+        orderNumber: 'ON-261216-0003',
+        status: 'ready_for_pickup',
+        createdAt: '2026-12-16T13:30:00.000Z',
+      },
+      // Late-night order from 23:45 ICT on 2026-12-16 (16:45Z)
+      {
+        ...baseOrder,
+        id: 'ord_late_shift',
+        orderNumber: 'ON-261216-0004',
+        status: 'preparing',
+        createdAt: '2026-12-16T16:45:00.000Z',
+      },
+      // Broken doc without timestamps
+      {
+        ...baseOrder,
+        id: 'broken_test_doc',
+        orderNumber: 'ON-BROKEN',
+        status: 'accepted',
+        createdAt: null,
+      },
+    ];
+
+    // At 01:30 ICT (before 04:00 closing), 23:45 ICT order is still active in current shift
+    expect(isOnlineOrderStale(orders[3], { now: nowLateNight, dailyClosingTime: '04:00' })).toBe(false);
+
+    // Next day 12:32 ICT -> all 2026-12-16 orders and broken doc are stale
+    expect(isOnlineOrderStale(orders[0], { now: nowNoonNextDay, dailyClosingTime: '04:00' })).toBe(true);
+    expect(isOnlineOrderStale(orders[3], { now: nowNoonNextDay, dailyClosingTime: '04:00' })).toBe(true);
+    expect(isOnlineOrderStale(orders[4], { now: nowNoonNextDay, dailyClosingTime: '04:00' })).toBe(true);
+
+    expect(
+      getActiveOnlineZoneOrders(orders, {
+        excludeStale: true,
+        now: nowNoonNextDay,
+        dailyClosingTime: '04:00',
+      })
+    ).toHaveLength(0);
+
+    expect(
+      getActiveRiderZoneOrders(orders, {
+        excludeStale: true,
+        now: nowNoonNextDay,
+        dailyClosingTime: '04:00',
+      })
+    ).toHaveLength(0);
+
+    expect(
+      getPendingOnlineOrders(orders, {
+        excludeStale: true,
+        now: nowNoonNextDay,
+        dailyClosingTime: '04:00',
+      })
+    ).toHaveLength(0);
+
+    // Stale unfinished helper surfaces all 5 leftovers so owner can clean them up in ONLINE room
+    expect(
+      getStaleUnfinishedOnlineOrders(orders, {
+        now: nowNoonNextDay,
+        dailyClosingTime: '04:00',
+      }).map((o) => o.id)
+    ).toEqual([
+      'broken_test_doc',
+      'ord_stale_pending',
+      'ord_stale_accepted',
+      'ord_stale_rider',
+      'ord_late_shift',
+    ]);
   });
 });
 

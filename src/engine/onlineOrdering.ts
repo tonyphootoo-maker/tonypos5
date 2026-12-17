@@ -1048,13 +1048,89 @@ export function matchesOnlineManagerStatusFilter(
   );
 }
 
+export interface OnlineOrderStalenessOptions {
+  now?: Date;
+  dailyClosingTime?: string;
+  excludeStale?: boolean;
+}
+
+export function isOnlineOrderUnfinished(
+  order: Pick<OnlineOrderDoc, 'status' | 'orderMode'>
+): boolean {
+  return (
+    isOnlineOrderPendingAlert(order) ||
+    isOnlineOrderInActiveZone(order) ||
+    isOnlineOrderInRiderZone(order) ||
+    (order.orderMode !== 'delivery' && order.status === 'ready_for_pickup')
+  );
+}
+
+function resolveOnlineOrderTimestamp(
+  order: Pick<OnlineOrderDoc, 'id' | 'createdAt' | 'updatedAt'>
+): Date | null {
+  const direct = toDateSafe(order.createdAt) || toDateSafe(order.updatedAt);
+  if (direct) return direct;
+  const match = typeof order.id === 'string' ? /^ord_(\d{12,15})_/.exec(order.id) : null;
+  if (match) {
+    const parsed = new Date(Number(match[1]));
+    if (!isNaN(parsed.getTime())) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Returns true if an online order belongs to a previous Bangkok business day
+ * (respecting dailyClosingTime) or is older than 24 hours / lacks any valid timestamp.
+ * Prevents forgotten test or prior-day orders from keeping today's POS alert badge red.
+ */
+export function isOnlineOrderStale(
+  order: Pick<OnlineOrderDoc, 'id' | 'createdAt' | 'updatedAt'>,
+  options?: { now?: Date; dailyClosingTime?: string }
+): boolean {
+  const now = options?.now || new Date();
+  const closingTime = options?.dailyClosingTime || '04:00';
+  const orderDate = resolveOnlineOrderTimestamp(order);
+  if (!orderDate) return true;
+
+  if (now.getTime() - orderDate.getTime() > 24 * 60 * 60 * 1000) {
+    return true;
+  }
+
+  const orderWorkDate = getBangkokBusinessWorkDate(orderDate, closingTime);
+  const currentWorkDate = getBangkokBusinessWorkDate(now, closingTime);
+  return orderWorkDate < currentWorkDate;
+}
+
+export function getStaleUnfinishedOnlineOrders(
+  orders: OnlineOrderDoc[],
+  options?: { now?: Date; dailyClosingTime?: string }
+): OnlineOrderDoc[] {
+  if (!Array.isArray(orders) || orders.length === 0) return [];
+  return [...orders]
+    .filter((o) => o && isOnlineOrderUnfinished(o) && isOnlineOrderStale(o, options))
+    .sort((a, b) => {
+      const ta = resolveOnlineOrderTimestamp(a)?.getTime() ?? 0;
+      const tb = resolveOnlineOrderTimestamp(b)?.getTime() ?? 0;
+      return ta - tb || a.id.localeCompare(b.id);
+    });
+}
+
 /**
  * Returns pending online orders awaiting acceptance, sorted oldest-first (FIFO queue).
  */
-export function getPendingOnlineOrders(orders: OnlineOrderDoc[]): OnlineOrderDoc[] {
+export function getPendingOnlineOrders(
+  orders: OnlineOrderDoc[],
+  options?: OnlineOrderStalenessOptions
+): OnlineOrderDoc[] {
   if (!Array.isArray(orders) || orders.length === 0) return [];
+  const excludeStale = Boolean(options?.excludeStale);
   return [...orders]
-    .filter((o) => o && isOnlineOrderPendingAlert(o))
+    .filter(
+      (o) =>
+        o &&
+        isOnlineOrderPendingAlert(o) &&
+        (!excludeStale || !isOnlineOrderStale(o, options))
+    )
     .sort((a, b) => {
       const ta = toDateSafe(a.createdAt)?.getTime() ?? 0;
       const tb = toDateSafe(b.createdAt)?.getTime() ?? 0;
@@ -1066,10 +1142,19 @@ export function getPendingOnlineOrders(orders: OnlineOrderDoc[]): OnlineOrderDoc
  * Returns accepted/in-progress online orders currently active in the POS ONLINE kitchen zone,
  * ordered chronologically (oldest first) so kitchen/POS handles queue in sequence.
  */
-export function getActiveOnlineZoneOrders(orders: OnlineOrderDoc[]): OnlineOrderDoc[] {
+export function getActiveOnlineZoneOrders(
+  orders: OnlineOrderDoc[],
+  options?: OnlineOrderStalenessOptions
+): OnlineOrderDoc[] {
   if (!Array.isArray(orders) || orders.length === 0) return [];
+  const excludeStale = Boolean(options?.excludeStale);
   return [...orders]
-    .filter((o) => o && isOnlineOrderInActiveZone(o))
+    .filter(
+      (o) =>
+        o &&
+        isOnlineOrderInActiveZone(o) &&
+        (!excludeStale || !isOnlineOrderStale(o, options))
+    )
     .sort((a, b) => {
       const ta = toDateSafe(a.createdAt)?.getTime() ?? 0;
       const tb = toDateSafe(b.createdAt)?.getTime() ?? 0;
@@ -1081,10 +1166,19 @@ export function getActiveOnlineZoneOrders(orders: OnlineOrderDoc[]): OnlineOrder
  * Returns active delivery orders ready for pickup or out for delivery,
  * synchronized across POS RIDER zone and the Rider App.
  */
-export function getActiveRiderZoneOrders(orders: OnlineOrderDoc[]): OnlineOrderDoc[] {
+export function getActiveRiderZoneOrders(
+  orders: OnlineOrderDoc[],
+  options?: OnlineOrderStalenessOptions
+): OnlineOrderDoc[] {
   if (!Array.isArray(orders) || orders.length === 0) return [];
+  const excludeStale = Boolean(options?.excludeStale);
   return [...orders]
-    .filter((o) => o && isOnlineOrderInRiderZone(o))
+    .filter(
+      (o) =>
+        o &&
+        isOnlineOrderInRiderZone(o) &&
+        (!excludeStale || !isOnlineOrderStale(o, options))
+    )
     .sort((a, b) => {
       const ta = toDateSafe(a.createdAt)?.getTime() ?? 0;
       const tb = toDateSafe(b.createdAt)?.getTime() ?? 0;

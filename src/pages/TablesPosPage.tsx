@@ -508,14 +508,22 @@ export const TablesPosPage: React.FC<Props> = ({
     : orderTables;
   const posCanvasSize = getDynamicCanvasSize(zoneTables, FLOOR_CANVAS_MIN_WIDTH, FLOOR_CANVAS_MIN_HEIGHT);
 
-  // Connected Online Orders & Rider Zones derived state
+  // Connected Online Orders & Rider Zones derived state (exclude stale prior-day leftovers)
   const activeOnlineZoneOrders = useMemo(
-    () => getActiveOnlineZoneOrders(onlineOrders),
-    [onlineOrders]
+    () =>
+      getActiveOnlineZoneOrders(onlineOrders, {
+        excludeStale: true,
+        dailyClosingTime: settings.dailyClosingTime,
+      }),
+    [onlineOrders, settings.dailyClosingTime]
   );
   const activeRiderZoneOrders = useMemo(
-    () => getActiveRiderZoneOrders(onlineOrders),
-    [onlineOrders]
+    () =>
+      getActiveRiderZoneOrders(onlineOrders, {
+        excludeStale: true,
+        dailyClosingTime: settings.dailyClosingTime,
+      }),
+    [onlineOrders, settings.dailyClosingTime]
   );
   const onlineOrderNumberingMap = useMemo(
     () => buildOnlineOrderNumberingMap(onlineOrders),

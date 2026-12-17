@@ -635,8 +635,12 @@ export default function App() {
     [onlineOrders]
   );
   const pendingOnlineOrders = useMemo(
-    () => getPendingOnlineOrders(onlineOrders),
-    [onlineOrders]
+    () =>
+      getPendingOnlineOrders(onlineOrders, {
+        excludeStale: true,
+        dailyClosingTime: settings?.dailyClosingTime,
+      }),
+    [onlineOrders, settings?.dailyClosingTime]
   );
 
   // Ring continuously without gaps while pending online orders await acceptance
