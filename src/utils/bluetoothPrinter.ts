@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { BillDoc, Language, OnlineOrderDoc, OrderItem, SettingsDoc } from '../types';
 import { formatMoney } from '../engine/calculations';
 import { OnlineOrderDisplayIds, toDateSafe } from '../engine/onlineOrdering';
@@ -22,6 +22,7 @@ export interface BluetoothPrinterConfig {
   paperWidth: ThermalPaperWidth;
   autoPrintOnAccept: boolean;
   cutPaperOnFinish: boolean;
+  showLogoOnReceipt?: boolean;
   printSpeedMode?: PrintSpeedMode;
   printFontSize?: PrintFontSize;
   bottomFeedLines?: PrintBottomFeedLines;
@@ -63,8 +64,10 @@ export interface BluetoothPrinterSnapshot {
 }
 
 export type ReceiptLine =
+  | { type: 'logo' }
   | { type: 'spacer'; height?: number }
   | { type: 'divider' }
+  | { type: 'item_divider' }
   | { type: 'title'; text: string }
   | { type: 'center'; text: string; bold?: boolean; small?: boolean }
   | { type: 'text'; text: string; bold?: boolean; small?: boolean }
@@ -183,11 +186,15 @@ interface NavigatorSerialLike {
 // =============================================================================
 
 export const BLUETOOTH_PRINTER_CONFIG_KEY = 'kinpos_bluetooth_printer_config_v1';
+export const RECEIPT_LOGO_STORAGE_KEY = 'kinpos_printer_receipt_logo_v1';
+export const DEFAULT_RECEIPT_LOGO_SRC = './assets/aistudio/Logo-Ex_a8e2a318.png';
+export const DEFAULT_RECEIPT_LOGO_FALLBACK_SRC = '/assets/aistudio/Logo-Ex_a8e2a318.png';
 
 export const DEFAULT_BLUETOOTH_PRINTER_CONFIG: BluetoothPrinterConfig = {
   paperWidth: '80mm',
   autoPrintOnAccept: true,
   cutPaperOnFinish: true,
+  showLogoOnReceipt: true,
   printSpeedMode: 'fast',
   printFontSize: 'large',
   bottomFeedLines: 2,
@@ -285,6 +292,8 @@ export function loadBluetoothPrinterConfig(): BluetoothPrinterConfig {
         typeof parsed.autoPrintOnAccept === 'boolean' ? parsed.autoPrintOnAccept : true,
       cutPaperOnFinish:
         typeof parsed.cutPaperOnFinish === 'boolean' ? parsed.cutPaperOnFinish : true,
+      showLogoOnReceipt:
+        typeof parsed.showLogoOnReceipt === 'boolean' ? parsed.showLogoOnReceipt : true,
       printSpeedMode: parsed.printSpeedMode === 'high_quality' ? 'high_quality' : 'fast',
       printFontSize:
         parsed.printFontSize === 'normal' || parsed.printFontSize === 'xlarge'
@@ -330,6 +339,129 @@ function persistBluetoothPrinterConfig(next: BluetoothPrinterConfig): void {
   } catch {
     // Ignore storage quota / privacy mode errors
   }
+}
+
+// =============================================================================
+// Receipt Header Logo Storage & Resolution Helpers
+// =============================================================================
+
+let receiptLogoRevision = 0;
+const settingsLogoCache = new Map<string, string | null>();
+
+export function getStoredReceiptLogoDataUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(RECEIPT_LOGO_STORAGE_KEY);
+    return val && val.trim().length > 0 ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveReceiptLogoDataUrl(dataUrl: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RECEIPT_LOGO_STORAGE_KEY, dataUrl);
+  } catch {
+    // Ignore storage quota errors
+  }
+  receiptLogoRevision++;
+  notifyListeners();
+}
+
+export function clearReceiptLogoDataUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(RECEIPT_LOGO_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  receiptLogoRevision++;
+  notifyListeners();
+}
+
+export async function resolveReceiptLogoUrl(settings?: SettingsDoc): Promise<string | null> {
+  if (currentState.config.showLogoOnReceipt === false) {
+    return null;
+  }
+  const stored = getStoredReceiptLogoDataUrl();
+  if (stored) return stored;
+
+  const logoId = settings?.logoImageId;
+  if (logoId && typeof window !== 'undefined') {
+    if (settingsLogoCache.has(logoId)) {
+      const cached = settingsLogoCache.get(logoId);
+      if (cached) return cached;
+    } else {
+      try {
+        const db = await import('../data/db');
+        const imgDoc = await db.getImageDoc(logoId);
+        const dataUrl = imgDoc?.dataUrl || null;
+        settingsLogoCache.set(logoId, dataUrl);
+        if (dataUrl) return dataUrl;
+      } catch {
+        settingsLogoCache.set(logoId, null);
+      }
+    }
+  }
+
+  return DEFAULT_RECEIPT_LOGO_SRC;
+}
+
+export function useThermalReceiptLogo(settings?: SettingsDoc): {
+  logoUrl: string | null;
+  hasCustomLogo: boolean;
+  showLogoOnReceipt: boolean;
+} {
+  const printer = useBluetoothPrinter();
+  const showLogo = printer.config.showLogoOnReceipt ?? true;
+  const customLogo = getStoredReceiptLogoDataUrl();
+  const revToken = receiptLogoRevision;
+  const logoId = settings?.logoImageId;
+
+  const [dbLogoUrl, setDbLogoUrl] = useState<string | null>(() =>
+    logoId ? settingsLogoCache.get(logoId) ?? null : null
+  );
+
+  useEffect(() => {
+    if (!showLogo || customLogo || !logoId) {
+      if (!logoId) setDbLogoUrl(null);
+      return;
+    }
+    if (settingsLogoCache.has(logoId)) {
+      setDbLogoUrl(settingsLogoCache.get(logoId) ?? null);
+      return;
+    }
+    let active = true;
+    import('../data/db')
+      .then((db) => db.getImageDoc(logoId))
+      .then((img) => {
+        const url = img?.dataUrl || null;
+        settingsLogoCache.set(logoId, url);
+        if (active) setDbLogoUrl(url);
+      })
+      .catch(() => {
+        settingsLogoCache.set(logoId, null);
+        if (active) setDbLogoUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showLogo, customLogo, logoId, revToken]);
+
+  if (!showLogo) {
+    return {
+      logoUrl: null,
+      hasCustomLogo: Boolean(customLogo),
+      showLogoOnReceipt: false,
+    };
+  }
+
+  return {
+    logoUrl: customLogo || dbLogoUrl || DEFAULT_RECEIPT_LOGO_SRC,
+    hasCustomLogo: Boolean(customLogo),
+    showLogoOnReceipt: true,
+  };
 }
 
 // =============================================================================
@@ -503,22 +635,8 @@ export function buildOnlineOrderReceiptLines(
       })
     : '-';
 
-  const lines: ReceiptLine[] = [
-    { type: 'title', text: settings.shopName || "Tony's Kit" },
-  ];
+  const lines: ReceiptLine[] = [{ type: 'logo' }];
 
-  if (settings.shopAddress) {
-    lines.push({ type: 'center', text: settings.shopAddress, small: true });
-  }
-  if (settings.shopPhone) {
-    lines.push({
-      type: 'center',
-      text: `${isTh ? 'โทร:' : 'Tel:'} ${settings.shopPhone}`,
-      small: true,
-    });
-  }
-
-  lines.push({ type: 'spacer', height: 4 });
   lines.push({
     type: 'center',
     bold: true,
@@ -612,7 +730,7 @@ export function buildOnlineOrderReceiptLines(
       lines.push({ type: 'subitem', text: `* ${item.notes}`, italic: true });
     }
     if (i < order.items.length - 1) {
-      lines.push({ type: 'spacer', height: 6 });
+      lines.push({ type: 'item_divider' });
     }
   }
 
@@ -656,7 +774,7 @@ export function buildPosBillReceiptLines(
   isCheckReceipt = false
 ): ReceiptLine[] {
   const isTh = lang === 'th';
-  const lines: ReceiptLine[] = [];
+  const lines: ReceiptLine[] = [{ type: 'logo' }];
 
   if (isCheckReceipt) {
     lines.push({
@@ -671,28 +789,6 @@ export function buildPosBillReceiptLines(
       bold: true,
       text: isTh ? '*** บิลนี้ถูกยกเลิก ***' : '*** VOIDED BILL ***',
     });
-  }
-
-  lines.push({ type: 'title', text: settings.shopName || "Tony's Kit" });
-  if (settings.shopAddress) {
-    lines.push({ type: 'center', text: settings.shopAddress, small: true });
-  }
-  if (settings.shopPhone) {
-    lines.push({
-      type: 'center',
-      text: `${isTh ? 'โทร:' : 'Tel:'} ${settings.shopPhone}`,
-      small: true,
-    });
-  }
-  if (settings.taxId) {
-    lines.push({
-      type: 'center',
-      text: `${isTh ? 'เลขประจำตัวผู้เสียภาษี:' : 'TAX ID:'} ${settings.taxId}`,
-      small: true,
-    });
-  }
-  if (settings.receiptHeader) {
-    lines.push({ type: 'center', text: settings.receiptHeader, small: true });
   }
 
   lines.push({ type: 'divider' });
@@ -752,7 +848,7 @@ export function buildPosBillReceiptLines(
       lines.push({ type: 'subitem', text: `* ${item.notes}`, italic: true });
     }
     if (i < bill.items.length - 1) {
-      lines.push({ type: 'spacer', height: 6 });
+      lines.push({ type: 'item_divider' });
     }
   }
 
@@ -815,7 +911,7 @@ export function buildPosBillReceiptLines(
 }
 
 export function buildBluetoothTestReceiptLines(
-  settings: SettingsDoc,
+  _settings: SettingsDoc,
   paperWidth: ThermalPaperWidth,
   lang: Language
 ): ReceiptLine[] {
@@ -834,7 +930,7 @@ export function buildBluetoothTestReceiptLines(
     minute: '2-digit',
   });
   return [
-    { type: 'title', text: settings.shopName || "Tony's Kit" },
+    { type: 'logo' },
     {
       type: 'center',
       bold: true,
@@ -1192,13 +1288,115 @@ export function getThermalBottomFeedEscLines(bottomFeedLines: PrintBottomFeedLin
   return Math.min(10, normalized + 2);
 }
 
+function loadImageElement(
+  primarySrc: string,
+  fallbackSrc?: string
+): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined') return Promise.resolve(null);
+  const tryLoad = (src: string) =>
+    new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      if (!src.startsWith('data:')) {
+        img.crossOrigin = 'anonymous';
+      }
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+
+  return tryLoad(primarySrc).then((loaded) => {
+    if (loaded) return loaded;
+    if (fallbackSrc && fallbackSrc !== primarySrc) {
+      return tryLoad(fallbackSrc);
+    }
+    return null;
+  });
+}
+
+function drawThermalLogoDithered(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  canvasWidth: number,
+  topY: number,
+  maxLogoWidth: number,
+  maxLogoHeight: number
+): number {
+  const naturalW = img.naturalWidth || img.width || maxLogoWidth;
+  const naturalH = img.naturalHeight || img.height || maxLogoHeight;
+  if (naturalW <= 0 || naturalH <= 0) return 0;
+
+  const fitRatio = Math.min(maxLogoWidth / naturalW, maxLogoHeight / naturalH, 1.5);
+  const targetW = Math.max(24, Math.round(naturalW * fitRatio));
+  const targetH = Math.max(24, Math.round(naturalH * fitRatio));
+
+  const off = document.createElement('canvas');
+  off.width = targetW;
+  off.height = targetH;
+  const offCtx = off.getContext('2d');
+  if (!offCtx) return 0;
+
+  // Fill white behind transparent PNG logos before JPEG/1-bit dithering
+  offCtx.fillStyle = '#FFFFFF';
+  offCtx.fillRect(0, 0, targetW, targetH);
+  offCtx.imageSmoothingEnabled = true;
+  offCtx.imageSmoothingQuality = 'high';
+  offCtx.drawImage(img, 0, 0, targetW, targetH);
+
+  const imgData = offCtx.getImageData(0, 0, targetW, targetH);
+  const pixels = imgData.data;
+  const lumBuf = new Float32Array(targetW * targetH);
+
+  for (let i = 0; i < targetW * targetH; i++) {
+    const p = i * 4;
+    const alpha = (pixels[p + 3] ?? 255) / 255;
+    const r = pixels[p] ?? 255;
+    const g = pixels[p + 1] ?? 255;
+    const b = pixels[p + 2] ?? 255;
+    lumBuf[i] = (0.299 * r + 0.587 * g + 0.114 * b) * alpha + 255 * (1 - alpha);
+  }
+
+  // Floyd-Steinberg 1-bit error diffusion with clean highlight/shadow snapping
+  for (let y = 0; y < targetH; y++) {
+    for (let x = 0; x < targetW; x++) {
+      const idx = y * targetW + x;
+      const oldVal = lumBuf[idx];
+      let newVal: number;
+      if (oldVal >= 238) {
+        newVal = 255;
+      } else if (oldVal <= 45) {
+        newVal = 0;
+      } else {
+        newVal = oldVal < 140 ? 0 : 255;
+        const err = oldVal - newVal;
+        if (x + 1 < targetW) lumBuf[idx + 1] += (err * 7) / 16;
+        if (y + 1 < targetH) {
+          if (x - 1 >= 0) lumBuf[idx + targetW - 1] += (err * 3) / 16;
+          lumBuf[idx + targetW] += (err * 5) / 16;
+          if (x + 1 < targetW) lumBuf[idx + targetW + 1] += (err * 1) / 16;
+        }
+      }
+
+      const p = idx * 4;
+      pixels[p] = newVal;
+      pixels[p + 1] = newVal;
+      pixels[p + 2] = newVal;
+      pixels[p + 3] = 255;
+    }
+  }
+
+  const drawX = Math.max(0, Math.round((canvasWidth - targetW) / 2));
+  ctx.putImageData(imgData, drawX, topY);
+  return targetH;
+}
+
 export function renderReceiptLinesToEscPos(
   lines: ReceiptLine[],
   paperWidth: ThermalPaperWidth,
   cutPaper: boolean,
   speedMode: PrintSpeedMode = currentState.config.printSpeedMode ?? 'fast',
   fontSize: PrintFontSize = currentState.config.printFontSize ?? 'large',
-  bottomFeedLines: PrintBottomFeedLines = currentState.config.bottomFeedLines ?? 2
+  bottomFeedLines: PrintBottomFeedLines = currentState.config.bottomFeedLines ?? 2,
+  preloadedLogoImg: HTMLImageElement | null = null
 ): Uint8Array {
   if (typeof document === 'undefined') {
     throw new Error('Canvas rendering requires a browser document');
@@ -1236,21 +1434,42 @@ export function renderReceiptLinesToEscPos(
     `${italic ? 'italic ' : ''}400 ${px}px ${fontFamily}`;
 
   for (const line of lines) {
+    if (line.type === 'logo') {
+      if (preloadedLogoImg) {
+        const maxLogoW = paperWidth === '58mm' ? 210 : 280;
+        const maxLogoH = paperWidth === '58mm' ? 110 : 140;
+        const natW = preloadedLogoImg.naturalWidth || preloadedLogoImg.width || maxLogoW;
+        const natH = preloadedLogoImg.naturalHeight || preloadedLogoImg.height || maxLogoH;
+        const fitRatio = Math.min(maxLogoW / natW, maxLogoH / natH, 1.5);
+        const estH = Math.max(24, Math.round(natH * fitRatio));
+        const logoTop = cursorY;
+        ops.push({
+          y: logoTop,
+          draw: (ctx) => {
+            drawThermalLogoDithered(ctx, preloadedLogoImg, width, logoTop, maxLogoW, maxLogoH);
+          },
+        });
+        cursorY += estH + Math.round(10 * scale);
+      }
+      continue;
+    }
+
     if (line.type === 'spacer') {
       const rawH = line.height ?? 10;
       cursorY += Math.round((isFast ? Math.max(8, Math.round(rawH * 0.9)) : Math.max(10, rawH)) * scale);
       continue;
     }
 
-    if (line.type === 'divider') {
-      const divH = isFast ? 26 : 30;
+    if (line.type === 'divider' || line.type === 'item_divider') {
+      const isItemDivider = line.type === 'item_divider';
+      const divH = isItemDivider ? (isFast ? 20 : 22) : isFast ? 26 : 30;
       const y = cursorY + Math.round((divH / 2) * scale);
       ops.push({
         y,
         draw: (ctx) => {
           ctx.save();
           ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 2;
+          ctx.lineWidth = isItemDivider ? 1.5 : 2;
           ctx.setLineDash([]);
           ctx.beginPath();
           ctx.moveTo(padX, y);
@@ -2314,16 +2533,29 @@ async function sendBytesQueued(payload: Uint8Array): Promise<void> {
 
 export async function printReceiptLinesBluetooth(
   lines: ReceiptLine[],
-  overridePaperWidth?: ThermalPaperWidth
+  overridePaperWidth?: ThermalPaperWidth,
+  settings?: SettingsDoc
 ): Promise<void> {
   const width = overridePaperWidth ?? currentState.config.paperWidth;
+  let preloadedLogoImg: HTMLImageElement | null = null;
+  if ((currentState.config.showLogoOnReceipt ?? true) && lines.some((l) => l.type === 'logo')) {
+    try {
+      const logoUrl = await resolveReceiptLogoUrl(settings);
+      if (logoUrl) {
+        preloadedLogoImg = await loadImageElement(logoUrl, DEFAULT_RECEIPT_LOGO_FALLBACK_SRC);
+      }
+    } catch {
+      preloadedLogoImg = null;
+    }
+  }
   const escPosBytes = renderReceiptLinesToEscPos(
     lines,
     width,
     currentState.config.cutPaperOnFinish,
     currentState.config.printSpeedMode ?? 'fast',
     currentState.config.printFontSize ?? 'large',
-    currentState.config.bottomFeedLines ?? 2
+    currentState.config.bottomFeedLines ?? 2,
+    preloadedLogoImg
   );
   await sendBytesQueued(escPosBytes);
 }
@@ -2336,7 +2568,7 @@ export async function printOnlineOrderBluetooth(
   overridePaperWidth?: ThermalPaperWidth
 ): Promise<void> {
   const lines = buildOnlineOrderReceiptLines(order, displayIds, settings, lang);
-  await printReceiptLinesBluetooth(lines, overridePaperWidth);
+  await printReceiptLinesBluetooth(lines, overridePaperWidth, settings);
 }
 
 export async function printPosBillBluetooth(
@@ -2347,7 +2579,7 @@ export async function printPosBillBluetooth(
   overridePaperWidth?: ThermalPaperWidth
 ): Promise<void> {
   const lines = buildPosBillReceiptLines(bill, settings, lang, isCheckReceipt);
-  await printReceiptLinesBluetooth(lines, overridePaperWidth);
+  await printReceiptLinesBluetooth(lines, overridePaperWidth, settings);
 }
 
 export async function printBluetoothTestSlip(
@@ -2357,5 +2589,5 @@ export async function printBluetoothTestSlip(
 ): Promise<void> {
   const width = overridePaperWidth ?? currentState.config.paperWidth;
   const lines = buildBluetoothTestReceiptLines(settings, width, lang);
-  await printReceiptLinesBluetooth(lines, width);
+  await printReceiptLinesBluetooth(lines, width, settings);
 }

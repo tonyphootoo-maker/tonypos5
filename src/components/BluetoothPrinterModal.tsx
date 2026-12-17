@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bluetooth,
@@ -6,11 +6,14 @@ import {
   BluetoothOff,
   Cable,
   CheckCircle2,
+  Image as ImageIcon,
   Loader2,
   Printer,
+  RotateCcw,
   Scissors,
   SlidersHorizontal,
   Type,
+  Upload,
   Usb,
   X,
   Zap,
@@ -18,18 +21,23 @@ import {
 } from 'lucide-react';
 import { Language, SettingsDoc } from '../types';
 import {
+  clearReceiptLogoDataUrl,
   connectBluetoothPrinter,
   connectSerialPrinter,
   connectUsbPrinter,
+  DEFAULT_RECEIPT_LOGO_FALLBACK_SRC,
   disconnectBluetoothPrinter,
   printBluetoothTestSlip,
   PrintBottomFeedLines,
   PrinterConnectionTransport,
   PrintFontSize,
+  saveReceiptLogoDataUrl,
   ThermalPaperWidth,
   updateBluetoothPrinterConfig,
   useBluetoothPrinter,
+  useThermalReceiptLogo,
 } from '../utils/bluetoothPrinter';
+import { compressImage } from '../utils/imageCompressor';
 
 interface Props {
   isOpen: boolean;
@@ -47,11 +55,14 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   lang,
 }) => {
   const printer = useBluetoothPrinter();
+  const { logoUrl, hasCustomLogo, showLogoOnReceipt } = useThermalReceiptLogo(settings);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedTab, setSelectedTab] = useState<PrinterConnectionTransport>(
     printer.transport || printer.config.preferredTransport || 'usb'
   );
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [isTestingPrint, setIsTestingPrint] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const isTh = lang === 'th';
 
   useEffect(() => {
@@ -159,6 +170,47 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
     } finally {
       setIsTestingPrint(false);
     }
+  };
+
+  const handleUploadReceiptLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setActionMsg(null);
+    setIsUploadingLogo(true);
+    try {
+      const { dataUrl } = await compressImage(file);
+      saveReceiptLogoDataUrl(dataUrl);
+      if (printer.config.showLogoOnReceipt === false) {
+        updateBluetoothPrinterConfig({ showLogoOnReceipt: true });
+      }
+      setActionMsg({
+        type: 'ok',
+        text: isTh
+          ? 'บันทึกรูปโลโก้หัวบิลเรียบร้อยแล้ว พร้อมพิมพ์ด้านบนสุดของใบเสร็จ'
+          : 'Receipt header logo uploaded and ready for printing.',
+      });
+    } catch (err) {
+      setActionMsg({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : isTh
+            ? 'ไม่สามารถโหลดรูปโลโก้ได้'
+            : 'Failed to load logo image',
+      });
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
+
+  const handleClearReceiptLogo = () => {
+    clearReceiptLogoDataUrl();
+    setActionMsg({
+      type: 'ok',
+      text: isTh ? 'รีเซ็ตโลโก้หัวบิลเป็นค่าเริ่มต้นแล้ว' : 'Reset receipt header logo to default.',
+    });
   };
 
   const isCurrentTabSupported =
@@ -671,6 +723,100 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                   </div>
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Receipt Header Logo Upload & Toggle */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-orange-600" />
+                <span>
+                  {isTh ? 'โลโก้หัวบิล (พิมพ์ด้านบนสุดของใบเสร็จ)' : 'Receipt Header Logo'}
+                </span>
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showLogoOnReceipt}
+                  onChange={(e) =>
+                    updateBluetoothPrinterConfig({ showLogoOnReceipt: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-orange-600 cursor-pointer"
+                />
+                <span>{isTh ? 'แสดงโลโก้หัวบิล' : 'Show logo'}</span>
+              </label>
+            </div>
+
+            <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50 flex items-center gap-3">
+              <div className="w-16 h-16 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shrink-0 p-1">
+                {showLogoOnReceipt && logoUrl ? (
+                  <img
+                    src={logoUrl}
+                    alt="Receipt Logo"
+                    onError={(ev) => {
+                      const img = ev.currentTarget;
+                      if (!img.dataset.fallback) {
+                        img.dataset.fallback = '1';
+                        img.src = DEFAULT_RECEIPT_LOGO_FALLBACK_SRC;
+                      }
+                    }}
+                    className="max-w-full max-h-full object-contain"
+                  />
+                ) : (
+                  <ImageIcon className="w-6 h-6 text-slate-300" />
+                )}
+              </div>
+
+              <div className="flex-1 min-w-0 space-y-2">
+                <div className="text-[11px] text-slate-600 leading-snug">
+                  {!showLogoOnReceipt
+                    ? isTh
+                      ? 'ปิดการแสดงโลโก้หัวบิลไว้ชั่วคราว'
+                      : 'Receipt logo header is turned off'
+                    : hasCustomLogo
+                    ? isTh
+                      ? 'กำลังใช้รูปโลโก้ที่อัปโหลดสำหรับหัวบิล'
+                      : 'Using custom uploaded receipt header logo'
+                    : isTh
+                    ? 'กำลังใช้โลโก้ร้านเริ่มต้น (กดปุ่มด้านล่างเพื่อโหลดรูปใหม่)'
+                    : 'Using default store logo (upload a custom image below)'}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadReceiptLogo}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isUploadingLogo}
+                    onClick={() => logoInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
+                  >
+                    {isUploadingLogo ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isTh ? 'โหลดรูปโลโก้หัวบิล' : 'Upload Logo'}</span>
+                  </button>
+
+                  {hasCustomLogo && (
+                    <button
+                      type="button"
+                      onClick={handleClearReceiptLogo}
+                      className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{isTh ? 'ใช้ค่าเริ่มต้น' : 'Reset'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 

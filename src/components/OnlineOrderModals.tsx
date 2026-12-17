@@ -27,10 +27,12 @@ import {
   toDateSafe,
 } from '../engine/onlineOrdering';
 import {
+  DEFAULT_RECEIPT_LOGO_FALLBACK_SRC,
   hasPairedBluetoothPrinter,
   printOnlineOrderBluetooth,
   updateBluetoothPrinterConfig,
   useBluetoothPrinter,
+  useThermalReceiptLogo,
 } from '../utils/bluetoothPrinter';
 import { BluetoothPrinterModal } from './BluetoothPrinterModal';
 
@@ -421,6 +423,7 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
   onClose,
 }) => {
   const printer = useBluetoothPrinter();
+  const { logoUrl, showLogoOnReceipt } = useThermalReceiptLogo(settings);
   const paperWidth = printer.config.paperWidth;
   const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
   const [isPrintingBt, setIsPrintingBt] = useState(false);
@@ -532,12 +535,21 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
       }`}
     >
       <div className="text-center pb-3 border-b border-dashed border-neutral-400">
-        <h2 className="text-sm font-bold">{settings.shopName}</h2>
-        {settings.shopAddress && <p className="text-[10px]">{settings.shopAddress}</p>}
-        {settings.shopPhone && (
-          <p className="text-[10px]">
-            {isTh ? 'โทร:' : 'Tel:'} {settings.shopPhone}
-          </p>
+        {showLogoOnReceipt && logoUrl && (
+          <div className="flex justify-center mb-1.5">
+            <img
+              src={logoUrl}
+              alt={settings.shopName || 'Store Logo'}
+              onError={(ev) => {
+                const img = ev.currentTarget;
+                if (!img.dataset.fallback) {
+                  img.dataset.fallback = '1';
+                  img.src = DEFAULT_RECEIPT_LOGO_FALLBACK_SRC;
+                }
+              }}
+              className="max-h-16 max-w-[160px] object-contain"
+            />
+          </div>
         )}
         <p className="text-[10px] font-bold mt-1">
           {order.orderMode === 'delivery'
@@ -601,9 +613,12 @@ export const OnlineOrderReceiptModal: React.FC<ReceiptModalProps> = ({
         </div>
       </div>
 
-      <div className="py-2.5 border-b border-dashed border-neutral-400 space-y-1.5 text-[11px]">
+      <div className="py-2.5 border-b border-dashed border-neutral-400 space-y-2 text-[11px]">
         {order.items.map((item, idx) => (
-          <div key={idx}>
+          <div
+            key={idx}
+            className={idx < order.items.length - 1 ? 'pb-2 border-b border-neutral-300' : ''}
+          >
             <div className="flex justify-between font-medium">
               <span className="pr-2">
                 {item.quantity}x {item.dishName}

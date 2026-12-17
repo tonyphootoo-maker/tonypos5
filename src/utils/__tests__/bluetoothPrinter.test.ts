@@ -175,6 +175,22 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(flatText).toContain('* เผ็ดน้อย');
     expect(flatText).toContain('฿175.00');
 
+    expect(onlineLines[0]).toEqual({ type: 'logo' });
+    expect(flatText).not.toContain("Tony's Kit");
+    expect(flatText).not.toContain('123 Sukhumvit Rd');
+    expect(flatText).not.toContain('081-234-5678');
+
+    const multiOrderLines = buildOnlineOrderReceiptLines(
+      {
+        ...order,
+        items: [order.items[0], { ...order.items[0], dishId: 'd2', dishName: 'ข้าวไข่เจียว' }],
+      },
+      undefined,
+      SAMPLE_SETTINGS,
+      'th'
+    );
+    expect(multiOrderLines.some((l) => l.type === 'item_divider')).toBe(true);
+
     const bill: BillDoc = {
       id: 'b1',
       billNumber: 'INV-0012',
@@ -197,32 +213,54 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
           options: [],
           hasRecipe: true,
         },
+        {
+          dishId: 'd3',
+          dishName: 'ต้มยำกุ้ง',
+          variantId: 'v3',
+          variantName: 'Standard',
+          quantity: 1,
+          unitPrice: 150,
+          dishCostSnapshot: 55,
+          optionsCostSnapshot: 0,
+          totalUnitCostSnapshot: 55,
+          options: [],
+          hasRecipe: true,
+        },
       ],
-      subtotal: 120,
+      subtotal: 270,
       discountAmount: 0,
       vatRate: 7,
       vatAmount: 0,
       serviceChargeRate: 0,
       serviceChargeAmount: 0,
-      grandTotal: 120,
-      netSales: 120,
-      totalFoodCost: 40,
+      grandTotal: 270,
+      netSales: 270,
+      totalFoodCost: 95,
       packagingCost: 0,
       platformFee: 0,
-      payments: [{ method: 'cash', amount: 120 }],
+      payments: [{ method: 'cash', amount: 270 }],
       status: 'paid',
       version: 1,
       createdAt: '2026-12-15T07:05:00.000Z',
       updatedAt: '2026-12-15T07:05:00.000Z',
     };
 
-    const billText = buildPosBillReceiptLines(bill, SAMPLE_SETTINGS, 'th', false)
+    const billLines = buildPosBillReceiptLines(bill, SAMPLE_SETTINGS, 'th', false);
+    const billText = billLines
       .map((l) => (l.type === 'kv' ? `${l.left} ${l.right}` : 'text' in l ? l.text : ''))
       .join('\n');
+    expect(billLines[0]).toEqual({ type: 'logo' });
+    expect(billLines.some((l) => l.type === 'item_divider')).toBe(true);
     expect(billText).toContain('INV-0012');
     expect(billText).toContain('1x ข้าวผัดปู');
+    expect(billText).toContain('1x ต้มยำกุ้ง');
+    expect(billText).not.toContain("Tony's Kit");
+    expect(billText).not.toContain('123 Sukhumvit Rd');
+    expect(billText).not.toContain('0105559999999');
+    expect(billText).not.toContain('ยินดีต้อนรับ');
 
     const test58 = buildBluetoothTestReceiptLines(SAMPLE_SETTINGS, '58mm', 'th');
+    expect(test58[0]).toEqual({ type: 'logo' });
     expect(JSON.stringify(test58)).toContain('58mm');
     expect(JSON.stringify(test58)).toContain('384px');
     const test80 = buildBluetoothTestReceiptLines(SAMPLE_SETTINGS, '80mm', 'th');
@@ -424,17 +462,30 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(printerModalSource).toContain('1 บรรทัด');
     expect(printerModalSource).toContain('3 บรรทัด');
     expect(printerModalSource).toContain('USB (A-B)');
+    expect(printerModalSource).toContain('saveReceiptLogoDataUrl');
+    expect(printerModalSource).toContain('clearReceiptLogoDataUrl');
+    expect(printerModalSource).toContain('showLogoOnReceipt');
+    expect(printerModalSource).toContain('useThermalReceiptLogo');
     expect(appSource).toContain('<BluetoothPrinterModal');
     expect(appSource).toContain('hasPairedBluetoothPrinter');
     expect(appSource).toContain('printOnlineOrderBluetooth');
     expect(modalsSource).toContain('hasPairedBluetoothPrinter');
     expect(modalsSource).toContain('printOnlineOrderBluetooth');
     expect(modalsSource).toContain('data-paper-width={paperWidth}');
+    expect(modalsSource).toContain('useThermalReceiptLogo');
     // OnlineOrderReceiptModal autoPrint must never auto-pop Windows print dialog
     expect(modalsSource).not.toContain('window.setTimeout(() => {\n      try {\n        window.print()');
     expect(receiptSource).toContain('hasPairedBluetoothPrinter');
     expect(receiptSource).toContain('printPosBillBluetooth');
     expect(receiptSource).toContain('data-paper-width={paperWidth}');
+    expect(receiptSource).toContain('useThermalReceiptLogo');
+    expect(receiptSource).toContain('border-b border-neutral-300');
+    expect(receiptSource).not.toContain('t.pos.receipt80mm');
+    expect(receiptSource).not.toContain('t.pos.receipt58mm');
+    expect(receiptSource).not.toContain('ตั้งค่าเครื่องพิมพ์');
+    expect(receiptSource).not.toContain('settings.shopAddress');
+    expect(receiptSource).not.toContain('settings.taxId');
+    expect(receiptSource).not.toContain('settings.receiptHeader');
     expect(deliveryModalSource).toContain('hasPairedBluetoothPrinter');
     expect(deliveryModalSource).toContain('printReceiptLinesBluetooth');
     expect(deliveryModalSource).toContain('data-paper-width={paperWidth}');

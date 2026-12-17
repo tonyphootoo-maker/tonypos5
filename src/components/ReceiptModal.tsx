@@ -7,7 +7,6 @@ import {
   Printer,
   X,
   FileText,
-  Bluetooth,
   BluetoothConnected,
   Loader2,
   CheckCircle2,
@@ -16,12 +15,12 @@ import {
 } from 'lucide-react';
 import { LanguageToggle } from './LanguageToggle';
 import {
+  DEFAULT_RECEIPT_LOGO_FALLBACK_SRC,
   hasPairedBluetoothPrinter,
   printPosBillBluetooth,
-  updateBluetoothPrinterConfig,
   useBluetoothPrinter,
+  useThermalReceiptLogo,
 } from '../utils/bluetoothPrinter';
-import { BluetoothPrinterModal } from './BluetoothPrinterModal';
 
 interface Props {
   bill: BillDoc;
@@ -39,12 +38,12 @@ export const ReceiptModal: React.FC<Props> = ({
   isCheckReceipt = false,
 }) => {
   const printer = useBluetoothPrinter();
+  const { logoUrl, showLogoOnReceipt } = useThermalReceiptLogo(settings);
   const paperWidth = printer.config.paperWidth;
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
   const t = translations[lang];
   const isTh = lang === 'th';
-  const [isBluetoothModalOpen, setIsBluetoothModalOpen] = useState(false);
   const [isPrintingBt, setIsPrintingBt] = useState(false);
   const [btFeedback, setBtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -109,120 +108,6 @@ export const ReceiptModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Paper Format Selector & Print Actions */}
-        <div className="p-3 bg-neutral-100 border-b border-neutral-200 space-y-2 shrink-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-neutral-300">
-              <button
-                type="button"
-                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '80mm' })}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  paperWidth === '80mm'
-                    ? 'bg-orange-500 text-white shadow-xs'
-                    : 'text-neutral-600 hover:text-neutral-900'
-                }`}
-              >
-                {t.pos.receipt80mm}
-              </button>
-              <button
-                type="button"
-                onClick={() => updateBluetoothPrinterConfig({ paperWidth: '58mm' })}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  paperWidth === '58mm'
-                    ? 'bg-orange-500 text-white shadow-xs'
-                    : 'text-neutral-600 hover:text-neutral-900'
-                }`}
-              >
-                {t.pos.receipt58mm}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {hasBtPrinter ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={isPrintingBt || printer.status === 'printing'}
-                    onClick={handlePrint}
-                    className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105 disabled:opacity-60"
-                  >
-                    {isPrintingBt || printer.status === 'printing' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : isUsbTransport ? (
-                      <Usb className="w-4 h-4" />
-                    ) : (
-                      <BluetoothConnected className="w-4 h-4" />
-                    )}
-                    <span>
-                      {isTh ? `พิมพ์ผ่าน ${transportText} (${paperWidth})` : `Print ${transportText} (${paperWidth})`}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    title={isTh ? 'พิมพ์ผ่านระบบ (Windows)' : 'System Print'}
-                    className="px-2.5 py-2 bg-white hover:bg-neutral-50 border border-neutral-300 text-neutral-600 rounded-xl font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>{isTh ? 'ระบบ/Windows' : 'System'}</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setIsBluetoothModalOpen(true)}
-                    className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Usb className="w-4 h-4" />
-                    <span>{isTh ? 'เชื่อมต่อ USB / Bluetooth' : 'USB / BT'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrint}
-                    className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md shadow-orange-500/20 active:scale-95 cursor-pointer hover:brightness-105"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>{t.common.print}</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {hasBtPrinter && (
-            <div className="flex items-center justify-between text-[11px] text-neutral-600 px-0.5">
-              <span className="font-semibold text-emerald-700 truncate">
-                ✓ {printer.deviceName || printer.config.lastDeviceName || `${transportText} Printer`} ({paperWidth})
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsBluetoothModalOpen(true)}
-                className="text-sky-700 font-bold hover:underline cursor-pointer shrink-0"
-              >
-                {isTh ? 'ตั้งค่าเครื่องพิมพ์' : 'Printer Settings'}
-              </button>
-            </div>
-          )}
-
-          {btFeedback && (
-            <div
-              className={`p-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
-                btFeedback.type === 'ok'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-800'
-              }`}
-            >
-              {btFeedback.type === 'ok' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              )}
-              <span>{btFeedback.text}</span>
-            </div>
-          )}
-        </div>
-
         {/* Thermal Receipt Preview Area */}
         <div className="modal-body bg-neutral-200/70 flex justify-center">
           <div
@@ -232,34 +117,37 @@ export const ReceiptModal: React.FC<Props> = ({
               paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
             }`}
           >
-            {/* Header info */}
-            <div className="text-center pb-3 border-b border-dashed border-neutral-400">
-              {isCheckReceipt && (
-                <div className="text-[11px] font-bold text-orange-600 border border-orange-400 rounded-md py-0.5 mb-1.5 uppercase">
-                  {lang === 'th' ? '*** ใบตรวจสอบยอด ***' : '*** CHECK RECEIPT ***'}
-                </div>
-              )}
-              {bill.status === 'voided' && (
-                <div className="text-[11px] font-bold text-rose-600 border border-rose-400 rounded-md py-0.5 mb-1.5 uppercase">
-                  {lang === 'th' ? '*** บิลนี้ถูกยกเลิก ***' : '*** VOIDED BILL ***'}
-                </div>
-              )}
-              <h2 className="text-sm font-bold tracking-tight">{settings.shopName}</h2>
-              {settings.shopAddress && <p className="text-[10px] text-neutral-600">{settings.shopAddress}</p>}
-              {settings.shopPhone && (
-                <p className="text-[10px] text-neutral-600">
-                  {lang === 'th' ? 'โทร:' : 'Tel:'} {settings.shopPhone}
-                </p>
-              )}
-              {settings.taxId && (
-                <p className="text-[10px] text-neutral-600">
-                  {lang === 'th' ? 'เลขประจำตัวผู้เสียภาษี:' : 'TAX ID:'} {settings.taxId}
-                </p>
-              )}
-              {settings.receiptHeader && (
-                <p className="text-[10px] text-neutral-700 italic mt-1">{settings.receiptHeader}</p>
-              )}
-            </div>
+            {/* Header Logo & Receipt Status Badges */}
+            {((showLogoOnReceipt && logoUrl) || isCheckReceipt || bill.status === 'voided') && (
+              <div className="text-center pb-3 border-b border-dashed border-neutral-400">
+                {showLogoOnReceipt && logoUrl && (
+                  <div className="flex justify-center mb-1.5">
+                    <img
+                      src={logoUrl}
+                      alt={settings.shopName || 'Store Logo'}
+                      onError={(ev) => {
+                        const img = ev.currentTarget;
+                        if (!img.dataset.fallback) {
+                          img.dataset.fallback = '1';
+                          img.src = DEFAULT_RECEIPT_LOGO_FALLBACK_SRC;
+                        }
+                      }}
+                      className="max-h-20 max-w-[180px] object-contain"
+                    />
+                  </div>
+                )}
+                {isCheckReceipt && (
+                  <div className="text-[11px] font-bold text-orange-600 border border-orange-400 rounded-md py-0.5 mt-1 uppercase">
+                    {lang === 'th' ? '*** ใบตรวจสอบยอด ***' : '*** CHECK RECEIPT ***'}
+                  </div>
+                )}
+                {bill.status === 'voided' && (
+                  <div className="text-[11px] font-bold text-rose-600 border border-rose-400 rounded-md py-0.5 mt-1 uppercase">
+                    {lang === 'th' ? '*** บิลนี้ถูกยกเลิก ***' : '*** VOIDED BILL ***'}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Bill Meta */}
             <div className="py-2.5 border-b border-dashed border-neutral-400 text-[11px] space-y-0.5">
@@ -305,8 +193,14 @@ export const ReceiptModal: React.FC<Props> = ({
             <div className="py-2.5 border-b border-dashed border-neutral-400 space-y-2">
               {bill.items.map((item, idx) => {
                 const itemTotal = item.unitPrice * item.quantity;
+                const isLastItem = idx === bill.items.length - 1;
                 return (
-                  <div key={idx} className="text-[11px]">
+                  <div
+                    key={idx}
+                    className={`text-[11px] ${
+                      !isLastItem ? 'pb-2 border-b border-neutral-300' : ''
+                    }`}
+                  >
                     <div className="flex justify-between items-start font-medium">
                       <span className="flex-1 pr-2">
                         {item.dishName}
@@ -472,23 +366,55 @@ export const ReceiptModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Modal Bottom Close */}
-        <div className="modal-footer bg-white border-t border-neutral-200 flex justify-end">
+        {btFeedback && (
+          <div className="px-4 py-2 bg-neutral-50 border-t border-neutral-200 shrink-0">
+            <div
+              className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                btFeedback.type === 'ok'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {btFeedback.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{btFeedback.text}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Bottom Print & Close */}
+        <div className="modal-footer bg-white border-t border-neutral-200 flex items-center gap-3 p-3.5">
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-neutral-200 hover:bg-neutral-300 text-neutral-800 rounded-xl text-xs font-bold cursor-pointer transition-colors"
+            className="px-5 py-3.5 bg-neutral-200 hover:bg-neutral-300 text-neutral-800 rounded-xl text-sm font-bold cursor-pointer transition-colors shrink-0"
           >
             {t.common.close}
           </button>
+          <button
+            type="button"
+            disabled={isPrintingBt || printer.status === 'printing'}
+            onClick={handlePrint}
+            className="flex-1 py-3.5 px-6 bg-gradient-to-r from-orange-500 to-red-500 hover:brightness-105 text-white rounded-xl font-black text-base flex items-center justify-center gap-2.5 shadow-lg shadow-orange-500/25 active:scale-[0.98] cursor-pointer disabled:opacity-60 transition-all"
+          >
+            {isPrintingBt || printer.status === 'printing' ? (
+              <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+            ) : hasBtPrinter ? (
+              isUsbTransport ? (
+                <Usb className="w-5 h-5 shrink-0" />
+              ) : (
+                <BluetoothConnected className="w-5 h-5 shrink-0" />
+              )
+            ) : (
+              <Printer className="w-5 h-5 shrink-0" />
+            )}
+            <span>{t.common.print}</span>
+          </button>
         </div>
       </div>
-
-      <BluetoothPrinterModal
-        isOpen={isBluetoothModalOpen}
-        onClose={() => setIsBluetoothModalOpen(false)}
-        settings={settings}
-        lang={lang}
-      />
     </div>
   );
 };
