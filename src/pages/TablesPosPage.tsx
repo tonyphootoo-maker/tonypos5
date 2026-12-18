@@ -522,10 +522,10 @@ export const TablesPosPage: React.FC<Props> = ({
   const [floorScale, setFloorScale] = useState<number>(1);
 
   const orderTables = tables.filter((t) => t.itemKind !== 'chair');
-  const zoneTables = activeZoneId
-    ? orderTables.filter((t) => t.zoneId === activeZoneId)
-    : orderTables;
-  const posCanvasSize = getDynamicCanvasSize(zoneTables, FLOOR_CANVAS_MIN_WIDTH, FLOOR_CANVAS_MIN_HEIGHT);
+  const zoneFloorItems = activeZoneId
+    ? tables.filter((t) => t.zoneId === activeZoneId)
+    : tables;
+  const posCanvasSize = getDynamicCanvasSize(zoneFloorItems, FLOOR_CANVAS_MIN_WIDTH, FLOOR_CANVAS_MIN_HEIGHT);
 
   // Connected Online Orders & Rider Zones derived state (exclude stale prior-day leftovers)
   const activeOnlineZoneOrders = useMemo(
@@ -3794,7 +3794,25 @@ export const TablesPosPage: React.FC<Props> = ({
                   }}
                   className="kin-3d-floorplan relative overflow-hidden cursor-default rounded-2xl border border-slate-200/90"
                 >
-                  {zoneTables.map((tbl) => {
+                  {zoneFloorItems.map((tbl) => {
+                    const isChair = tbl.itemKind === 'chair';
+                    if (isChair) {
+                      return (
+                        <div
+                          key={tbl.id}
+                          data-pos-chair-id={tbl.id}
+                          style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: 'none' }}
+                          className="absolute pointer-events-none select-none z-[5]"
+                        >
+                          <TableVisual
+                            table={tbl}
+                            isSelected={false}
+                            isOccupied={false}
+                          />
+                        </div>
+                      );
+                    }
+
                     const isOccupied = isTableEffectivelyOccupied(tbl);
                     const hasDraftItems = activeBill?.tableId === tbl.id && cartItems.length > 0;
                     const isSelected = hasDraftItems || (isOccupied && activeBill?.tableId === tbl.id);

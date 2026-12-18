@@ -547,6 +547,8 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(onlineMgrSource).toContain('<BluetoothPrinterModal');
     expect(posSource).toContain('hasPairedBluetoothPrinter');
     expect(posSource).toContain('printOnlineOrderBluetooth');
+    expect(posSource).toContain('zoneFloorItems');
+    expect(posSource).toContain('data-pos-chair-id');
     expect(settingsSource).toContain('<BluetoothPrinterModal');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="58mm"]');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="80mm"]');
