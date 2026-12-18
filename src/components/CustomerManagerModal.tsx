@@ -1,7 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import { CustomerDoc, Language } from '../types';
-import { saveDocument, deleteDocument } from '../data/db';
+import { saveDocumentAuto, deleteDocument } from '../data/db';
 import { extractHouseNumber, searchCustomers } from '../engine/customers';
+import {
+  combineCustomerAddress,
+  findDuplicateCustomersByHouseNumber,
+  splitCustomerAddress,
+} from '../engine/deliveryAddressPrint';
 import {
   X,
   Search,
@@ -14,6 +19,7 @@ import {
   Trash2,
   Check,
   AlertCircle,
+  AlertTriangle,
   FileText,
 } from 'lucide-react';
 
@@ -42,23 +48,34 @@ export const CustomerManagerModal: React.FC<Props> = ({
   const [isFormOpen, setIsFormOpen] = useState(Boolean(initialOpenForm || initialEditCustomer));
   const [editingCustomer, setEditingCustomer] = useState<CustomerDoc | null>(initialEditCustomer);
 
-  const guessInitialPhoneOrHouse = (q: string) => {
+  const guessInitialDraft = (q: string) => {
     const trimmed = q.trim();
     const digits = trimmed.replace(/\D/g, '');
-    if (digits.length >= 6 && !trimmed.includes('/')) {
-      return { phone: trimmed, houseNumber: '' };
-    }
-    return { phone: '', houseNumber: trimmed };
+    const looksLikePhone = digits.length >= 6 && !trimmed.includes('/');
+    const looksLikeHouseNo = !looksLikePhone && /^[\d/\-\s]+$/.test(trimmed);
+    return {
+      phone: looksLikePhone ? trimmed : '',
+      houseNumber: looksLikeHouseNo ? trimmed : '',
+      name: !looksLikePhone && !looksLikeHouseNo ? trimmed : '',
+    };
   };
 
-  const guessed = guessInitialPhoneOrHouse(initialQuery);
+  const guessed = guessInitialDraft(initialQuery);
+  const initialSplit = initialEditCustomer ? splitCustomerAddress(initialEditCustomer) : null;
 
-  const [name, setName] = useState(initialEditCustomer?.name || '');
+  const [name, setName] = useState(initialEditCustomer?.name || guessed.name);
   const [phone, setPhone] = useState(initialEditCustomer?.phone || guessed.phone);
-  const [houseNumber, setHouseNumber] = useState(initialEditCustomer?.houseNumber || guessed.houseNumber);
-  const [address, setAddress] = useState(initialEditCustomer?.address || '');
+  const [houseNumber, setHouseNumber] = useState(
+    initialSplit?.houseNumber || initialEditCustomer?.houseNumber || guessed.houseNumber
+  );
+  const [villageName, setVillageName] = useState(
+    initialSplit?.villageName || initialEditCustomer?.villageName || ''
+  );
   const [notes, setNotes] = useState(initialEditCustomer?.notes || '');
   const [formError, setFormError] = useState<string | null>(null);
+  const [duplicateWarningMatches, setDuplicateWarningMatches] = useState<CustomerDoc[] | null>(
+    null
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -69,72 +86,65 @@ export const CustomerManagerModal: React.FC<Props> = ({
   );
 
   const openNewForm = (prefill?: string) => {
-    const g = guessInitialPhoneOrHouse(prefill || '');
+    const g = guessInitialDraft(prefill || '');
     setEditingCustomer(null);
-    setName('');
+    setName(g.name);
     setPhone(g.phone);
     setHouseNumber(g.houseNumber);
-    setAddress(g.houseNumber ? `${g.houseNumber} ` : '');
+    setVillageName('');
     setNotes('');
     setFormError(null);
+    setDuplicateWarningMatches(null);
     setIsFormOpen(true);
   };
 
   const openEditForm = (cust: CustomerDoc) => {
+    const split = splitCustomerAddress(cust);
     setEditingCustomer(cust);
     setName(cust.name || '');
     setPhone(cust.phone || '');
-    setHouseNumber(cust.houseNumber || extractHouseNumber(cust.address));
-    setAddress(cust.address || '');
+    setHouseNumber(split.houseNumber || extractHouseNumber(cust.address));
+    setVillageName(split.villageName || cust.villageName || '');
     setNotes(cust.notes || '');
     setFormError(null);
+    setDuplicateWarningMatches(null);
     setIsFormOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSave = async () => {
+    const trimmedHouseNo = houseNumber.trim();
+    const trimmedVillage = villageName.trim();
     const trimmedName = name.trim();
     const trimmedPhone = phone.trim();
-    const trimmedAddress = address.trim();
-    const trimmedHouseNo = houseNumber.trim() || extractHouseNumber(trimmedAddress);
-
-    if (!trimmedName) {
-      setFormError(lang === 'th' ? 'กรุณากรอกชื่อลูกค้า' : 'Please enter customer name');
-      return;
-    }
-    if (!trimmedPhone && !trimmedAddress) {
-      setFormError(
-        lang === 'th'
-          ? 'กรุณากรอกเบอร์โทรหรือที่อยู่จัดส่งอย่างน้อย 1 อย่าง'
-          : 'Please enter phone number or delivery address'
-      );
-      return;
-    }
+    const combinedAddress = combineCustomerAddress(trimmedHouseNo, trimmedVillage) || trimmedHouseNo || trimmedVillage;
 
     setFormError(null);
+    setDuplicateWarningMatches(null);
     setIsSaving(true);
     try {
       const nowIso = new Date().toISOString();
       const isNew = !editingCustomer;
       const docToSave: CustomerDoc = {
-        id: editingCustomer?.id || `cust_${Date.now()}`,
-        name: trimmedName,
+        id:
+          editingCustomer?.id ||
+          `cust_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmedName || trimmedHouseNo || trimmedVillage,
         phone: trimmedPhone,
-        address: trimmedAddress,
+        address: combinedAddress,
         ...(trimmedHouseNo ? { houseNumber: trimmedHouseNo } : {}),
+        ...(trimmedVillage ? { villageName: trimmedVillage } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
+        printCount: editingCustomer?.printCount ?? 0,
+        lastPrintedAt: editingCustomer?.lastPrintedAt ?? null,
         createdAt: editingCustomer?.createdAt || nowIso,
         updatedAt: nowIso,
         version: editingCustomer?.version || 1,
       };
-      await saveDocument('customers', docToSave, isNew);
+      const saved = await saveDocumentAuto('customers', docToSave, isNew);
       setIsFormOpen(false);
       setEditingCustomer(null);
       if (onSelectCustomer) {
-        onSelectCustomer({
-          ...docToSave,
-          version: isNew ? 1 : (editingCustomer?.version || 1) + 1,
-        });
+        onSelectCustomer(saved);
         onClose();
       }
     } catch (err) {
@@ -147,6 +157,32 @@ export const CustomerManagerModal: React.FC<Props> = ({
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedHouseNo = houseNumber.trim();
+    const trimmedVillage = villageName.trim();
+    const trimmedName = name.trim();
+
+    if (!trimmedHouseNo && !trimmedVillage && !trimmedName) {
+      setFormError(
+        lang === 'th'
+          ? 'กรุณากรอกบ้านเลขที่ หรือชื่อลูกค้าอย่างน้อย 1 อย่าง'
+          : 'Please enter a house number, address, or customer name'
+      );
+      return;
+    }
+
+    if (!editingCustomer && trimmedHouseNo) {
+      const dups = findDuplicateCustomersByHouseNumber(customers, trimmedHouseNo);
+      if (dups.length > 0 && !duplicateWarningMatches) {
+        setDuplicateWarningMatches(dups);
+        return;
+      }
+    }
+
+    await executeSave();
   };
 
   const handleDelete = async (id: string) => {
@@ -177,16 +213,16 @@ export const CustomerManagerModal: React.FC<Props> = ({
                       ? 'แก้ไขข้อมูลลูกค้า'
                       : 'Edit Customer'
                     : lang === 'th'
-                    ? 'เพิ่มลูกค้าใหม่'
+                    ? 'เพิ่มข้อมูลลูกค้าใหม่'
                     : 'Add New Customer'
                   : lang === 'th'
-                  ? 'ฐานข้อมูลลูกค้า (Delivery)'
+                  ? 'ฐานข้อมูลลูกค้า (Delivery / ที่อยู่ GF)'
                   : 'Customer Directory (Delivery)'}
               </h3>
               <p className="text-[11px] text-orange-100">
                 {lang === 'th'
-                  ? `ทั้งหมด ${customers.length} ราย • ค้นหาจากบ้านเลขที่หรือเบอร์โทรได้ทันที`
-                  : `${customers.length} saved • Search by house number or phone`}
+                  ? `ทั้งหมด ${customers.length} ราย • ข้อมูลเชื่อมกับหน้า ที่อยู่ / GF อัตโนมัติ`
+                  : `${customers.length} saved • Synced directly with Address / GF`}
               </p>
             </div>
           </div>
@@ -209,24 +245,66 @@ export const CustomerManagerModal: React.FC<Props> = ({
                 </div>
               )}
 
+              {duplicateWarningMatches && duplicateWarningMatches.length > 0 && (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
+                  <div className="flex items-start gap-2 text-xs font-extrabold text-amber-900">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <div>
+                        {lang === 'th'
+                          ? `พบข้อมูลบ้านเลขที่ "${houseNumber.trim()}" ซ้ำกับในระบบแล้ว:`
+                          : `House number "${houseNumber.trim()}" already exists:`}
+                      </div>
+                      <ul className="mt-1 space-y-0.5 font-semibold text-amber-800">
+                        {duplicateWarningMatches.map((dup) => (
+                          <li key={dup.id}>
+                            • {dup.name} ({dup.houseNumber || dup.address})
+                            {dup.phone ? ` — ${dup.phone}` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDuplicateWarningMatches(null)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-bold cursor-pointer"
+                    >
+                      {lang === 'th' ? 'ยกเลิก' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => void executeSave()}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {lang === 'th' ? 'บันทึกต่อ' : 'Save Anyway'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-neutral-700 mb-1">
-                    {lang === 'th' ? 'ชื่อลูกค้า *' : 'Customer Name *'}
+                    {lang === 'th' ? 'บ้านเลขที่ / ซอย *' : 'House Number / Soi *'}
                   </label>
                   <input
                     type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={lang === 'th' ? 'เช่น คุณสมชาย ใจดี' : 'e.g. Somchai'}
+                    value={houseNumber}
+                    onChange={(e) => {
+                      setHouseNumber(e.target.value);
+                      if (duplicateWarningMatches) setDuplicateWarningMatches(null);
+                    }}
+                    placeholder={lang === 'th' ? 'เช่น 128/45 ซอย 7' : 'e.g. 128/45 Soi 7'}
                     className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-xl focus:ring-2 focus:ring-orange-500 focus:outline-hidden"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-neutral-700 mb-1">
-                    {lang === 'th' ? 'เบอร์โทรศัพท์ *' : 'Phone Number *'}
+                    {lang === 'th' ? 'เบอร์โทรศัพท์' : 'Phone Number'}
                   </label>
                   <input
                     type="tel"
@@ -241,46 +319,52 @@ export const CustomerManagerModal: React.FC<Props> = ({
               <div>
                 <label className="block text-xs font-bold text-neutral-700 mb-1">
                   {lang === 'th'
-                    ? 'บ้านเลขที่ (สำหรับค้นหาเร็ว เช่น 123/45)'
-                    : 'House Number (for quick lookup, e.g. 123/45)'}
-                </label>
-                <input
-                  type="text"
-                  value={houseNumber}
-                  onChange={(e) => setHouseNumber(e.target.value)}
-                  placeholder={lang === 'th' ? 'ระบบดึงอัตโนมัติจากที่อยู่หากเว้นว่าง' : 'Auto-detected from address if blank'}
-                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-xl focus:ring-2 focus:ring-orange-500 focus:outline-hidden"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-neutral-700 mb-1">
-                  {lang === 'th' ? 'ที่อยู่สำหรับจัดส่ง *' : 'Delivery Address *'}
+                    ? 'หมู่บ้าน / โครงการ / รายละเอียดที่อยู่'
+                    : 'Village / Project / Address Details'}
                 </label>
                 <textarea
-                  rows={3}
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
+                  rows={2}
+                  value={villageName}
+                  onChange={(e) => setVillageName(e.target.value)}
                   placeholder={
                     lang === 'th'
-                      ? 'เช่น 123/45 หมู่บ้านสุขใจ ซอย 3 ถ.สุขุมวิท...'
-                      : 'House No., Street, Soi, Sub-district...'
+                      ? 'เช่น เฟส 2 (หลังสีครีม รั้วขาว)'
+                      : 'Village name, landmark, street...'
                   }
                   className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-xl focus:ring-2 focus:ring-orange-500 focus:outline-hidden resize-none"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-neutral-700 mb-1">
-                  {lang === 'th' ? 'หมายเหตุ / จุดสังเกต (ไม่บังคับ)' : 'Landmark / Delivery Notes (Optional)'}
-                </label>
-                <input
-                  type="text"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder={lang === 'th' ? 'เช่น ประตูรั้วสีฟ้า โทรก่อนถึงหน้าบ้าน' : 'e.g. Blue gate, call on arrival'}
-                  className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-xl focus:ring-2 focus:ring-orange-500 focus:outline-hidden"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    {lang === 'th' ? 'ชื่อลูกค้า (ไม่บังคับ)' : 'Customer Name (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={lang === 'th' ? 'เช่น คุณสมชาย ใจดี' : 'e.g. Somchai'}
+                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-xl focus:ring-2 focus:ring-orange-500 focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 mb-1">
+                    {lang === 'th' ? 'หมายเหตุ / จุดสังเกต' : 'Landmark / Delivery Notes'}
+                  </label>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder={
+                      lang === 'th'
+                        ? 'เช่น แขวนหน้าประตูรั้ว โทรก่อนถึง'
+                        : 'e.g. Hang on gate, call on arrival'
+                    }
+                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-xl focus:ring-2 focus:ring-orange-500 focus:outline-hidden"
+                  />
+                </div>
               </div>
             </div>
 
@@ -291,10 +375,11 @@ export const CustomerManagerModal: React.FC<Props> = ({
                   setIsFormOpen(false);
                   setEditingCustomer(null);
                   setFormError(null);
+                  setDuplicateWarningMatches(null);
                 }}
                 className="px-4 py-2 bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 rounded-xl text-xs font-bold cursor-pointer"
               >
-                {lang === 'th' ? 'กลับไปรายการ' : 'Back to List'}
+                {lang === 'th' ? 'ค้นหา / ดูรายการ' : 'Search List'}
               </button>
               <button
                 type="submit"
@@ -380,7 +465,9 @@ export const CustomerManagerModal: React.FC<Props> = ({
                 </div>
               ) : (
                 filteredCustomers.map((cust) => {
-                  const displayHouseNo = cust.houseNumber || extractHouseNumber(cust.address);
+                  const split = splitCustomerAddress(cust);
+                  const displayHouseNo = split.houseNumber || extractHouseNumber(cust.address);
+                  const displayVillage = split.villageName || cust.address;
                   const isConfirmingDelete = pendingDeleteId === cust.id;
 
                   return (
@@ -408,10 +495,10 @@ export const CustomerManagerModal: React.FC<Props> = ({
                             )}
                           </div>
 
-                          {cust.address && (
+                          {displayVillage && (
                             <div className="text-xs text-neutral-600 flex items-start gap-1.5">
                               <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
-                              <span className="whitespace-pre-wrap break-words">{cust.address}</span>
+                              <span className="whitespace-pre-wrap break-words">{displayVillage}</span>
                             </div>
                           )}
 

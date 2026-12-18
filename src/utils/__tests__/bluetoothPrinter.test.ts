@@ -549,12 +549,21 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(posSource).toContain('printOnlineOrderBluetooth');
     expect(posSource).toContain('zoneFloorItems');
     expect(posSource).toContain('data-pos-chair-id');
+    expect(posSource).toContain('hasQuickCustomerQuery');
+    expect(posSource).toContain('isCustomerSearchOpen && hasQuickCustomerQuery');
     expect(posSource).not.toContain('data-pos-chair-id={tbl.id}\n                          style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: \'none\' }}\n                          className="absolute pointer-events-none');
     const tableVisualSource = fs.readFileSync(
       path.resolve(__dirname, '../../components/TableVisual.tsx'),
       'utf-8'
     );
     expect(tableVisualSource).toContain('bg-rose-100');
+    const customerModalSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/CustomerManagerModal.tsx'),
+      'utf-8'
+    );
+    expect(customerModalSource).toContain("saveDocumentAuto('customers'");
+    expect(customerModalSource).toContain('findDuplicateCustomersByHouseNumber');
+    expect(customerModalSource).toContain('villageName');
     expect(settingsSource).toContain('<BluetoothPrinterModal');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="58mm"]');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="80mm"]');
