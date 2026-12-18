@@ -521,7 +521,6 @@ export const TablesPosPage: React.FC<Props> = ({
   const floorViewportRef = useRef<HTMLDivElement>(null);
   const [floorScale, setFloorScale] = useState<number>(1);
 
-  const orderTables = tables.filter((t) => t.itemKind !== 'chair');
   const zoneFloorItems = activeZoneId
     ? tables.filter((t) => t.zoneId === activeZoneId)
     : tables;
@@ -3020,7 +3019,7 @@ export const TablesPosPage: React.FC<Props> = ({
         <div className="px-3 py-1.5 bg-white/90 backdrop-blur-md border-b border-slate-200 flex items-center justify-between gap-2 shadow-[0_4px_14px_-6px_rgba(15,23,42,0.08)]">
           <div className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-1 py-0.5">
             {zones.map((z) => {
-              const countInZone = orderTables.filter((tbl) => tbl.zoneId === z.id && isTableEffectivelyOccupied(tbl)).length;
+              const countInZone = tables.filter((tbl) => tbl.zoneId === z.id && isTableEffectivelyOccupied(tbl)).length;
               const isZoneActive = topViewMode === 'floor' && activeZoneId === z.id;
               return (
                 <button
@@ -3796,23 +3795,6 @@ export const TablesPosPage: React.FC<Props> = ({
                 >
                   {zoneFloorItems.map((tbl) => {
                     const isChair = tbl.itemKind === 'chair';
-                    if (isChair) {
-                      return (
-                        <div
-                          key={tbl.id}
-                          data-pos-chair-id={tbl.id}
-                          style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: 'none' }}
-                          className="absolute pointer-events-none select-none z-[5]"
-                        >
-                          <TableVisual
-                            table={tbl}
-                            isSelected={false}
-                            isOccupied={false}
-                          />
-                        </div>
-                      );
-                    }
-
                     const isOccupied = isTableEffectivelyOccupied(tbl);
                     const hasDraftItems = activeBill?.tableId === tbl.id && cartItems.length > 0;
                     const isSelected = hasDraftItems || (isOccupied && activeBill?.tableId === tbl.id);
@@ -3820,7 +3802,8 @@ export const TablesPosPage: React.FC<Props> = ({
                     return (
                       <div
                         key={tbl.id}
-                        data-pos-table-id={tbl.id}
+                        data-pos-table-id={isChair ? undefined : tbl.id}
+                        data-pos-chair-id={isChair ? tbl.id : undefined}
                         onMouseDown={(e) => {
                           if (e.button === 0) {
                             startTableFloorHoldTimer(e.clientX, e.clientY, tbl.id);
@@ -3871,12 +3854,12 @@ export const TablesPosPage: React.FC<Props> = ({
                         }}
                         title={
                           lang === 'th'
-                            ? 'แตะเพื่อเปิดบิลโต๊ะ • กดค้าง 0.5 วินาทีเพื่อเข้าจัดการผังโต๊ะ'
-                            : 'Tap to open table • Hold 0.5s to manage Floor Plan'
+                            ? `${tbl.name} • แตะเพื่อเปิดบิลสั่งอาหาร • กดค้าง 0.5 วินาทีเพื่อเข้าจัดการผังโต๊ะ`
+                            : `${tbl.name} • Tap to order • Hold 0.5s to manage Floor Plan`
                         }
                         style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: 'none' }}
                         className={`absolute cursor-pointer select-none ${
-                          isSelected ? 'z-20' : 'z-10'
+                          isSelected ? 'z-20' : isChair ? 'z-[12]' : 'z-10'
                         }`}
                       >
                         <TableVisual

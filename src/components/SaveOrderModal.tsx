@@ -38,11 +38,10 @@ export const SaveOrderModal: React.FC<Props> = ({
     }
   }, [zones, activeZoneId]);
 
-  // Filter dining tables (exclude standalone chairs) according to zone
-  const orderTables = tables.filter((tbl) => tbl.itemKind !== 'chair');
+  // Show both tables and chairs from the selected zone so orders can be assigned to any seat or table
   const visibleTables = activeZoneId
-    ? orderTables.filter((tbl) => tbl.zoneId === activeZoneId)
-    : orderTables;
+    ? tables.filter((tbl) => tbl.zoneId === activeZoneId)
+    : tables;
   const modalCanvasSize = getDynamicCanvasSize(visibleTables, FLOOR_CANVAS_MIN_WIDTH, FLOOR_CANVAS_MIN_HEIGHT);
 
   useEffect(() => {
@@ -111,6 +110,7 @@ export const SaveOrderModal: React.FC<Props> = ({
                 {lang === 'th' ? 'แผนผังโต๊ะ' : 'Floor Plan View'}
               </div>
               {visibleTables.map((tbl) => {
+                const isChair = tbl.itemKind === 'chair';
                 const isOccupied = !!tbl.currentBillId;
                 const isSelected = selectedTableId === tbl.id;
 
@@ -123,7 +123,7 @@ export const SaveOrderModal: React.FC<Props> = ({
                       top: `${Math.round(tbl.y * modalFloorScale)}px`,
                     }}
                     className={`absolute cursor-pointer select-none ${
-                      isSelected ? 'z-20' : 'z-10'
+                      isSelected ? 'z-20' : isChair ? 'z-[12]' : 'z-10'
                     }`}
                   >
                     <TableVisual

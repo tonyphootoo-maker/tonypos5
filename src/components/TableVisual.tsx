@@ -56,6 +56,8 @@ export const TableVisual: React.FC<TableVisualProps> = ({
 
     const baseClasses = isSelected
       ? 'border-2 border-orange-500 bg-orange-100 ring-4 ring-orange-400/50 shadow-[0_4px_0_#fb923c,0_10px_18px_-6px_rgba(234,88,12,0.3)]'
+      : isOccupied
+      ? 'border-2 border-red-500 bg-rose-100 ring-2 ring-red-400/40 shadow-[0_4px_0_#fca5a5,0_10px_18px_-6px_rgba(220,38,38,0.28)]'
       : style === 'sofa'
       ? 'border-2 border-amber-500 bg-amber-100 shadow-[0_4px_0_#f59e0b,0_8px_16px_-6px_rgba(180,83,9,0.25)]'
       : style === 'armchair'
@@ -64,6 +66,8 @@ export const TableVisual: React.FC<TableVisualProps> = ({
 
     const backClasses = isSelected
       ? 'bg-orange-500'
+      : isOccupied
+      ? 'bg-red-600'
       : style === 'sofa'
       ? 'bg-amber-700'
       : style === 'armchair'
