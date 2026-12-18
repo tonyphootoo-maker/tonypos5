@@ -5,6 +5,9 @@ import {
   normalizePosChannelId,
   extractHouseNumber,
   searchCustomers,
+  isDeliveryZone,
+  resolveOrderChannelsForZone,
+  getZoneChannelOptionLabel,
 } from '../customers';
 import { ChannelDoc, CustomerDoc } from '../../types';
 
@@ -72,6 +75,29 @@ describe('POS 3-Channel Selector Resolution', () => {
     expect(normalizePosChannelId('lineman', resolved)).toBe('delivery');
     expect(normalizePosChannelId('takeaway', resolved)).toBe('takeaway');
     expect(normalizePosChannelId('dine_in', resolved)).toBe('dine_in');
+  });
+
+  it('restricts Delivery zone channels strictly to Delivery and Store Pickup with Delivery first', () => {
+    const posChannels = resolvePosOrderChannels([]);
+    const deliveryZone = { id: 'zone_delivery', name: 'Delivery', nameTh: 'เดลิเวอรี่' };
+    const indoorZone = { id: 'zone_indoor', name: 'Indoor', nameTh: 'โซนในร้าน' };
+
+    expect(isDeliveryZone(deliveryZone)).toBe(true);
+    expect(isDeliveryZone(indoorZone)).toBe(false);
+
+    const deliveryZoneChannels = resolveOrderChannelsForZone(posChannels, deliveryZone);
+    expect(deliveryZoneChannels.map((c) => c.id)).toEqual(['delivery', 'takeaway']);
+    expect(getZoneChannelOptionLabel(deliveryZoneChannels[0], 'th', true)).toBe(
+      'ให้ไปส่ง (Delivery)'
+    );
+    expect(getZoneChannelOptionLabel(deliveryZoneChannels[1], 'th', true)).toBe('รับที่ร้าน');
+
+    // Non-delivery zones preserve all 3 channels
+    expect(resolveOrderChannelsForZone(posChannels, indoorZone).map((c) => c.id)).toEqual([
+      'dine_in',
+      'takeaway',
+      'delivery',
+    ]);
   });
 });
 

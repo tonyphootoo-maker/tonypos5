@@ -781,7 +781,46 @@ export function buildPosBillReceiptLines(
   isCheckReceipt = false
 ): ReceiptLine[] {
   const isTh = lang === 'th';
-  const lines: ReceiptLine[] = [{ type: 'logo' }];
+  const isDeliveryBill = bill.orderType === 'delivery';
+  const hasCustomerAddressInfo = Boolean(
+    bill.deliveryAddress || bill.customerName || bill.customerPhone
+  );
+  const lines: ReceiptLine[] = [];
+
+  if (isDeliveryBill) {
+    if (hasCustomerAddressInfo) {
+      const split = splitCustomerAddress({ address: bill.deliveryAddress || '' });
+      if (split.houseNumber) {
+        lines.push({
+          type: 'title',
+          text: formatHouseNumberLabel(split.houseNumber),
+        });
+      }
+      if (split.villageName) {
+        for (const vLine of split.villageName.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+          lines.push({ type: 'center', text: vLine, bold: true });
+        }
+      } else if (!split.houseNumber && bill.deliveryAddress) {
+        for (const aLine of bill.deliveryAddress.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+          lines.push({ type: 'center', text: aLine, bold: true });
+        }
+      }
+      if (bill.customerName && bill.customerName.trim() !== split.houseNumber) {
+        lines.push({ type: 'center', text: bill.customerName.trim(), bold: true });
+      }
+      if (bill.customerPhone) {
+        lines.push({
+          type: 'center',
+          text: `${isTh ? 'โทร:' : 'Tel:'} ${bill.customerPhone.trim()}`,
+          small: true,
+        });
+      }
+    } else {
+      lines.push({ type: 'center', bold: true, text: 'DELIVERY' });
+    }
+  } else {
+    lines.push({ type: 'logo' });
+  }
 
   if (isCheckReceipt) {
     lines.push({
@@ -897,7 +936,7 @@ export function buildPosBillReceiptLines(
     large: true,
   });
 
-  if (bill.customerName || bill.customerPhone || bill.deliveryAddress) {
+  if (!isDeliveryBill && (bill.customerName || bill.customerPhone || bill.deliveryAddress)) {
     lines.push({ type: 'divider' });
     if (bill.customerName) {
       lines.push({ type: 'text', text: `${isTh ? 'ลูกค้า:' : 'Customer:'} ${bill.customerName}`, small: true });

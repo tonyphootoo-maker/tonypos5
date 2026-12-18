@@ -1,4 +1,4 @@
-import { ChannelDoc, CustomerDoc, Language } from '../types';
+import { ChannelDoc, CustomerDoc, Language, ZoneDoc } from '../types';
 
 export type PosCoreChannelId = 'dine_in' | 'takeaway' | 'delivery';
 
@@ -87,6 +87,50 @@ export function getPosChannelOptionLabel(channel: ChannelDoc, lang: Language): s
     return lang === 'th' ? 'สั่งกลับบ้าน (รอรับหน้าร้าน)' : 'Takeaway (Pickup)';
   }
   return lang === 'th' ? 'Delivery (ส่งที่บ้านลูกค้า)' : 'Delivery (Home)';
+}
+
+/**
+ * Checks whether a POS zone represents the Delivery zone.
+ */
+export function isDeliveryZone(
+  zone?: Pick<ZoneDoc, 'id' | 'name' | 'nameTh'> | null
+): boolean {
+  if (!zone) return false;
+  const combined = `${zone.name || ''} ${zone.nameTh || ''} ${zone.id || ''}`.toLowerCase();
+  return /delivery|เดลิเวอรี/.test(combined);
+}
+
+/**
+ * In the Delivery zone, ONLY Delivery (ให้ไปส่ง) and Takeaway/Pickup (รับที่ร้าน)
+ * are offered — ordered with Delivery first as the default.
+ */
+export function resolveOrderChannelsForZone(
+  posChannels: ChannelDoc[],
+  zone?: Pick<ZoneDoc, 'id' | 'name' | 'nameTh'> | null
+): ChannelDoc[] {
+  if (!isDeliveryZone(zone)) {
+    return posChannels;
+  }
+  const delivery = posChannels.find((c) => c.type === 'delivery' || c.id === 'delivery');
+  const takeaway = posChannels.find((c) => c.type === 'takeaway' || c.id === 'takeaway');
+  const filtered = [delivery, takeaway].filter((c): c is ChannelDoc => Boolean(c));
+  return filtered.length > 0 ? filtered : posChannels;
+}
+
+export function getZoneChannelOptionLabel(
+  channel: ChannelDoc,
+  lang: Language,
+  inDeliveryZone: boolean
+): string {
+  if (inDeliveryZone) {
+    if (channel.type === 'delivery' || channel.id === 'delivery') {
+      return lang === 'th' ? 'ให้ไปส่ง (Delivery)' : 'Delivery';
+    }
+    if (channel.type === 'takeaway' || channel.id === 'takeaway') {
+      return lang === 'th' ? 'รับที่ร้าน' : 'Store Pickup';
+    }
+  }
+  return getPosChannelOptionLabel(channel, lang);
 }
 
 export function normalizePosChannelId(

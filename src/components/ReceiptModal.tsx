@@ -21,6 +21,7 @@ import {
   useBluetoothPrinter,
   useThermalReceiptLogo,
 } from '../utils/bluetoothPrinter';
+import { formatHouseNumberLabel, splitCustomerAddress } from '../engine/deliveryAddressPrint';
 
 interface Props {
   bill: BillDoc;
@@ -47,6 +48,14 @@ export const ReceiptModal: React.FC<Props> = ({
   const lang = propLang ?? ctxLang;
   const t = translations[lang];
   const isTh = lang === 'th';
+  const isDeliveryBill = bill.orderType === 'delivery';
+  const hasCustomerAddressInfo = Boolean(
+    bill.deliveryAddress || bill.customerName || bill.customerPhone
+  );
+  const deliveryAddressSplit = splitCustomerAddress({ address: bill.deliveryAddress || '' });
+  const deliveryHouseLabel = deliveryAddressSplit.houseNumber
+    ? formatHouseNumberLabel(deliveryAddressSplit.houseNumber)
+    : '';
   const [isPrintingBt, setIsPrintingBt] = useState(false);
   const [btFeedback, setBtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -121,24 +130,66 @@ export const ReceiptModal: React.FC<Props> = ({
               paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
             }`}
           >
-            {/* Header Logo & Receipt Status Badges */}
-            {((showLogoOnReceipt && logoUrl) || isCheckReceipt || bill.status === 'voided') && (
+            {/* Header: Delivery Customer Address (no store logo) OR Store Logo + Status Badges */}
+            {(isDeliveryBill || (showLogoOnReceipt && logoUrl) || isCheckReceipt || bill.status === 'voided') && (
               <div className="text-center pb-3 border-b border-dashed border-neutral-400">
-                {showLogoOnReceipt && logoUrl && (
-                  <div className="flex justify-center mb-1.5">
-                    <img
-                      src={logoUrl}
-                      alt={settings.shopName || 'Store Logo'}
-                      onError={(ev) => {
-                        const img = ev.currentTarget;
-                        if (!img.dataset.fallback) {
-                          img.dataset.fallback = '1';
-                          img.src = DEFAULT_RECEIPT_LOGO_FALLBACK_SRC;
-                        }
-                      }}
-                      className="max-h-20 max-w-[180px] object-contain"
-                    />
+                {isDeliveryBill ? (
+                  <div className="space-y-1 text-neutral-900">
+                    {hasCustomerAddressInfo ? (
+                      <>
+                        {deliveryHouseLabel && (
+                          <div className="text-base font-black leading-tight break-words">
+                            {deliveryHouseLabel}
+                          </div>
+                        )}
+                        {deliveryAddressSplit.villageName ? (
+                          <div className="text-xs font-bold whitespace-pre-line break-words leading-snug">
+                            {deliveryAddressSplit.villageName}
+                          </div>
+                        ) : (
+                          !deliveryHouseLabel &&
+                          bill.deliveryAddress && (
+                            <div className="text-sm font-black whitespace-pre-line break-words leading-snug">
+                              {bill.deliveryAddress}
+                            </div>
+                          )
+                        )}
+                        {bill.customerName &&
+                          bill.customerName.trim() !== deliveryAddressSplit.houseNumber && (
+                            <div className="text-xs font-bold text-neutral-800 break-words">
+                              {bill.customerName}
+                            </div>
+                          )}
+                        {bill.customerPhone && (
+                          <div className="text-[11px] font-semibold text-neutral-700">
+                            {isTh ? 'โทร:' : 'Tel:'} {bill.customerPhone}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="text-sm font-black tracking-wide uppercase">
+                        DELIVERY
+                      </div>
+                    )}
                   </div>
+                ) : (
+                  showLogoOnReceipt &&
+                  logoUrl && (
+                    <div className="flex justify-center mb-1.5">
+                      <img
+                        src={logoUrl}
+                        alt={settings.shopName || 'Store Logo'}
+                        onError={(ev) => {
+                          const img = ev.currentTarget;
+                          if (!img.dataset.fallback) {
+                            img.dataset.fallback = '1';
+                            img.src = DEFAULT_RECEIPT_LOGO_FALLBACK_SRC;
+                          }
+                        }}
+                        className="max-h-20 max-w-[180px] object-contain"
+                      />
+                    </div>
+                  )
                 )}
                 {isCheckReceipt && (
                   <div className="text-[11px] font-bold text-orange-600 border border-orange-400 rounded-md py-0.5 mt-1 uppercase">
@@ -338,15 +389,10 @@ export const ReceiptModal: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Delivery Customer Info */}
-            {(bill.orderType === 'delivery' ||
-              bill.customerName ||
-              bill.customerPhone ||
-              bill.deliveryAddress) && (
+            {/* Attached Customer Info for non-Delivery bills (Delivery bills render address in top header) */}
+            {!isDeliveryBill &&
+              (bill.customerName || bill.customerPhone || bill.deliveryAddress) && (
               <div className="py-2.5 border-b border-dashed border-neutral-400 text-[11px] space-y-1">
-                <div className="font-bold text-neutral-900">
-                  {lang === 'th' ? '*** ข้อมูลจัดส่ง (Delivery) ***' : '*** DELIVERY INFO ***'}
-                </div>
                 {bill.customerName && (
                   <div>
                     <span className="font-bold">{lang === 'th' ? 'ลูกค้า:' : 'Customer:'}</span>{' '}

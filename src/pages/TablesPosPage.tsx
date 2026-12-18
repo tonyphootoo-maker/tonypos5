@@ -128,7 +128,15 @@ import {
   normalizePosChannelId,
   searchCustomers,
   extractHouseNumber,
+  isDeliveryZone,
+  resolveOrderChannelsForZone,
+  getZoneChannelOptionLabel,
 } from '../engine/customers';
+import {
+  combineCustomerAddress,
+  formatHouseNumberLabel,
+  splitCustomerAddress,
+} from '../engine/deliveryAddressPrint';
 import {
   FLOOR_CANVAS_MIN_WIDTH,
   FLOOR_CANVAS_MIN_HEIGHT,
@@ -239,6 +247,15 @@ export const TablesPosPage: React.FC<Props> = ({
 
   useEffect(() => {
     if (openOnlineZoneSignal > 0) {
+      if (cartItems.length === 0 && !activeBill?.billNumber) {
+        setActiveBill(null);
+        setOrderDiscount(0);
+        setTargetTableIdForSave(null);
+        setAttachedCustomer(null);
+        setCustomerQuickSearch('');
+        setIsCustomerSearchOpen(false);
+        setSelectedChannelId('dine_in');
+      }
       setSelectedCategoryId(null);
       setTopViewMode('online');
     }
@@ -290,6 +307,7 @@ export const TablesPosPage: React.FC<Props> = ({
   } | null>(null);
   const [customerQuickSearch, setCustomerQuickSearch] = useState<string>('');
   const [isCustomerSearchOpen, setIsCustomerSearchOpen] = useState<boolean>(false);
+  const customerQuickSearchInputRef = useRef<HTMLInputElement>(null);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState<boolean>(false);
   const [customerModalInitialOpenForm, setCustomerModalInitialOpenForm] = useState<boolean>(false);
   const [customerModalInitialQuery, setCustomerModalInitialQuery] = useState<string>('');
@@ -736,6 +754,37 @@ export const TablesPosPage: React.FC<Props> = ({
   // Strictly 3 POS channels for Current Bill selector (Dine-in, Takeaway, Delivery)
   const posChannels = useMemo(() => resolvePosOrderChannels(channels), [channels]);
 
+  const openBillsById = useMemo(
+    () => new Map(openBills.map((b) => [b.id, b])),
+    [openBills]
+  );
+
+  // Any table without ordered items (or pointing to an empty bill) is strictly vacant
+  const isTableEffectivelyOccupied = (tbl: TableDoc): boolean => {
+    if (!tbl.currentBillId) return false;
+    const linkedBill = openBillsById.get(tbl.currentBillId);
+    if (!linkedBill) return true;
+    return (
+      linkedBill.status === 'saved' &&
+      Array.isArray(linkedBill.items) &&
+      linkedBill.items.length > 0
+    );
+  };
+
+  const activeOrderTable = useMemo(
+    () => (activeBill?.tableId ? tables.find((t) => t.id === activeBill.tableId) : undefined),
+    [activeBill?.tableId, tables]
+  );
+  const activeOrderZone = useMemo(() => {
+    const zoneId = activeOrderTable?.zoneId || (topViewMode === 'floor' ? activeZoneId : '');
+    return zoneId ? zones.find((z) => z.id === zoneId) : undefined;
+  }, [activeOrderTable?.zoneId, topViewMode, activeZoneId, zones]);
+  const isDeliveryZoneOrder = isDeliveryZone(activeOrderZone);
+  const availableOrderChannels = useMemo(
+    () => resolveOrderChannelsForZone(posChannels, activeOrderZone),
+    [posChannels, activeOrderZone]
+  );
+
   const applyCustomerFromBill = (bill?: Partial<BillDoc> | null) => {
     if (bill && (bill.customerName || bill.customerPhone || bill.deliveryAddress)) {
       setAttachedCustomer({
@@ -751,15 +800,45 @@ export const TablesPosPage: React.FC<Props> = ({
     setIsCustomerSearchOpen(false);
   };
 
+  // Exit menu ordering view back to zones/bills; clear empty unsaved drafts so empty tables stay vacant
+  const exitOrderingToView = (nextView: 'bills' | 'floor' | 'online' | 'rider' | 'address_print') => {
+    const hasNoItems = cartItems.length === 0;
+    const hasUnsavedDraft = !activeBill?.billNumber;
+    if (hasNoItems && hasUnsavedDraft) {
+      setActiveBill(null);
+      setOrderDiscount(0);
+      setTargetTableIdForSave(null);
+      applyCustomerFromBill(null);
+      setSelectedChannelId('dine_in');
+    }
+    setSelectedCategoryId(null);
+    setTopViewMode(nextView);
+  };
+
   // When a table is tapped, load existing bill or prepare fresh order and enter food ordering immediately
   const handleSelectTable = (table: TableDoc) => {
     setOrderSavedNotice(null);
+    const tableZone = zones.find((z) => z.id === table.zoneId);
+    const zoneChannels = resolveOrderChannelsForZone(posChannels, tableZone);
+    const inDeliveryZone = isDeliveryZone(tableZone);
+
     if (table.currentBillId) {
       const existing = openBills.find((b) => b.id === table.currentBillId);
       if (existing) {
-        setActiveBill(existing);
+        const normChId = normalizePosChannelId(existing.channelId, zoneChannels);
+        const normCh = zoneChannels.find((c) => c.id === normChId) || zoneChannels[0];
+        setActiveBill(
+          normCh
+            ? {
+                ...existing,
+                channelId: normCh.id,
+                channelName: normCh.name,
+                orderType: normCh.type,
+              }
+            : existing
+        );
         setCartItems(existing.items);
-        setSelectedChannelId(normalizePosChannelId(existing.channelId, posChannels));
+        setSelectedChannelId(normChId);
         setOrderDiscount(existing.discountAmount || 0);
         applyCustomerFromBill(existing);
         setSelectedCategoryId((prev) => prev || categories[0]?.id || 'all');
@@ -767,9 +846,14 @@ export const TablesPosPage: React.FC<Props> = ({
       }
     }
 
-    // Fresh bill for this table
+    // Fresh bill for this table (Delivery zone defaults to Delivery channel)
     const workDate = getBusinessWorkDate(new Date(), settings.dailyClosingTime);
-    const activeCh = posChannels.find((c) => c.id === selectedChannelId) || posChannels[0];
+    const activeCh = inDeliveryZone
+      ? zoneChannels[0]
+      : zoneChannels.find((c) => c.id === selectedChannelId) || zoneChannels[0];
+    if (activeCh?.id) {
+      setSelectedChannelId(activeCh.id);
+    }
     const newBill: BillDoc = {
       id: `bill_${Date.now()}`,
       billNumber: '',
@@ -862,7 +946,10 @@ export const TablesPosPage: React.FC<Props> = ({
       }
     });
 
-    const currentChannel = posChannels.find((c) => c.id === selectedChannelId) || posChannels[0];
+    const currentChannel =
+      availableOrderChannels.find((c) => c.id === selectedChannelId) ||
+      availableOrderChannels[0] ||
+      posChannels[0];
     const isDineIn = currentChannel?.type === 'dine_in';
     const effectiveVariantPrice = calculateEffectiveChannelPrice(variant.price || 0, currentChannel);
     const unitPrice = effectiveVariantPrice + optionsPrice;
@@ -913,12 +1000,42 @@ export const TablesPosPage: React.FC<Props> = ({
   };
 
   // Compute live cart financials with USALI standards
-  const currentChannel = posChannels.find((c) => c.id === selectedChannelId) || posChannels[0];
+  const currentChannel =
+    availableOrderChannels.find((c) => c.id === selectedChannelId) ||
+    availableOrderChannels[0] ||
+    posChannels[0];
   const isDeliveryChannel = currentChannel?.type === 'delivery';
   const filteredQuickCustomers = useMemo(
     () => searchCustomers(customers, customerQuickSearch).slice(0, 8),
     [customers, customerQuickSearch]
   );
+
+  // Automatically focus the customer delivery address search box whenever Delivery channel is active
+  useEffect(() => {
+    if (
+      selectedCategoryId !== null &&
+      isDeliveryChannel &&
+      !attachedCustomer &&
+      !isCustomerModalOpen &&
+      !selectedDishForOptions &&
+      !isPaymentModalOpen &&
+      !isReceiptModalOpen
+    ) {
+      const timer = window.setTimeout(() => {
+        customerQuickSearchInputRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [
+    selectedCategoryId,
+    isDeliveryChannel,
+    attachedCustomer,
+    isCustomerModalOpen,
+    selectedDishForOptions,
+    isPaymentModalOpen,
+    isReceiptModalOpen,
+    activeBill?.id,
+  ]);
 
   const financials = calculateBillFinancials(
     cartItems,
@@ -2866,9 +2983,12 @@ export const TablesPosPage: React.FC<Props> = ({
 
   const handleOpenSavedBill = (bill: BillDoc) => {
     setOrderSavedNotice(null);
+    const billTable = bill.tableId ? tables.find((t) => t.id === bill.tableId) : undefined;
+    const billZone = billTable ? zones.find((z) => z.id === billTable.zoneId) : undefined;
+    const zoneChannels = resolveOrderChannelsForZone(posChannels, billZone);
     setActiveBill(bill);
     setCartItems(bill.items || []);
-    setSelectedChannelId(normalizePosChannelId(bill.channelId, posChannels));
+    setSelectedChannelId(normalizePosChannelId(bill.channelId, zoneChannels));
     setOrderDiscount(bill.discountAmount || 0);
     applyCustomerFromBill(bill);
     setSelectedCategoryId((prev) => prev || categories[0]?.id || 'all');
@@ -2876,9 +2996,12 @@ export const TablesPosPage: React.FC<Props> = ({
 
   const handleQuickPaySavedBill = (bill: BillDoc) => {
     setOrderSavedNotice(null);
+    const billTable = bill.tableId ? tables.find((t) => t.id === bill.tableId) : undefined;
+    const billZone = billTable ? zones.find((z) => z.id === billTable.zoneId) : undefined;
+    const zoneChannels = resolveOrderChannelsForZone(posChannels, billZone);
     setActiveBill(bill);
     setCartItems(bill.items || []);
-    setSelectedChannelId(normalizePosChannelId(bill.channelId, posChannels));
+    setSelectedChannelId(normalizePosChannelId(bill.channelId, zoneChannels));
     setOrderDiscount(bill.discountAmount || 0);
     applyCustomerFromBill(bill);
     setIsPaymentModalOpen(true);
@@ -2897,7 +3020,7 @@ export const TablesPosPage: React.FC<Props> = ({
         <div className="px-3 py-1.5 bg-white/90 backdrop-blur-md border-b border-slate-200 flex items-center justify-between gap-2 shadow-[0_4px_14px_-6px_rgba(15,23,42,0.08)]">
           <div className="flex items-center gap-2 overflow-x-auto scrollbar-none flex-1 py-0.5">
             {zones.map((z) => {
-              const countInZone = orderTables.filter((tbl) => tbl.zoneId === z.id && tbl.currentBillId).length;
+              const countInZone = orderTables.filter((tbl) => tbl.zoneId === z.id && isTableEffectivelyOccupied(tbl)).length;
               const isZoneActive = topViewMode === 'floor' && activeZoneId === z.id;
               return (
                 <button
@@ -3672,8 +3795,9 @@ export const TablesPosPage: React.FC<Props> = ({
                   className="kin-3d-floorplan relative overflow-hidden cursor-default rounded-2xl border border-slate-200/90"
                 >
                   {zoneTables.map((tbl) => {
-                    const isOccupied = !!tbl.currentBillId;
-                    const isSelected = activeBill?.tableId === tbl.id;
+                    const isOccupied = isTableEffectivelyOccupied(tbl);
+                    const hasDraftItems = activeBill?.tableId === tbl.id && cartItems.length > 0;
+                    const isSelected = hasDraftItems || (isOccupied && activeBill?.tableId === tbl.id);
 
                     return (
                       <div
@@ -3766,13 +3890,13 @@ export const TablesPosPage: React.FC<Props> = ({
                 </h4>
               </div>
 
-              {/* Strictly 3-Channel Selector */}
+              {/* Zone-aware Channel Selector (Delivery zone restricts to Delivery & Pickup) */}
               <select
                 value={currentChannel?.id || selectedChannelId}
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setSelectedChannelId(nextId);
-                  const nextCh = posChannels.find((c) => c.id === nextId);
+                  const nextCh = availableOrderChannels.find((c) => c.id === nextId);
                   if (activeBill && nextCh) {
                     setActiveBill({
                       ...activeBill,
@@ -3784,9 +3908,9 @@ export const TablesPosPage: React.FC<Props> = ({
                 }}
                 className="px-2 py-1 text-xs font-bold bg-white border border-neutral-300 rounded-lg text-neutral-800 focus:ring-1 focus:ring-orange-500 max-w-[195px] shrink-0"
               >
-                {posChannels.map((ch) => (
+                {availableOrderChannels.map((ch) => (
                   <option key={ch.id} value={ch.id}>
-                    {getPosChannelOptionLabel(ch, lang)}
+                    {getZoneChannelOptionLabel(ch, lang, isDeliveryZoneOrder)}
                   </option>
                 ))}
               </select>
@@ -3801,6 +3925,7 @@ export const TablesPosPage: React.FC<Props> = ({
                 <div className="relative flex-1 min-w-0">
                   <Search className="w-3.5 h-3.5 text-orange-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    ref={customerQuickSearchInputRef}
                     type="text"
                     value={customerQuickSearch}
                     onFocus={() => setIsCustomerSearchOpen(true)}
@@ -3810,8 +3935,8 @@ export const TablesPosPage: React.FC<Props> = ({
                     }}
                     placeholder={
                       lang === 'th'
-                        ? 'ค้นหาบ้านเลขที่ / เบอร์โทร...'
-                        : 'Search house no. / phone...'
+                        ? 'ค้นหาที่อยู่จัดส่ง / บ้านเลขที่ / เบอร์โทร...'
+                        : 'Search delivery address / house no. / phone...'
                     }
                     className="w-full pl-8 pr-6 py-1.5 text-xs bg-white border border-orange-300 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-hidden focus:ring-1 focus:ring-orange-500"
                   />
@@ -3828,11 +3953,15 @@ export const TablesPosPage: React.FC<Props> = ({
                     </button>
                   )}
 
-                  {/* Quick Match Dropdown */}
+                  {/* Quick Match Dropdown (shared live with ที่อยู่ / GF database) */}
                   {isCustomerSearchOpen && (
                     <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-orange-200 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-neutral-100">
                       {filteredQuickCustomers.map((cust) => {
-                        const houseNo = cust.houseNumber || extractHouseNumber(cust.address);
+                        const split = splitCustomerAddress(cust);
+                        const houseNo = split.houseNumber || extractHouseNumber(cust.address);
+                        const combinedAddress =
+                          cust.address?.trim() ||
+                          combineCustomerAddress(split.houseNumber, split.villageName);
                         return (
                           <button
                             key={cust.id}
@@ -3842,7 +3971,7 @@ export const TablesPosPage: React.FC<Props> = ({
                                 customerId: cust.id,
                                 customerName: cust.name,
                                 customerPhone: cust.phone,
-                                deliveryAddress: cust.address,
+                                deliveryAddress: combinedAddress,
                               });
                               setCustomerQuickSearch('');
                               setIsCustomerSearchOpen(false);
@@ -3860,7 +3989,10 @@ export const TablesPosPage: React.FC<Props> = ({
                             </div>
                             <div className="text-[10px] text-neutral-600 flex items-center gap-2 truncate">
                               {cust.phone && <span className="font-semibold">{cust.phone}</span>}
-                              {cust.address && <span className="truncate">{cust.address}</span>}
+                              {split.villageName && <span className="truncate">{split.villageName}</span>}
+                              {!split.villageName && combinedAddress && (
+                                <span className="truncate">{combinedAddress}</span>
+                              )}
                             </div>
                           </button>
                         );
@@ -3914,10 +4046,23 @@ export const TablesPosPage: React.FC<Props> = ({
               {attachedCustomer &&
               (attachedCustomer.customerName ||
                 attachedCustomer.customerPhone ||
-                attachedCustomer.deliveryAddress) ? (
+                attachedCustomer.deliveryAddress) ? (() => {
+                const attachedSplit = splitCustomerAddress({
+                  address: attachedCustomer.deliveryAddress,
+                });
+                const attachedHouseText = attachedSplit.houseNumber
+                  ? formatHouseNumberLabel(attachedSplit.houseNumber)
+                  : '';
+                return (
                 <div className="p-2 bg-white rounded-xl border border-orange-200 space-y-1.5">
                   <div className="flex items-start justify-between gap-1.5">
                     <div className="min-w-0 flex-1 space-y-0.5">
+                      {attachedHouseText && (
+                        <div className="text-xs font-black text-orange-700 flex items-center gap-1">
+                          <Home className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{attachedHouseText}</span>
+                        </div>
+                      )}
                       <div className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5 flex-wrap">
                         <span>{attachedCustomer.customerName}</span>
                         {attachedCustomer.customerPhone && (
@@ -3927,11 +4072,11 @@ export const TablesPosPage: React.FC<Props> = ({
                           </span>
                         )}
                       </div>
-                      {attachedCustomer.deliveryAddress && (
+                      {(attachedSplit.villageName || attachedCustomer.deliveryAddress) && (
                         <div className="text-[11px] text-neutral-600 flex items-start gap-1 leading-snug">
                           <MapPin className="w-3 h-3 text-rose-500 shrink-0 mt-0.5" />
                           <span className="line-clamp-2 break-words">
-                            {attachedCustomer.deliveryAddress}
+                            {attachedSplit.villageName || attachedCustomer.deliveryAddress}
                           </span>
                         </div>
                       )}
@@ -3996,11 +4141,12 @@ export const TablesPosPage: React.FC<Props> = ({
                     <span>{lang === 'th' ? 'พิมพ์ที่อยู่ลูกค้า' : 'Print Customer Address'}</span>
                   </button>
                 </div>
-              ) : (
+                );
+              })() : (
                 <div className="text-[10px] text-orange-800/80 font-medium">
                   {lang === 'th'
-                    ? 'เลือกหรือเพิ่มข้อมูลลูกค้าเพื่อติดหน้าถุงและพิมพ์ท้ายใบเสร็จ'
-                    : 'Select or add a delivery customer for bag label & receipt'}
+                    ? 'เลือกหรือเพิ่มข้อมูลลูกค้าเพื่อพิมพ์ที่อยู่จัดส่งบนหัวใบเสร็จ'
+                    : 'Select or add a delivery customer to print address on receipt header'}
                 </div>
               )}
             </div>
@@ -4172,10 +4318,7 @@ export const TablesPosPage: React.FC<Props> = ({
       <div className="min-h-[54px] pb-[env(safe-area-inset-bottom)] bg-white/95 backdrop-blur-md border-t border-slate-200 px-3 py-1.5 flex items-center gap-2 overflow-x-auto shadow-[0_-6px_20px_-10px_rgba(15,23,42,0.1)] z-30 shrink-0">
         {/* Permanent "บิล / โซน" Card (starts on Bills main view) */}
         <button
-          onClick={() => {
-            setSelectedCategoryId(null);
-            setTopViewMode('bills');
-          }}
+          onClick={() => exitOrderingToView('bills')}
           className={`h-7 px-2.5 rounded-lg flex items-center gap-1.5 font-black text-[11px] cursor-pointer transition-all shrink-0 active:translate-y-[1px] ${
             selectedCategoryId === null
               ? 'bg-slate-900 text-white shadow-[0_2px_0_#0f172a,0_6px_12px_-5px_rgba(15,23,42,0.35)] ring-2 ring-orange-500'
@@ -6515,11 +6658,15 @@ export const TablesPosPage: React.FC<Props> = ({
           onSelectCustomer={
             customerSelectionCallbackMode
               ? (cust) => {
+                  const split = splitCustomerAddress(cust);
+                  const fullAddress =
+                    cust.address?.trim() ||
+                    combineCustomerAddress(split.houseNumber, split.villageName);
                   setAttachedCustomer({
                     customerId: cust.id,
                     customerName: cust.name,
                     customerPhone: cust.phone,
-                    deliveryAddress: cust.address,
+                    deliveryAddress: fullAddress,
                   });
                   setCustomerQuickSearch('');
                 }

@@ -271,6 +271,35 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(billText).not.toContain('0105559999999');
     expect(billText).not.toContain('ยินดีต้อนรับ');
 
+    const deliveryBill: BillDoc = {
+      ...bill,
+      id: 'b_deliv',
+      orderType: 'delivery',
+      channelId: 'delivery',
+      channelName: 'Delivery',
+      tableName: 'D1',
+      customerName: 'คุณวิชัย',
+      customerPhone: '089-999-8888',
+      deliveryAddress: '128/45 ซอย 7\nเฟส 2 (หลังสีครีม)',
+    };
+    const deliveryBillLines = buildPosBillReceiptLines(
+      deliveryBill,
+      SAMPLE_SETTINGS,
+      'th',
+      false
+    );
+    expect(deliveryBillLines.some((l) => l.type === 'logo')).toBe(false);
+    expect(deliveryBillLines[0]).toEqual({ type: 'title', text: 'บ้าน - 128/45 ซอย 7' });
+    const deliveryBillText = deliveryBillLines
+      .map((l) => (l.type === 'kv' ? `${l.left} ${l.right}` : 'text' in l ? l.text : ''))
+      .join('\n');
+    expect(deliveryBillText).toContain('บ้าน - 128/45 ซอย 7');
+    expect(deliveryBillText).toContain('เฟส 2 (หลังสีครีม)');
+    expect(deliveryBillText).toContain('คุณวิชัย');
+    expect(deliveryBillText).toContain('089-999-8888');
+    // Customer info should appear only once in header, not duplicated at bottom
+    expect(deliveryBillText.match(/คุณวิชัย/g)?.length).toBe(1);
+
     const test58 = buildBluetoothTestReceiptLines(SAMPLE_SETTINGS, '58mm', 'th');
     expect(test58[0]).toEqual({ type: 'logo' });
     expect(JSON.stringify(test58)).toContain('58mm');
