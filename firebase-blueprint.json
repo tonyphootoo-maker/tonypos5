@@ -217,7 +217,10 @@
         "phone": { "type": "string" },
         "address": { "type": "string" },
         "houseNumber": { "type": "string" },
+        "villageName": { "type": "string" },
         "notes": { "type": "string" },
+        "printCount": { "type": "number" },
+        "lastPrintedAt": { "type": "string" },
         "version": { "type": "number" }
       }
     },

@@ -1,7 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { BillDoc, Language, OnlineOrderDoc, OrderItem, SettingsDoc } from '../types';
+import { BillDoc, CustomerDoc, Language, OnlineOrderDoc, OrderItem, SettingsDoc } from '../types';
 import { formatMoney } from '../engine/calculations';
 import { OnlineOrderDisplayIds, toDateSafe } from '../engine/onlineOrdering';
+import {
+  DEFAULT_DELIVERY_SLIP_SETTINGS,
+  DeliverySlipPrintSettings,
+  formatGrabOrderCode,
+  formatHouseNumberLabel,
+  splitCustomerAddress,
+} from '../engine/deliveryAddressPrint';
 import type {
   PaymentMethodStat,
   ReportChannelFilter,
@@ -2604,4 +2611,375 @@ export async function printBluetoothTestSlip(
   const width = overridePaperWidth ?? currentState.config.paperWidth;
   const lines = buildBluetoothTestReceiptLines(settings, width, lang);
   await printReceiptLinesBluetooth(lines, width, settings);
+}
+
+// =============================================================================
+// Delivery Address Label & GrabFood Order Number Thermal Renderers
+// (Integrated from Delivery Address Printer / cusaddress workflow)
+// =============================================================================
+
+const DELIVERY_SLIP_FONT_FAMILY =
+  "'Noto Sans Thai', 'Sarabun', 'Sukhumvit Set', 'Tahoma', sans-serif";
+
+function wrapParagraphText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const paragraphs = String(text ?? '')
+    .replace(/\r\n/g, '\n')
+    .split('\n');
+  const out: string[] = [];
+  for (const para of paragraphs) {
+    const trimmed = para.trimEnd();
+    if (!trimmed) {
+      out.push('');
+      continue;
+    }
+    const wrapped = wrapCanvasText(ctx, trimmed, maxWidth);
+    out.push(...wrapped);
+  }
+  return out.length > 0 ? out : [''];
+}
+
+export async function renderDeliveryAddressCanvas(params: {
+  customer: Pick<CustomerDoc, 'name' | 'phone' | 'address' | 'houseNumber' | 'villageName' | 'notes'>;
+  settings?: SettingsDoc;
+  slipSettings?: Partial<DeliverySlipPrintSettings>;
+  paperWidth?: ThermalPaperWidth;
+  orderNote?: string;
+  bottomFeedLines?: PrintBottomFeedLines;
+}): Promise<HTMLCanvasElement> {
+  if (typeof document === 'undefined') {
+    throw new Error('Canvas rendering requires a browser document');
+  }
+  if (document.fonts) {
+    try {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => window.setTimeout(resolve, 400)),
+      ]);
+    } catch {
+      // Proceed even if font readiness times out
+    }
+  }
+
+  const paperWidth = params.paperWidth ?? currentState.config.paperWidth;
+  const slipCfg: DeliverySlipPrintSettings = {
+    ...DEFAULT_DELIVERY_SLIP_SETTINGS,
+    ...(params.slipSettings || {}),
+  };
+  const bottomFeedLines =
+    params.bottomFeedLines ?? currentState.config.bottomFeedLines ?? 2;
+
+  const width = paperWidth === '80mm' ? 576 : 384;
+  const scale80 = width === 576 ? 1.24 : 1;
+  const fontScale =
+    Math.max(0.75, Math.min(1.45, slipCfg.fontScale || 1)) * scale80;
+  const padX = width === 576 ? 20 : 12;
+  const maxContentW = width - padX * 2;
+
+  const measureCanvas = document.createElement('canvas');
+  measureCanvas.width = width;
+  measureCanvas.height = 100;
+  const mctx = measureCanvas.getContext('2d');
+  if (!mctx) {
+    throw new Error('Cannot initialize 2D canvas context');
+  }
+
+  const topPad = Math.round(32 * scale80);
+  const blocks: Array<{ height: number; draw: (ctx: CanvasRenderingContext2D, y: number) => void }> = [];
+  let totalDrawHeight = topPad;
+
+  const addGap = (h: number) => {
+    blocks.push({ height: h, draw: () => {} });
+    totalDrawHeight += h;
+  };
+
+  const addLine = (lineWidth: number, dashed = false) => {
+    const h = lineWidth + 16;
+    blocks.push({
+      height: h,
+      draw: (ctx, y) => {
+        ctx.save();
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = lineWidth;
+        if (dashed) ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(padX, y + h / 2);
+        ctx.lineTo(width - padX, y + h / 2);
+        ctx.stroke();
+        ctx.restore();
+      },
+    });
+    totalDrawHeight += h;
+  };
+
+  const addTextBlock = (
+    text: string,
+    px: number,
+    weight: number,
+    lineHeightRatio: number,
+    align: CanvasTextAlign = 'left'
+  ) => {
+    const font = `${weight} ${Math.round(px)}px ${DELIVERY_SLIP_FONT_FAMILY}`;
+    mctx.font = font;
+    const wrappedLines = wrapParagraphText(mctx, text, maxContentW);
+    const stepH = Math.round(px * lineHeightRatio);
+    const blockH = Math.max(stepH, wrappedLines.length * stepH);
+    blocks.push({
+      height: blockH,
+      draw: (ctx, y) => {
+        ctx.save();
+        ctx.fillStyle = '#000000';
+        ctx.font = font;
+        ctx.textBaseline = 'top';
+        ctx.textAlign = align;
+        const x = align === 'center' ? width / 2 : padX;
+        wrappedLines.forEach((line, idx) => {
+          ctx.fillText(line, x, y + idx * stepH + 2);
+        });
+        ctx.restore();
+      },
+    });
+    totalDrawHeight += blockH;
+  };
+
+  const resolvedShopName = (
+    slipCfg.customShopName ||
+    params.settings?.shopName ||
+    ''
+  ).trim();
+  if (slipCfg.showShopName && resolvedShopName) {
+    addTextBlock(resolvedShopName, 26 * fontScale, 700, 1.3, 'center');
+    addLine(2, false);
+  }
+
+  const split = splitCustomerAddress(params.customer);
+  const houseDisplay = formatHouseNumberLabel(
+    split.houseNumber || (!split.villageName ? params.customer.address : '')
+  );
+
+  if (split.villageName) {
+    addTextBlock(split.villageName, 44 * fontScale, 800, 1.24, 'left');
+  }
+  if (houseDisplay) {
+    if (split.villageName) addGap(6);
+    addTextBlock(houseDisplay, 50 * fontScale, 800, 1.2, 'left');
+  }
+
+  const customerName = (params.customer.name || '').trim();
+  if (customerName && customerName !== split.houseNumber) {
+    addGap(8);
+    addTextBlock(customerName, 40 * fontScale, 800, 1.24, 'left');
+  }
+
+  const phone = (params.customer.phone || '').trim();
+  if (slipCfg.printPhone && phone) {
+    addGap(8);
+    addTextBlock(`โทร: ${phone}`, 36 * fontScale, 700, 1.25, 'left');
+  }
+
+  const permNote = (params.customer.notes || '').trim();
+  if (slipCfg.printNote && permNote) {
+    addGap(12);
+    const notePx = Math.round(31 * fontScale);
+    const noteFont = `700 ${notePx}px ${DELIVERY_SLIP_FONT_FAMILY}`;
+    mctx.font = noteFont;
+    const noteLines = wrapParagraphText(mctx, `หมายเหตุ: ${permNote}`, maxContentW - 28);
+    const noteStep = Math.round(notePx * 1.28);
+    const boxH = noteLines.length * noteStep + 24;
+    blocks.push({
+      height: boxH,
+      draw: (ctx, y) => {
+        ctx.save();
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(padX + 1.5, y + 1.5, maxContentW - 3, boxH - 3);
+        ctx.fillStyle = '#000000';
+        ctx.font = noteFont;
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+        noteLines.forEach((line, idx) => {
+          ctx.fillText(line, padX + 14, y + 12 + idx * noteStep);
+        });
+        ctx.restore();
+      },
+    });
+    totalDrawHeight += boxH;
+  }
+
+  const orderNote = (params.orderNote || '').trim();
+  if (orderNote) {
+    addGap(10);
+    addLine(2, true);
+    addTextBlock(`ออเดอร์: ${orderNote}`, 33 * fontScale, 700, 1.28, 'left');
+  }
+
+  const bottomMarginPx = getThermalBottomMarginRasterPx(bottomFeedLines, paperWidth);
+  totalDrawHeight += bottomMarginPx;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = Math.max(120, Math.ceil(totalDrawHeight));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Cannot initialize output 2D canvas context');
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  let y = topPad;
+  for (const block of blocks) {
+    block.draw(ctx, y);
+    y += block.height;
+  }
+
+  return canvas;
+}
+
+export async function renderGrabOrderCanvas(params: {
+  orderCode: string;
+  slipSettings?: Partial<DeliverySlipPrintSettings>;
+  paperWidth?: ThermalPaperWidth;
+  bottomFeedLines?: PrintBottomFeedLines;
+}): Promise<HTMLCanvasElement> {
+  if (typeof document === 'undefined') {
+    throw new Error('Canvas rendering requires a browser document');
+  }
+  if (document.fonts) {
+    try {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => window.setTimeout(resolve, 400)),
+      ]);
+    } catch {
+      // Proceed even if font readiness times out
+    }
+  }
+
+  const formattedCode = formatGrabOrderCode(params.orderCode) || 'GF-';
+  const paperWidth = params.paperWidth ?? currentState.config.paperWidth;
+  const slipCfg: DeliverySlipPrintSettings = {
+    ...DEFAULT_DELIVERY_SLIP_SETTINGS,
+    ...(params.slipSettings || {}),
+  };
+  const bottomFeedLines =
+    params.bottomFeedLines ?? currentState.config.bottomFeedLines ?? 2;
+
+  const width = paperWidth === '80mm' ? 576 : 384;
+  const scale80 = width === 576 ? 1.24 : 1;
+  const fontScale =
+    Math.max(0.75, Math.min(1.45, slipCfg.fontScale || 1)) * scale80;
+  const padX = width === 576 ? 20 : 12;
+  const maxContentW = width - padX * 2;
+
+  const measureCanvas = document.createElement('canvas');
+  measureCanvas.width = width;
+  measureCanvas.height = 100;
+  const mctx = measureCanvas.getContext('2d');
+  if (!mctx) {
+    throw new Error('Cannot initialize 2D canvas context');
+  }
+
+  const labelPx = Math.round(42 * fontScale);
+  const labelFont = `700 ${labelPx}px ${DELIVERY_SLIP_FONT_FAMILY}`;
+  const labelH = Math.round(labelPx * 1.2);
+
+  let codePx = Math.round(92 * fontScale);
+  const minCodePx = Math.round(34 * scale80);
+  while (codePx > minCodePx) {
+    mctx.font = `800 ${codePx}px ${DELIVERY_SLIP_FONT_FAMILY}`;
+    if (mctx.measureText(formattedCode).width <= maxContentW) break;
+    codePx -= 2;
+  }
+  const codeFont = `800 ${codePx}px ${DELIVERY_SLIP_FONT_FAMILY}`;
+  const codeH = Math.round(codePx * 1.15);
+
+  const topPad = Math.round(40 * scale80);
+  const gap = Math.round(10 * scale80);
+  const bottomMarginPx = getThermalBottomMarginRasterPx(bottomFeedLines, paperWidth);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = Math.ceil(topPad + labelH + gap + codeH + bottomMarginPx);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Cannot initialize output 2D canvas context');
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#000000';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.font = labelFont;
+  ctx.fillText('GrabFood', padX, topPad);
+  ctx.font = codeFont;
+  ctx.fillText(formattedCode, padX, topPad + labelH + gap);
+
+  return canvas;
+}
+
+export async function printCanvasToThermalPrinter(
+  canvas: HTMLCanvasElement,
+  options?: {
+    cutPaper?: boolean;
+    bottomFeedLines?: PrintBottomFeedLines;
+  }
+): Promise<void> {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Could not read raster canvas pixels');
+  }
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const speedMode = currentState.config.printSpeedMode ?? 'fast';
+  const bottomFeedLines =
+    options?.bottomFeedLines ?? currentState.config.bottomFeedLines ?? 2;
+  const cutPaper = options?.cutPaper ?? currentState.config.cutPaperOnFinish;
+
+  const escPosBytes = encodeEscPosRasterBands(imgData.data, canvas.width, canvas.height, {
+    bandHeight: speedMode === 'fast' ? 200 : 128,
+    feedLines: getThermalBottomFeedEscLines(bottomFeedLines),
+    cutPaper,
+    luminanceThreshold: 170,
+    skipBlankRows: false,
+  });
+
+  await sendBytesQueued(escPosBytes);
+}
+
+export async function printDeliveryAddressThermal(params: {
+  customer: Pick<CustomerDoc, 'name' | 'phone' | 'address' | 'houseNumber' | 'villageName' | 'notes'>;
+  settings?: SettingsDoc;
+  slipSettings?: Partial<DeliverySlipPrintSettings>;
+  paperWidth?: ThermalPaperWidth;
+  orderNote?: string;
+}): Promise<HTMLCanvasElement> {
+  const canvas = await renderDeliveryAddressCanvas({
+    customer: params.customer,
+    settings: params.settings,
+    slipSettings: params.slipSettings,
+    paperWidth: params.paperWidth,
+    orderNote: params.orderNote,
+    bottomFeedLines: currentState.config.bottomFeedLines ?? 2,
+  });
+  await printCanvasToThermalPrinter(canvas);
+  return canvas;
+}
+
+export async function printGrabOrderThermal(params: {
+  orderCode: string;
+  slipSettings?: Partial<DeliverySlipPrintSettings>;
+  paperWidth?: ThermalPaperWidth;
+}): Promise<HTMLCanvasElement> {
+  const canvas = await renderGrabOrderCanvas({
+    orderCode: params.orderCode,
+    slipSettings: params.slipSettings,
+    paperWidth: params.paperWidth,
+    bottomFeedLines: currentState.config.bottomFeedLines ?? 2,
+  });
+  await printCanvasToThermalPrinter(canvas);
+  return canvas;
 }

@@ -325,7 +325,10 @@ export interface CustomerDoc extends BaseDoc {
   phone: string;
   address: string;
   houseNumber?: string;
+  villageName?: string;
   notes?: string;
+  printCount?: number;
+  lastPrintedAt?: string | number | null;
 }
 
 export interface ImageDoc extends BaseDoc {

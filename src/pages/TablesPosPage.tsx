@@ -120,6 +120,7 @@ import { PaymentModal } from '../components/PaymentModal';
 import { ReceiptModal } from '../components/ReceiptModal';
 import { CustomerManagerModal } from '../components/CustomerManagerModal';
 import { DeliveryAddressModal } from '../components/DeliveryAddressModal';
+import { DeliveryAddressPrinterView } from '../components/DeliveryAddressPrinterView';
 import { TableVisual } from '../components/TableVisual';
 import {
   resolvePosOrderChannels,
@@ -226,8 +227,8 @@ export const TablesPosPage: React.FC<Props> = ({
 
   // POS Navigation & View State
   const [activeZoneId, setActiveZoneId] = useState<string>('');
-  const [topViewMode, setTopViewMode] = useState<'bills' | 'floor' | 'online' | 'rider'>('bills');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null); // null = bills/floor/online/rider view visible
+  const [topViewMode, setTopViewMode] = useState<'bills' | 'floor' | 'online' | 'rider' | 'address_print'>('bills');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null); // null = bills/floor/online/rider/address_print view visible
   const [selectedOnlineOrderId, setSelectedOnlineOrderId] = useState<string | null>(null);
   const btPrinter = useBluetoothPrinter();
   const [printingOnlineOrder, setPrintingOnlineOrder] = useState<OnlineOrderDoc | null>(null);
@@ -2974,6 +2975,26 @@ export const TablesPosPage: React.FC<Props> = ({
                 </span>
               )}
             </button>
+
+            {/* Customer Address & GrabFood Slip Printer Chip */}
+            <button
+              type="button"
+              onClick={() => {
+                setTopViewMode('address_print');
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] flex items-center gap-1.5 ${
+                topViewMode === 'address_print'
+                  ? 'bg-emerald-700 text-white border border-emerald-800 shadow-[0_3px_0_#064e3b,0_6px_14px_-4px_rgba(4,120,87,0.35)] ring-2 ring-emerald-300 ring-offset-1'
+                  : 'bg-white text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 border border-slate-200 shadow-[0_2px_0_#e2e8f0]'
+              }`}
+            >
+              <Printer
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  topViewMode === 'address_print' ? 'text-white' : 'text-emerald-600'
+                }`}
+              />
+              <span>{lang === 'th' ? 'ที่อยู่ / GF' : 'Address / GF'}</span>
+            </button>
           </div>
         </div>
       )}
@@ -3612,6 +3633,15 @@ export const TablesPosPage: React.FC<Props> = ({
                   })}
                 </div>
               )}
+            </div>
+          ) : topViewMode === 'address_print' ? (
+            // Customer Delivery Address & GrabFood Order Number Printer Workspace
+            <div className="relative flex-1 min-h-0 overflow-y-auto bg-slate-100/60">
+              <DeliveryAddressPrinterView
+                customers={customers}
+                settings={settings}
+                lang={lang}
+              />
             </div>
           ) : (
             // Specific Zone Floor Plan (Strictly Read-Only, dynamically sized & auto-fitted to viewport)
