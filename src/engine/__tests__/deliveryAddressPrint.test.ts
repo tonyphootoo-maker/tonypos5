@@ -4,6 +4,7 @@ import {
   buildDeliveryCustomersJsonBackup,
   buildSampleDeliveryCustomers,
   combineCustomerAddress,
+  findCustomersByExactHouseSearch,
   findDuplicateCustomers,
   findDuplicateCustomersByHouseNumber,
   formatGrabOrderCode,
@@ -97,6 +98,22 @@ describe('deliveryAddressPrint helpers', () => {
     expect(matches.map((m) => m.id)).toEqual(['c1', 'c2']);
     expect(findDuplicateCustomersByHouseNumber(existing, '128/4').map((m) => m.id)).toEqual(['c3']);
     expect(findDuplicateCustomersByHouseNumber(existing, '128/456')).toEqual([]);
+  });
+
+  it('finds ONLY exact matching house numbers without returning partial matches or phone matches', () => {
+    const existing: CustomerDoc[] = [
+      makeCustomer({ id: 'c1', houseNumber: '128/45 ซอย 7', phone: '081-111-1111', name: 'พี่ฝน' }),
+      makeCustomer({ id: 'c2', houseNumber: '128/45', villageName: 'เฟส 3', phone: '089-222-2222', name: 'คุณบิว' }),
+      makeCustomer({ id: 'c3', houseNumber: '128/4', phone: '081-128-4500', name: 'คุณโต้ง' }),
+      makeCustomer({ id: 'c4', houseNumber: '128/450', phone: '082-333-3333', name: 'คุณเอก' }),
+    ];
+
+    expect(findCustomersByExactHouseSearch(existing, '')).toEqual([]);
+    expect(findCustomersByExactHouseSearch(existing, '128')).toEqual([]);
+    expect(findCustomersByExactHouseSearch(existing, '128/4').map((m) => m.id)).toEqual(['c3']);
+    expect(findCustomersByExactHouseSearch(existing, '128/45').map((m) => m.id)).toEqual(['c1', 'c2']);
+    expect(findCustomersByExactHouseSearch(existing, '128/45 ซอย 7').map((m) => m.id)).toEqual(['c1']);
+    expect(findCustomersByExactHouseSearch(existing, '081-128-4500')).toEqual([]);
   });
 
   it('detects duplicate house numbers, normalized phone numbers, and names while respecting ignoreCustomerId', () => {

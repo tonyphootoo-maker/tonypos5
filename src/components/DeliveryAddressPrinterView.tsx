@@ -25,13 +25,13 @@ import {
 } from 'lucide-react';
 import { CustomerDoc, Language, SettingsDoc } from '../types';
 import { deleteDocument, saveDocumentAuto } from '../data/db';
-import { searchCustomers } from '../engine/customers';
 import {
   buildDeliveryCustomersCsvBackup,
   buildDeliveryCustomersJsonBackup,
   buildSampleDeliveryCustomers,
   combineCustomerAddress,
   DeliverySlipPrintSettings,
+  findCustomersByExactHouseSearch,
   findDuplicateCustomersByHouseNumber,
   formatGrabOrderCode,
   formatHouseNumberLabel,
@@ -157,11 +157,11 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     });
   };
 
-  // Only show customer cards when the user types a house number / query
+  // Show ONLY customer card(s) matching the exact house number being searched
   const hasSearchQuery = searchQuery.trim().length > 0;
   const visibleCustomers = useMemo(() => {
     if (!hasSearchQuery) return [];
-    return searchCustomers(customers, searchQuery);
+    return findCustomersByExactHouseSearch(customers, searchQuery);
   }, [customers, searchQuery, hasSearchQuery]);
 
   const selectedCustomer = useMemo(() => {
@@ -762,24 +762,32 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
                 </div>
               ) : null
             ) : visibleCustomers.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center space-y-2.5">
-                <div className="text-sm font-bold text-slate-700">
-                  {isTh ? 'ไม่พบลูกค้าที่ตรงกับบ้านเลขที่นี้' : 'No matching customers found'}
+              <div
+                role="alert"
+                className="rounded-xl border-2 border-amber-300 bg-amber-50/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-amber-950">
+                      {isTh
+                        ? `ไม่พบข้อมูลบ้านเลขที่ "${searchQuery.trim()}"`
+                        : `House number "${searchQuery.trim()}" not found`}
+                    </div>
+                    <p className="text-xs text-amber-800 mt-0.5">
+                      {isTh
+                        ? 'บ้านเลขที่นี้ยังไม่ได้บันทึกไว้ในระบบ สามารถกดเพิ่มข้อมูลได้เลย'
+                        : 'This house number is not saved yet. Tap Add Data to save it.'}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-slate-500">
-                  {isTh
-                    ? 'ตรวจสอบเลขที่บ้านหรือเพิ่มเป็นลูกค้าใหม่ได้ทันที'
-                    : 'Check house number or add as a new customer.'}
-                </p>
                 <button
                   type="button"
                   onClick={() => openAddCustomerForm(searchQuery)}
-                  className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 shadow-xs"
                 >
-                  <UserPlus className="w-4 h-4" />
-                  <span>
-                    {isTh ? `เพิ่มลูกค้าใหม่ "${searchQuery}"` : `Add "${searchQuery}"`}
-                  </span>
+                  <UserPlus className="w-4 h-4 shrink-0" />
+                  <span>{isTh ? 'เพิ่มข้อมูล' : 'Add Data'}</span>
                 </button>
               </div>
             ) : (

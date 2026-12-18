@@ -164,6 +164,47 @@ export function findDuplicateCustomersByHouseNumber(
   return matches;
 }
 
+/**
+ * Exact house-number lookup used by the Delivery Address search box:
+ * shows ONLY customer card(s) belonging to the requested house number so staff can
+ * verify whether this specific house number is already saved (or get a clear not-found alert).
+ */
+export function findCustomersByExactHouseSearch(
+  customers: CustomerDoc[],
+  rawQuery: string
+): CustomerDoc[] {
+  const trimmed = (rawQuery || '').trim();
+  if (!trimmed) return [];
+
+  const targetKey = normalizeHouseNumberKey(trimmed);
+  if (!targetKey) return [];
+
+  const stripPrefixCompact = (s: string) =>
+    s
+      .trim()
+      .toLowerCase()
+      .replace(/^(?:บ้าน\s*-\s*|บ้านเลขที่\s*|เลขที่\s*|no\.?\s*|#\s*)/i, '')
+      .replace(/\s+/g, '');
+
+  const queryCompact = stripPrefixCompact(trimmed);
+  const querySuffix = queryCompact.startsWith(targetKey)
+    ? queryCompact.slice(targetKey.length)
+    : '';
+
+  return customers.filter((c) => {
+    const { houseNumber, villageName } = splitCustomerAddress(c);
+    const custHouseRaw = houseNumber || c.address || '';
+    const custKey = normalizeHouseNumberKey(custHouseRaw);
+    if (!custKey || custKey !== targetKey) return false;
+
+    if (querySuffix) {
+      const custFullCompact = stripPrefixCompact(`${custHouseRaw} ${villageName || ''}`);
+      return custFullCompact.includes(querySuffix);
+    }
+    return true;
+  });
+}
+
 export interface DuplicateCustomerMatch {
   customer: CustomerDoc;
   reasons: ('house' | 'phone' | 'name')[];
