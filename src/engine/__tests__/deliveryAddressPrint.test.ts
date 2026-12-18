@@ -5,8 +5,10 @@ import {
   buildSampleDeliveryCustomers,
   combineCustomerAddress,
   findDuplicateCustomers,
+  findDuplicateCustomersByHouseNumber,
   formatGrabOrderCode,
   formatHouseNumberLabel,
+  normalizeHouseNumberKey,
   parseDeliveryCustomersBackup,
   splitCustomerAddress,
 } from '../deliveryAddressPrint';
@@ -78,6 +80,23 @@ describe('deliveryAddressPrint helpers', () => {
   it('combines house number and village name cleanly', () => {
     expect(combineCustomerAddress('128/45', 'เฟส 2')).toBe('128/45\nเฟส 2');
     expect(combineCustomerAddress('128/45', '')).toBe('128/45');
+  });
+
+  it('detects duplicate house numbers accurately without false positives on partial prefixes', () => {
+    expect(normalizeHouseNumberKey('บ้านเลขที่ 128 / 45 ซอย 7')).toBe('128/45');
+    expect(normalizeHouseNumberKey('บ้าน - 54/9')).toBe('54/9');
+    expect(normalizeHouseNumberKey('99/1ก')).toBe('99/1ก');
+
+    const existing: CustomerDoc[] = [
+      makeCustomer({ id: 'c1', houseNumber: '128/45 ซอย 7', name: 'พี่ฝน' }),
+      makeCustomer({ id: 'c2', houseNumber: '128/45', name: 'น้องบิว', address: '128/45\nเฟส 2' }),
+      makeCustomer({ id: 'c3', houseNumber: '128/4', name: 'คุณโต้ง', address: '128/4\nเฟส 1' }),
+    ];
+
+    const matches = findDuplicateCustomersByHouseNumber(existing, '128 / 45');
+    expect(matches.map((m) => m.id)).toEqual(['c1', 'c2']);
+    expect(findDuplicateCustomersByHouseNumber(existing, '128/4').map((m) => m.id)).toEqual(['c3']);
+    expect(findDuplicateCustomersByHouseNumber(existing, '128/456')).toEqual([]);
   });
 
   it('detects duplicate house numbers, normalized phone numbers, and names while respecting ignoreCustomerId', () => {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bluetooth,
   BluetoothConnected,
   CheckCircle2,
@@ -31,7 +32,7 @@ import {
   buildSampleDeliveryCustomers,
   combineCustomerAddress,
   DeliverySlipPrintSettings,
-  findDuplicateCustomers,
+  findDuplicateCustomersByHouseNumber,
   formatGrabOrderCode,
   formatHouseNumberLabel,
   loadDeliverySlipSettings,
@@ -85,16 +86,13 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     loadDeliverySlipSettings()
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [showAllCustomers, setShowAllCustomers] = useState(false);
   const [grabOrderInput, setGrabOrderInput] = useState('');
   const [lastPrintedGrab, setLastPrintedGrab] = useState('');
   const [keypadTarget, setKeypadTarget] = useState<KeypadTarget>('search');
   const [useSystemKeyboard, setUseSystemKeyboard] = useState(false);
 
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
-  const [activePreviewMode, setActivePreviewMode] = useState<'address' | 'grab'>('address');
-  const [previewPngUrl, setPreviewPngUrl] = useState<string>('');
-  const [previewDims, setPreviewDims] = useState<{ w: number; h: number }>({ w: 384, h: 240 });
+  const [activePrintKind, setActivePrintKind] = useState<'address' | 'grab'>('address');
 
   const [isPrintingNow, setIsPrintingNow] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -116,6 +114,11 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
   const [formNotes, setFormNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
+  const [duplicateAlertState, setDuplicateAlertState] = useState<{
+    houseNumber: string;
+    duplicates: CustomerDoc[];
+    andPrint: boolean;
+  } | null>(null);
 
   const [deleteTargetCustomer, setDeleteTargetCustomer] = useState<CustomerDoc | null>(null);
   const [isImportingSample, setIsImportingSample] = useState(false);
@@ -154,91 +157,22 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     });
   };
 
-  // Search / recent sorting
+  // Only show customer cards when the user types a house number / query
+  const hasSearchQuery = searchQuery.trim().length > 0;
   const visibleCustomers = useMemo(() => {
-    if (searchQuery.trim()) {
-      return searchCustomers(customers, searchQuery);
-    }
-    const sorted = [...customers].sort((a, b) => {
-      const ap = Number(a.printCount) || 0;
-      const bp = Number(b.printCount) || 0;
-      if (bp !== ap) return bp - ap;
-      return String(b.updatedAt || b.createdAt || '').localeCompare(
-        String(a.updatedAt || a.createdAt || '')
-      );
-    });
-    return showAllCustomers ? sorted : sorted.slice(0, 8);
-  }, [customers, searchQuery, showAllCustomers]);
+    if (!hasSearchQuery) return [];
+    return searchCustomers(customers, searchQuery);
+  }, [customers, searchQuery, hasSearchQuery]);
 
   const selectedCustomer = useMemo(() => {
-    if (selectedCustomerId) {
-      const found = customers.find((c) => c.id === selectedCustomerId);
-      if (found) return found;
-    }
-    return visibleCustomers[0] || customers[0] || null;
-  }, [selectedCustomerId, customers, visibleCustomers]);
+    if (!selectedCustomerId) return null;
+    return customers.find((c) => c.id === selectedCustomerId) || null;
+  }, [selectedCustomerId, customers]);
 
   const normalizedGrabCode = useMemo(
     () => formatGrabOrderCode(grabOrderInput),
     [grabOrderInput]
   );
-
-  // Switch live preview smoothly between GrabFood code and selected Customer
-  useEffect(() => {
-    if (keypadTarget === 'grab' && normalizedGrabCode) {
-      setActivePreviewMode('grab');
-    } else if (selectedCustomer) {
-      setActivePreviewMode('address');
-    } else if (normalizedGrabCode) {
-      setActivePreviewMode('grab');
-    }
-  }, [keypadTarget, normalizedGrabCode, selectedCustomer]);
-
-  // Render live thermal preview image matching real print canvas
-  useEffect(() => {
-    let cancelled = false;
-    const render = async () => {
-      try {
-        let canvas: HTMLCanvasElement | null = null;
-        if (activePreviewMode === 'grab' && (normalizedGrabCode || lastPrintedGrab)) {
-          canvas = await renderGrabOrderCanvas({
-            orderCode: normalizedGrabCode || lastPrintedGrab,
-            slipSettings,
-            paperWidth: printer.config.paperWidth,
-            bottomFeedLines: 1,
-          });
-        } else if (selectedCustomer) {
-          canvas = await renderDeliveryAddressCanvas({
-            customer: selectedCustomer,
-            settings,
-            slipSettings,
-            paperWidth: printer.config.paperWidth,
-            bottomFeedLines: 1,
-          });
-        }
-        if (!cancelled && canvas) {
-          setPreviewDims({ w: canvas.width, h: canvas.height });
-          setPreviewPngUrl(canvas.toDataURL('image/png'));
-        } else if (!cancelled && !canvas) {
-          setPreviewPngUrl('');
-        }
-      } catch {
-        // Ignore preview error in non-canvas environments
-      }
-    };
-    void render();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    activePreviewMode,
-    normalizedGrabCode,
-    lastPrintedGrab,
-    selectedCustomer,
-    settings,
-    slipSettings,
-    printer.config.paperWidth,
-  ]);
 
   const incrementCustomerPrintStats = async (cust: CustomerDoc) => {
     try {
@@ -255,7 +189,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
 
   const handlePrintCustomerAddress = async (cust: CustomerDoc, orderNote = '') => {
     setSelectedCustomerId(cust.id);
-    setActivePreviewMode('address');
+    setActivePrintKind('address');
     setIsPrintingNow(true);
     try {
       const split = splitCustomerAddress(cust);
@@ -330,7 +264,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
       return;
     }
 
-    setActivePreviewMode('grab');
+    setActivePrintKind('grab');
     setIsPrintingNow(true);
     try {
       if (hasPairedThermalPrinter()) {
@@ -423,6 +357,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     setFormPhone(looksLikePhone ? trimmed : '');
     setFormNotes('');
     setFormError(null);
+    setDuplicateAlertState(null);
     setIsFormOpen(true);
   };
 
@@ -435,31 +370,24 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     setFormPhone(cust.phone || '');
     setFormNotes(cust.notes || '');
     setFormError(null);
+    setDuplicateAlertState(null);
     setIsFormOpen(true);
   };
 
-  const duplicateMatches = useMemo(() => {
-    if (!isFormOpen) return [];
-    return findDuplicateCustomers(
-      customers,
-      { houseNumber: formHouseNumber, phone: formPhone, name: formName },
-      editingCustomer?.id
-    );
-  }, [isFormOpen, customers, formHouseNumber, formPhone, formName, editingCustomer]);
+  const duplicateHouseMatches = useMemo(() => {
+    if (!isFormOpen || editingCustomer) return [];
+    return findDuplicateCustomersByHouseNumber(customers, formHouseNumber);
+  }, [isFormOpen, editingCustomer, customers, formHouseNumber]);
 
-  const handleSaveCustomer = async (andPrint: boolean) => {
+  const performSaveCustomer = async (andPrint: boolean) => {
     const house = formHouseNumber.trim();
     const village = formVillageName.trim();
     const name = formName.trim();
     const phone = formPhone.trim();
     const notes = formNotes.trim();
 
-    if (!house && !village) {
-      setFormError(isTh ? 'กรุณากรอกบ้านเลขที่ หรือรายละเอียดหมู่บ้าน' : 'Please enter house number or village details.');
-      return;
-    }
-
     setFormError(null);
+    setDuplicateAlertState(null);
     setIsSavingCustomer(true);
     try {
       const nowIso = new Date().toISOString();
@@ -493,6 +421,33 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     } finally {
       setIsSavingCustomer(false);
     }
+  };
+
+  const handleSaveCustomer = async (andPrint: boolean) => {
+    const house = formHouseNumber.trim();
+    const village = formVillageName.trim();
+
+    if (!house && !village) {
+      setFormError(
+        isTh ? 'กรุณากรอกบ้านเลขที่ หรือรายละเอียดหมู่บ้าน' : 'Please enter house number or village details.'
+      );
+      return;
+    }
+
+    // When adding a new customer, check duplicate house numbers and ask user to Cancel or Continue Saving
+    if (!editingCustomer && house) {
+      const duplicates = findDuplicateCustomersByHouseNumber(customers, house);
+      if (duplicates.length > 0) {
+        setDuplicateAlertState({
+          houseNumber: house,
+          duplicates,
+          andPrint,
+        });
+        return;
+      }
+    }
+
+    await performSaveCustomer(andPrint);
   };
 
   const handleConfirmDeleteCustomer = async () => {
@@ -717,80 +672,9 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Left: Customer Address Search + GrabFood Printer */}
+        {/* Left: 1) Customer Address Search (Top), 2) GrabFood Order Number (Bottom) */}
         <div className="lg:col-span-7 space-y-4">
-          {/* 1. GrabFood Quick Print Card */}
-          <section
-            onClick={() => setKeypadTarget('grab')}
-            className={`bg-white rounded-2xl border-2 p-4 space-y-3 transition-colors ${
-              keypadTarget === 'grab'
-                ? 'border-emerald-500 ring-4 ring-emerald-500/10'
-                : 'border-slate-200'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <h3 className="text-sm sm:text-base font-extrabold text-emerald-800 flex items-center gap-2">
-                  <span>GrabFood</span>
-                  <span className="text-xs font-semibold text-slate-500">
-                    · {isTh ? 'พิมพ์ใบเลขออเดอร์' : 'Order Number Slip'}
-                  </span>
-                </h3>
-              </div>
-              {lastPrintedGrab && (
-                <span className="text-xs font-semibold text-emerald-700 tabular-nums">
-                  {isTh ? `พิมพ์ล่าสุด: ${lastPrintedGrab}` : `Last printed: ${lastPrintedGrab}`}
-                </span>
-              )}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handlePrintGrabOrder();
-              }}
-              className="flex items-stretch gap-2"
-            >
-              <div className="px-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-black text-xl sm:text-2xl flex items-center shrink-0 select-none">
-                GF-
-              </div>
-              <input
-                ref={grabInputRef}
-                type="text"
-                inputMode={useSystemKeyboard ? 'text' : 'none'}
-                value={grabOrderInput}
-                onFocus={() => setKeypadTarget('grab')}
-                onChange={(e) => setGrabOrderInput(e.target.value)}
-                placeholder={isTh ? 'เลข order เช่น 408' : 'Order # e.g. 408'}
-                aria-label="GrabFood order number"
-                className="flex-1 min-w-0 min-h-[52px] px-4 rounded-xl bg-slate-50 border border-emerald-300 text-slate-900 font-extrabold text-2xl sm:text-3xl tabular-nums focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-              />
-              {grabOrderInput && (
-                <button
-                  type="button"
-                  onClick={() => setGrabOrderInput('')}
-                  aria-label={isTh ? 'ล้าง' : 'Clear'}
-                  className="px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer shrink-0"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              )}
-              <button
-                type="submit"
-                disabled={isPrintingNow}
-                className="px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-50 shrink-0 shadow-xs"
-              >
-                {isPrintingNow && activePreviewMode === 'grab' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Printer className="w-4 h-4" />
-                )}
-                <span>{isTh ? 'พิมพ์' : 'Print'}</span>
-              </button>
-            </form>
-          </section>
-
-          {/* 2. Customer Delivery Address Directory & Print */}
+          {/* 1. Customer Delivery Address Directory & Print */}
           <section
             onClick={() => setKeypadTarget('search')}
             className={`bg-white rounded-2xl border-2 p-4 space-y-3 transition-colors ${
@@ -803,7 +687,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
               <h3 className="text-sm sm:text-base font-extrabold text-orange-700 flex items-center gap-2">
                 <Home className="w-4 h-4 shrink-0" />
                 <span>
-                  {isTh ? 'ค้นหาที่อยู่ลูกค้าเพื่อพิมพ์ใบปะหน้า' : 'Customer Address Directory'}
+                  {isTh ? 'ค้นหาที่อยู่ลูกค้าเพื่อพิมพ์ใบปะหน้า' : 'Customer Address Search'}
                 </span>
               </h3>
               <span className="text-xs font-semibold text-slate-500 tabular-nums">
@@ -813,99 +697,79 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
               </span>
             </div>
 
-            <div className="relative flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  inputMode={useSystemKeyboard ? 'text' : 'none'}
-                  value={searchQuery}
-                  onFocus={() => setKeypadTarget('search')}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={
-                    isTh
-                      ? 'พิมพ์บ้านเลขที่, หมู่บ้าน, ชื่อ หรือเบอร์โทร...'
-                      : 'Search house no., village, name, or phone...'
-                  }
-                  className="w-full min-h-[48px] pl-10 pr-10 rounded-xl bg-slate-50 border border-slate-300 text-sm sm:text-base font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label={isTh ? 'ล้างคำค้นหา' : 'Clear search'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {customers.length > 8 && !searchQuery.trim() && (
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                inputMode={useSystemKeyboard ? 'text' : 'none'}
+                value={searchQuery}
+                onFocus={() => setKeypadTarget('search')}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  isTh
+                    ? 'พิมพ์บ้านเลขที่ เพื่อแสดงข้อมูลลูกค้า...'
+                    : 'Type house number to find customer...'
+                }
+                className="w-full min-h-[52px] pl-10 pr-10 rounded-xl bg-slate-50 border border-slate-300 text-base sm:text-lg font-bold text-slate-900 placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+              />
+              {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setShowAllCustomers((s) => !s)}
-                  className="px-3 min-h-[48px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
+                  onClick={() => setSearchQuery('')}
+                  aria-label={isTh ? 'ล้างคำค้นหา' : 'Clear search'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
-                  {showAllCustomers
-                    ? isTh
-                      ? 'แสดงล่าสุด'
-                      : 'Show Recent'
-                    : isTh
-                    ? `ดูทั้งหมด (${customers.length})`
-                    : `Show All (${customers.length})`}
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
 
-            {/* Customer List Results */}
-            {customers.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center space-y-3">
-                <Home className="w-8 h-8 text-slate-300 mx-auto" />
-                <div>
-                  <div className="text-sm font-bold text-slate-800">
-                    {isTh ? 'ยังไม่มีรายชื่อลูกค้าในระบบ' : 'No saved customers yet'}
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
+            {/* Customer List Results: shown ONLY after typing a house number / query */}
+            {!hasSearchQuery ? (
+              customers.length === 0 ? (
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-1 text-xs text-slate-500">
+                  <span>
                     {isTh
-                      ? 'เพิ่มบ้านเลขที่ลูกค้าครั้งเดียว ค้นหาและพิมพ์ใบปะหน้าตัวใหญ่ให้ไรเดอร์ได้ทันที'
-                      : 'Save house numbers once and print oversized delivery labels in one tap.'}
-                  </p>
+                      ? 'ยังไม่มีรายชื่อลูกค้าในระบบ'
+                      : 'No saved customers yet.'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openAddCustomerForm();
+                      }}
+                      className="text-orange-700 font-bold hover:underline cursor-pointer"
+                    >
+                      {isTh ? '+ เพิ่มลูกค้าคนแรก' : '+ Add Customer'}
+                    </button>
+                    <span className="text-slate-300">·</span>
+                    <button
+                      type="button"
+                      disabled={isImportingSample}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleLoadSampleCustomers();
+                      }}
+                      className="text-slate-600 font-semibold hover:text-slate-900 hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      <span>{isTh ? 'ลองเพิ่มข้อมูลตัวอย่าง 5 ราย' : 'Load 5 Samples'}</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center justify-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => openAddCustomerForm()}
-                    className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    <span>{isTh ? 'เพิ่มลูกค้าคนแรก' : 'Add First Customer'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isImportingSample}
-                    onClick={handleLoadSampleCustomers}
-                    className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    {isImportingSample ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-4 h-4 text-amber-500" />
-                    )}
-                    <span>{isTh ? 'ลองเพิ่มข้อมูลตัวอย่าง 5 ราย' : 'Load 5 Samples'}</span>
-                  </button>
-                </div>
-              </div>
+              ) : null
             ) : visibleCustomers.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center space-y-2.5">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center space-y-2.5">
                 <div className="text-sm font-bold text-slate-700">
-                  {isTh ? 'ไม่พบลูกค้าที่ตรงกับคำค้นหา' : 'No matching customers found'}
+                  {isTh ? 'ไม่พบลูกค้าที่ตรงกับบ้านเลขที่นี้' : 'No matching customers found'}
                 </div>
                 <p className="text-xs text-slate-500">
                   {isTh
-                    ? 'ลองพิมพ์เฉพาะเลขบ้านเลขที่ เช่น 128/45 หรือเพิ่มเป็นลูกค้าใหม่'
-                    : 'Try searching by house number or add a new customer.'}
+                    ? 'ตรวจสอบเลขที่บ้านหรือเพิ่มเป็นลูกค้าใหม่ได้ทันที'
+                    : 'Check house number or add as a new customer.'}
                 </p>
                 <button
                   type="button"
@@ -925,15 +789,12 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
                   const houseLabel = formatHouseNumberLabel(
                     split.houseNumber || (!split.villageName ? cust.address : '')
                   );
-                  const isSelected = selectedCustomer?.id === cust.id && activePreviewMode === 'address';
+                  const isSelected = selectedCustomer?.id === cust.id;
 
                   return (
                     <article
                       key={cust.id}
-                      onClick={() => {
-                        setSelectedCustomerId(cust.id);
-                        setActivePreviewMode('address');
-                      }}
+                      onClick={() => setSelectedCustomerId(cust.id)}
                       className={`rounded-2xl border p-3.5 transition-all cursor-pointer space-y-2.5 ${
                         isSelected
                           ? 'bg-orange-50/50 border-orange-400 shadow-xs'
@@ -1030,11 +891,81 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
               </div>
             )}
           </section>
+
+          {/* 2. GrabFood Quick Print Card (Swapped below Customer Address Search) */}
+          <section
+            onClick={() => setKeypadTarget('grab')}
+            className={`bg-white rounded-2xl border-2 p-4 space-y-3 transition-colors ${
+              keypadTarget === 'grab'
+                ? 'border-emerald-500 ring-4 ring-emerald-500/10'
+                : 'border-slate-200'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-emerald-800 flex items-center gap-2">
+                  <span>GrabFood</span>
+                  <span className="text-xs font-semibold text-slate-500">
+                    · {isTh ? 'พิมพ์ใบเลขออเดอร์' : 'Order Number Slip'}
+                  </span>
+                </h3>
+              </div>
+              {lastPrintedGrab && (
+                <span className="text-xs font-semibold text-emerald-700 tabular-nums">
+                  {isTh ? `พิมพ์ล่าสุด: ${lastPrintedGrab}` : `Last printed: ${lastPrintedGrab}`}
+                </span>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handlePrintGrabOrder();
+              }}
+              className="flex items-stretch gap-2"
+            >
+              <div className="px-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-black text-xl sm:text-2xl flex items-center shrink-0 select-none">
+                GF-
+              </div>
+              <input
+                ref={grabInputRef}
+                type="text"
+                inputMode={useSystemKeyboard ? 'text' : 'none'}
+                value={grabOrderInput}
+                onFocus={() => setKeypadTarget('grab')}
+                onChange={(e) => setGrabOrderInput(e.target.value)}
+                placeholder={isTh ? 'เลข order เช่น 408' : 'Order # e.g. 408'}
+                aria-label="GrabFood order number"
+                className="flex-1 min-w-0 min-h-[52px] px-4 rounded-xl bg-slate-50 border border-emerald-300 text-slate-900 font-extrabold text-2xl sm:text-3xl tabular-nums focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+              />
+              {grabOrderInput && (
+                <button
+                  type="button"
+                  onClick={() => setGrabOrderInput('')}
+                  aria-label={isTh ? 'ล้าง' : 'Clear'}
+                  className="px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={isPrintingNow}
+                className="px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-50 shrink-0 shadow-xs"
+              >
+                {isPrintingNow && activePrintKind === 'grab' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Printer className="w-4 h-4" />
+                )}
+                <span>{isTh ? 'พิมพ์' : 'Print'}</span>
+              </button>
+            </form>
+          </section>
         </div>
 
-        {/* Right: Built-in Touch Numpad + Live Slip Preview */}
-        <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-3">
-          {/* 1. Touch Keypad */}
+        {/* Right: Built-in Touch Numpad (Live Thermal Label Preview card removed) */}
+        <div className="lg:col-span-5 lg:sticky lg:top-3">
           <section className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex-1 grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
@@ -1175,44 +1106,6 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
               )}
             </div>
           </section>
-
-          {/* 2. Live Thermal Receipt Label Preview */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-extrabold text-slate-800">
-                {isTh ? 'ตัวอย่างใบปะหน้าที่จะพิมพ์จริง' : 'Live Thermal Label Preview'}
-              </span>
-              <span className="text-slate-500 font-semibold tabular-nums">
-                {printer.config.paperWidth} · {previewDims.w}×{previewDims.h} px
-              </span>
-            </div>
-
-            <div className="rounded-xl bg-slate-100 border border-slate-200 p-3 flex justify-center max-h-[340px] overflow-y-auto">
-              {previewPngUrl ? (
-                <div
-                  className="bg-white border border-slate-300 shadow-xs overflow-hidden rounded-xs"
-                  style={{
-                    width:
-                      printer.config.paperWidth === '80mm'
-                        ? 'min(100%, 300px)'
-                        : 'min(100%, 240px)',
-                  }}
-                >
-                  <img
-                    src={previewPngUrl}
-                    alt={isTh ? 'ตัวอย่างใบปะหน้า' : 'Slip Preview'}
-                    className="w-full h-auto block"
-                  />
-                </div>
-              ) : (
-                <div className="py-10 text-center text-xs text-slate-400">
-                  {isTh
-                    ? 'เลือกลูกค้าหรือพิมพ์เลข GrabFood เพื่อดูตัวอย่าง'
-                    : 'Select a customer or type a GrabFood order # to preview.'}
-                </div>
-              )}
-            </div>
-          </section>
         </div>
       </div>
 
@@ -1255,27 +1148,30 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
                 </div>
               )}
 
-              {duplicateMatches.length > 0 && (
+              {duplicateHouseMatches.length > 0 && (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs text-amber-950">
-                  <div className="font-bold">
-                    {isTh
-                      ? `พบข้อมูลลูกค้าที่อาจซ้ำกัน ${duplicateMatches.length} ราย:`
-                      : `Found ${duplicateMatches.length} potential duplicate(s):`}
+                  <div className="font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      {isTh
+                        ? `พบบ้านเลขที่เดียวกันในระบบแล้ว ${duplicateHouseMatches.length} ราย (กดบันทึกเพื่อยืนยันเพิ่มรายการใหม่ได้):`
+                        : `Found ${duplicateHouseMatches.length} existing record(s) with this house number:`}
+                    </span>
                   </div>
-                  {duplicateMatches.slice(0, 2).map((m) => (
+                  {duplicateHouseMatches.slice(0, 2).map((dup) => (
                     <div
-                      key={m.customer.id}
+                      key={dup.id}
                       className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-amber-200"
                     >
                       <span className="truncate">
-                        {splitCustomerAddress(m.customer).houseNumber || m.customer.address} · {m.customer.name}
+                        {splitCustomerAddress(dup).houseNumber || dup.address} · {dup.name}
                       </span>
                       <button
                         type="button"
-                        onClick={() => openEditCustomerForm(m.customer)}
+                        onClick={() => openEditCustomerForm(dup)}
                         className="text-orange-700 font-bold hover:underline shrink-0 cursor-pointer"
                       >
-                        {isTh ? 'แก้ไขรายนี้' : 'Edit'}
+                        {isTh ? 'ดู/แก้ไขรายนี้' : 'Edit'}
                       </button>
                     </div>
                   ))}
@@ -1373,6 +1269,100 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
               >
                 <Printer className="w-4 h-4" />
                 <span>{isTh ? 'บันทึกและพิมพ์ทันที' : 'Save & Print'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate House Number Confirmation Alert Dialog */}
+      {duplicateAlertState && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-3 bg-slate-950/65 backdrop-blur-xs"
+          onClick={() => setDuplicateAlertState(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className="modal-panel bg-white rounded-3xl shadow-2xl max-w-md w-full border border-amber-300"
+          >
+            <div className="modal-header bg-amber-500 text-white flex items-center justify-between">
+              <h3 className="font-extrabold text-base flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <span>{isTh ? 'แจ้งเตือน: พบเลขที่บ้านซ้ำกัน' : 'Duplicate House Number Alert'}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDuplicateAlertState(null)}
+                className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="modal-body space-y-3 text-xs sm:text-sm">
+              <p className="font-bold text-slate-900">
+                {isTh
+                  ? `เลขที่บ้าน "${duplicateAlertState.houseNumber}" มีบันทึกไว้แล้วในระบบ ${duplicateAlertState.duplicates.length} รายการ:`
+                  : `House number "${duplicateAlertState.houseNumber}" already exists (${duplicateAlertState.duplicates.length} record(s)):`}
+              </p>
+
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {duplicateAlertState.duplicates.map((dup) => {
+                  const split = splitCustomerAddress(dup);
+                  return (
+                    <div
+                      key={dup.id}
+                      className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 space-y-0.5 text-xs"
+                    >
+                      <div className="font-extrabold text-slate-900">
+                        {formatHouseNumberLabel(split.houseNumber || dup.address)}
+                      </div>
+                      {split.villageName && (
+                        <div className="text-slate-700 font-semibold">{split.villageName}</div>
+                      )}
+                      <div className="text-slate-600 flex flex-wrap gap-x-2">
+                        {dup.name && <span>{dup.name}</span>}
+                        {dup.phone && <span className="tabular-nums text-emerald-700">{dup.phone}</span>}
+                      </div>
+                      {dup.notes && (
+                        <div className="text-amber-900">{isTh ? 'หมายเหตุ:' : 'Note:'} {dup.notes}</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {isTh
+                  ? 'หากกด "บันทึกต่อ" ระบบจะเพิ่มรายการใหม่เพิ่มอีก 1 รายการ (ไม่บันทึกทับข้อมูลเดิม)'
+                  : 'Choose "Save Anyway" to add a separate new record without overwriting the existing one.'}
+              </p>
+            </div>
+
+            <div className="modal-footer bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingCustomer}
+                onClick={() => setDuplicateAlertState(null)}
+                className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                {isTh ? 'ยกเลิก' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isSavingCustomer}
+                onClick={() => void performSaveCustomer(duplicateAlertState.andPrint)}
+                className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {isSavingCustomer
+                  ? isTh
+                    ? 'กำลังบันทึก...'
+                    : 'Saving...'
+                  : isTh
+                  ? 'บันทึกต่อ'
+                  : 'Save Anyway'}
               </button>
             </div>
           </div>

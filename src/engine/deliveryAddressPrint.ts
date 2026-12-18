@@ -128,6 +128,42 @@ export function combineCustomerAddress(houseNumber: string, villageName: string)
   return [houseNumber.trim(), villageName.trim()].filter(Boolean).join('\n');
 }
 
+export function normalizeHouseNumberKey(rawHouseNumber: string): string {
+  const cleaned = (rawHouseNumber || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:บ้าน\s*-\s*|บ้านเลขที่\s*|เลขที่\s*|no\.?\s*|#\s*)/i, '')
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*-\s*/g, '-')
+    .trim();
+  if (!cleaned) return '';
+  const coreMatch = cleaned.match(/^(\d+(?:\/\d+)?(?:-\d+)?[a-zก-ฮ]*)/i);
+  if (coreMatch && coreMatch[1]) {
+    return coreMatch[1].toLowerCase();
+  }
+  return cleaned.replace(/\s+/g, '');
+}
+
+export function findDuplicateCustomersByHouseNumber(
+  customers: CustomerDoc[],
+  rawHouseNumber: string,
+  ignoreCustomerId?: string | null
+): CustomerDoc[] {
+  const targetKey = normalizeHouseNumberKey(rawHouseNumber);
+  if (!targetKey) return [];
+
+  const matches: CustomerDoc[] = [];
+  for (const c of customers) {
+    if (ignoreCustomerId && c.id === ignoreCustomerId) continue;
+    const { houseNumber } = splitCustomerAddress(c);
+    const cKey = normalizeHouseNumberKey(houseNumber || c.address || '');
+    if (cKey && cKey === targetKey) {
+      matches.push(c);
+    }
+  }
+  return matches;
+}
+
 export interface DuplicateCustomerMatch {
   customer: CustomerDoc;
   reasons: ('house' | 'phone' | 'name')[];
@@ -138,7 +174,7 @@ export function findDuplicateCustomers(
   candidate: { houseNumber?: string; phone?: string; name?: string },
   ignoreCustomerId?: string | null
 ): DuplicateCustomerMatch[] {
-  const candHouse = (candidate.houseNumber || '').replace(/\s+/g, '').toLowerCase();
+  const candHouse = normalizeHouseNumberKey(candidate.houseNumber || '');
   const candPhone = normalizePhoneDigits(candidate.phone || '');
   const candName = (candidate.name || '').replace(/\s+/g, '').toLowerCase();
 
@@ -147,7 +183,7 @@ export function findDuplicateCustomers(
     if (ignoreCustomerId && c.id === ignoreCustomerId) continue;
     const reasons: ('house' | 'phone' | 'name')[] = [];
     const { houseNumber } = splitCustomerAddress(c);
-    const cHouse = houseNumber.replace(/\s+/g, '').toLowerCase();
+    const cHouse = normalizeHouseNumberKey(houseNumber || c.address || '');
     const cPhone = normalizePhoneDigits(c.phone || '');
     const cName = (c.name || '').replace(/\s+/g, '').toLowerCase();
 
