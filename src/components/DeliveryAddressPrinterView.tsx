@@ -21,10 +21,12 @@ import {
   Upload,
   Usb,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { CustomerDoc, Language, SettingsDoc } from '../types';
 import { deleteDocument, saveDocumentAuto } from '../data/db';
+import { searchCustomers } from '../engine/customers';
 import {
   buildDeliveryCustomersCsvBackup,
   buildDeliveryCustomersJsonBackup,
@@ -99,6 +101,8 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
 
   // Modals
   const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
+  const [isAllCustomersModalOpen, setIsAllCustomersModalOpen] = useState(false);
+  const [allCustomersModalFilter, setAllCustomersModalFilter] = useState('');
   const [isSlipSettingsOpen, setIsSlipSettingsOpen] = useState(false);
   const [orderNoteModalCustomer, setOrderNoteModalCustomer] = useState<CustomerDoc | null>(null);
   const [orderNoteDraft, setOrderNoteDraft] = useState('');
@@ -163,6 +167,17 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     if (!hasSearchQuery) return [];
     return findCustomersByExactHouseSearch(customers, searchQuery);
   }, [customers, searchQuery, hasSearchQuery]);
+
+  const allCustomersModalList = useMemo(() => {
+    if (allCustomersModalFilter.trim()) {
+      return searchCustomers(customers, allCustomersModalFilter);
+    }
+    return [...customers].sort((a, b) => {
+      const ha = splitCustomerAddress(a).houseNumber || a.address || '';
+      const hb = splitCustomerAddress(b).houseNumber || b.address || '';
+      return ha.localeCompare(hb, 'th', { numeric: true });
+    });
+  }, [customers, allCustomersModalFilter]);
 
   const selectedCustomer = useMemo(() => {
     if (!selectedCustomerId) return null;
@@ -690,11 +705,27 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
                   {isTh ? 'ค้นหาที่อยู่ลูกค้าเพื่อพิมพ์ใบปะหน้า' : 'Customer Address Search'}
                 </span>
               </h3>
-              <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                {isTh
-                  ? `ลูกค้าในระบบ ${customers.length.toLocaleString()} ราย`
-                  : `${customers.length.toLocaleString()} saved`}
-              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAllCustomersModalFilter('');
+                  setIsAllCustomersModalOpen(true);
+                }}
+                title={
+                  isTh
+                    ? 'คลิกเพื่อดูข้อมูลลูกค้าทั้งหมดที่บันทึกไว้'
+                    : 'View all saved customers'
+                }
+                className="px-2.5 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums"
+              >
+                <Users className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                <span>
+                  {isTh
+                    ? `ลูกค้าในระบบ ${customers.length.toLocaleString()} ราย`
+                    : `${customers.length.toLocaleString()} saved`}
+                </span>
+              </button>
             </div>
 
             <div className="relative">
@@ -1714,6 +1745,218 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
                   <span>{isTh ? 'เชื่อมต่อเครื่องพิมพ์' : 'Connect Printer'}</span>
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* All Saved Customers Directory Modal (z-40 so Edit/Delete/Fallback modals stack cleanly above) */}
+      {isAllCustomersModalOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center p-3 bg-slate-950/60 backdrop-blur-xs"
+          onClick={() => setIsAllCustomersModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className="modal-panel bg-white rounded-3xl shadow-2xl max-w-3xl w-full border border-orange-200 flex flex-col max-h-[88dvh]"
+          >
+            <div className="modal-header border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-extrabold text-base sm:text-lg text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-orange-600 shrink-0" />
+                  <span className="truncate">
+                    {isTh
+                      ? `ข้อมูลลูกค้าที่บันทึกไว้ทั้งหมด (${customers.length.toLocaleString()} ราย)`
+                      : `All Saved Customers (${customers.length.toLocaleString()})`}
+                  </span>
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openAddCustomerForm()}
+                  className="px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{isTh ? 'เพิ่มลูกค้าใหม่' : 'Add Customer'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsAllCustomersModalOpen(false)}
+                  aria-label={isTh ? 'ปิด' : 'Close'}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {customers.length > 0 && (
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 shrink-0">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={allCustomersModalFilter}
+                    onChange={(e) => setAllCustomersModalFilter(e.target.value)}
+                    placeholder={
+                      isTh
+                        ? 'กรองจากทั้งหมด (บ้านเลขที่, หมู่บ้าน, ชื่อ, เบอร์โทร)...'
+                        : 'Filter saved customers by house no., village, name, phone...'
+                    }
+                    className="w-full pl-9 pr-9 py-2 rounded-xl bg-white border border-slate-300 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+                  />
+                  {allCustomersModalFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setAllCustomersModalFilter('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="modal-body overflow-y-auto space-y-2.5 bg-slate-50/70">
+              {customers.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
+                  <Home className="w-8 h-8 text-slate-300 mx-auto" />
+                  <div className="text-sm font-bold text-slate-800">
+                    {isTh ? 'ยังไม่มีข้อมูลลูกค้าที่บันทึกไว้' : 'No saved customers yet'}
+                  </div>
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => openAddCustomerForm()}
+                      className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>{isTh ? 'เพิ่มลูกค้าคนแรก' : 'Add First Customer'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isImportingSample}
+                      onClick={() => void handleLoadSampleCustomers()}
+                      className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-500" />
+                      <span>{isTh ? 'ลองเพิ่มข้อมูลตัวอย่าง 5 ราย' : 'Load 5 Samples'}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : allCustomersModalList.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+                  {isTh ? 'ไม่พบข้อมูลที่ตรงกับคำกรอง' : 'No customers match your filter.'}
+                </div>
+              ) : (
+                allCustomersModalList.map((cust) => {
+                  const split = splitCustomerAddress(cust);
+                  const houseLabel = formatHouseNumberLabel(
+                    split.houseNumber || (!split.villageName ? cust.address : '')
+                  );
+
+                  return (
+                    <article
+                      key={cust.id}
+                      className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-base sm:text-lg font-black text-slate-900 leading-tight">
+                            {houseLabel || cust.name}
+                          </div>
+                          {split.villageName && (
+                            <div className="text-xs sm:text-sm font-bold text-slate-700">
+                              {split.villageName}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-600 pt-0.5">
+                            {cust.name && cust.name !== split.houseNumber && (
+                              <span className="font-bold text-slate-800">{cust.name}</span>
+                            )}
+                            {cust.phone && (
+                              <span className="inline-flex items-center gap-1 tabular-nums text-emerald-700 font-semibold">
+                                <Phone className="w-3 h-3" />
+                                {cust.phone}
+                              </span>
+                            )}
+                            {typeof cust.printCount === 'number' && cust.printCount > 0 && (
+                              <span className="text-slate-400 tabular-nums">
+                                · {isTh ? `พิมพ์ ${cust.printCount} ครั้ง` : `Printed ${cust.printCount}x`}
+                              </span>
+                            )}
+                          </div>
+                          {cust.notes && (
+                            <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-1 mt-1 inline-block">
+                              {isTh ? 'หมายเหตุ:' : 'Note:'} {cust.notes}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditCustomerForm(cust)}
+                            aria-label={isTh ? 'แก้ไข' : 'Edit'}
+                            title={isTh ? 'แก้ไขข้อมูลลูกค้า' : 'Edit'}
+                            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTargetCustomer(cust)}
+                            aria-label={isTh ? 'ลบ' : 'Delete'}
+                            title={isTh ? 'ลบข้อมูลลูกค้า' : 'Delete'}
+                            className="p-2 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-1.5 border-t border-slate-100">
+                        <button
+                          type="button"
+                          disabled={isPrintingNow}
+                          onClick={() => void handlePrintCustomerAddress(cust)}
+                          className="flex-1 min-h-[42px] px-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Printer className="w-4 h-4 shrink-0" />
+                          <span>{isTh ? 'พิมพ์ใบปะหน้าที่อยู่' : 'Print Address Label'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPrintingNow}
+                          onClick={() => {
+                            setOrderNoteDraft('');
+                            setOrderNoteModalCustomer(cust);
+                          }}
+                          className="min-h-[42px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          <MessageSquarePlus className="w-4 h-4 text-orange-600 shrink-0" />
+                          <span>{isTh ? '+ หมายเหตุ' : '+ Note'}</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="modal-footer bg-white border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsAllCustomersModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                {isTh ? 'ปิดหน้าต่าง' : 'Close'}
+              </button>
             </div>
           </div>
         </div>
