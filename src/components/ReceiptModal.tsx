@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BillDoc, SettingsDoc, Language } from '../types';
 import { translations } from '../i18n/translations';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -29,6 +29,7 @@ interface Props {
   lang?: Language;
   onClose: () => void;
   isCheckReceipt?: boolean; // When printing check before paying
+  printOnly?: boolean; // When true, skips preview modal and prints directly via OS print
 }
 
 export const ReceiptModal: React.FC<Props> = ({
@@ -37,6 +38,7 @@ export const ReceiptModal: React.FC<Props> = ({
   lang: propLang,
   onClose,
   isCheckReceipt = false,
+  printOnly = false,
 }) => {
   const printer = useBluetoothPrinter();
   const { logoUrl, showLogoOnReceipt } = useThermalReceiptLogo(settings);
@@ -98,38 +100,48 @@ export const ReceiptModal: React.FC<Props> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-neutral-950/60 backdrop-blur-xs">
-      <div className="modal-panel bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-orange-200">
-        {/* Modal Top Bar */}
-        <div className="modal-header bg-gradient-to-r from-orange-500 to-red-500 text-white flex items-center justify-between shadow-xs">
-          <div className="flex items-center gap-2">
-            <FileText className="w-5 h-5 text-amber-200" />
-            <h3 className="font-extrabold text-base">
-              {isCheckReceipt ? t.pos.printCheckReceipt : t.bills.reprintReceipt} - {bill.billNumber}
-            </h3>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <LanguageToggle lang={lang} variant="header-accent" />
-            <button
-              onClick={onClose}
-              className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
+  const hasTriggeredDirectPrintRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-        {/* Thermal Receipt Preview Area */}
-        <div className="modal-body bg-neutral-200/70 flex justify-center">
-          <div
-            id="printable-thermal-receipt"
-            data-paper-width={paperWidth}
-            data-bottom-feed-lines={bottomFeedLines}
-            className={`bg-white p-4 ${bottomFeedPadCls} shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed select-none ${
-              paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
-            }`}
-          >
+  useEffect(() => {
+    if (!printOnly || hasTriggeredDirectPrintRef.current) return;
+    hasTriggeredDirectPrintRef.current = true;
+
+    let closed = false;
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      onCloseRef.current();
+    };
+
+    const handleAfterPrint = () => finish();
+    window.addEventListener('afterprint', handleAfterPrint);
+    const timer = window.setTimeout(() => {
+      try {
+        window.print();
+      } finally {
+        window.setTimeout(finish, 300);
+      }
+    }, 80);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('afterprint', handleAfterPrint);
+    };
+  }, [printOnly]);
+
+  const receiptContent = (
+    <div
+      id="printable-thermal-receipt"
+      data-paper-width={paperWidth}
+      data-bottom-feed-lines={bottomFeedLines}
+      className={`bg-white p-4 ${bottomFeedPadCls} shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed select-none ${
+        paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
+      }`}
+    >
+
+
             {/* Header: Delivery Customer Address (no store logo) OR Store Logo + Status Badges */}
             {(isDeliveryBill || (showLogoOnReceipt && logoUrl) || isCheckReceipt || bill.status === 'voided') && (
               <div className="text-center pb-3 border-b border-dashed border-neutral-400">
@@ -423,7 +435,45 @@ export const ReceiptModal: React.FC<Props> = ({
                   : "Tony's Kit Engine - Cloud Verified"}
               </p>
             </div>
+    </div>
+  );
+
+  if (printOnly) {
+    return (
+      <div
+        aria-hidden="true"
+        className="fixed -left-[9999px] top-0 pointer-events-none opacity-0 print:opacity-100 print:left-0"
+      >
+        {receiptContent}
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-neutral-950/60 backdrop-blur-xs">
+      <div className="modal-panel bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-orange-200">
+        {/* Modal Top Bar */}
+        <div className="modal-header bg-gradient-to-r from-orange-500 to-red-500 text-white flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <FileText className="w-5 h-5 text-amber-200" />
+            <h3 className="font-extrabold text-base">
+              {isCheckReceipt ? t.pos.printCheckReceipt : t.bills.reprintReceipt} - {bill.billNumber}
+            </h3>
           </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageToggle lang={lang} variant="header-accent" />
+            <button
+              onClick={onClose}
+              className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Receipt Body Preview */}
+        <div className="modal-body bg-neutral-200/70 flex justify-center">
+          {receiptContent}
         </div>
 
         {btFeedback && (

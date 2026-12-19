@@ -551,6 +551,11 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(posSource).toContain('data-pos-chair-id');
     expect(posSource).toContain('hasQuickCustomerQuery');
     expect(posSource).toContain('isCustomerSearchOpen && hasQuickCustomerQuery');
+    expect(posSource).toContain("lang === 'th' ? 'บ้านเลขที่:' : 'House No.:'");
+    expect(posSource).toContain("lang === 'th' ? 'ชื่อโครงการ:' : 'Project:'");
+    expect(posSource).toContain("lang === 'th' ? 'ชื่อลูกค้า:' : 'Customer:'");
+    expect(posSource).toContain("lang === 'th' ? 'เบอร์โทร:' : 'Phone:'");
+    expect(posSource).not.toContain('<span>{lang === \'th\' ? \'พิมพ์ที่อยู่ลูกค้า\' : \'Print Customer Address\'}</span>');
     expect(posSource).not.toContain('data-pos-chair-id={tbl.id}\n                          style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: \'none\' }}\n                          className="absolute pointer-events-none');
     const tableVisualSource = fs.readFileSync(
       path.resolve(__dirname, '../../components/TableVisual.tsx'),
@@ -568,6 +573,15 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="58mm"]');
     expect(cssSource).toContain('#printable-thermal-receipt[data-paper-width="80mm"]');
     expect(cssSource).toContain('#printable-thermal-receipt[data-bottom-feed-lines="1"]');
+    expect(receiptSource).toContain('printOnly');
+    expect(posSource).toContain('printPosBillBluetooth');
+    expect(posSource).toContain('printOnly={true}');
+    const paymentModalSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/PaymentModal.tsx'),
+      'utf-8'
+    );
+    expect(paymentModalSource).toContain('printPosBillBluetooth');
+    expect(paymentModalSource).toContain('printOnly={true}');
     expect(cssSource).toContain('#printable-thermal-receipt[data-bottom-feed-lines="3"]');
   });
 });

@@ -32,10 +32,16 @@ import {
   Delete,
   Check,
   Wallet,
+  Loader2,
 } from 'lucide-react';
 import { NumericInput } from '../costing/components/common/NumericInput';
 import { ReceiptModal } from './ReceiptModal';
 import { LanguageToggle } from './LanguageToggle';
+import {
+  hasPairedBluetoothPrinter,
+  printPosBillBluetooth,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
 
 interface Props {
   bill: BillDoc;
@@ -129,6 +135,8 @@ export const PaymentModal: React.FC<Props> = ({
   // Header utility modals/drawers
   const [showDetailsDrawer, setShowDetailsDrawer] = useState<boolean>(false);
   const [showCheckReceipt, setShowCheckReceipt] = useState<boolean>(false);
+  const printer = useBluetoothPrinter();
+  const [isPrintingCheck, setIsPrintingCheck] = useState<boolean>(false);
 
   // Membership state
   const [members, setMembers] = useState<MemberDoc[]>([]);
@@ -435,6 +443,42 @@ export const PaymentModal: React.FC<Props> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isCashMode, showDetailsDrawer, showCheckReceipt, handleKeypadKey]);
 
+  const handleDirectPrintCheckReceipt = async () => {
+    if (isPrintingCheck) return;
+    setErrorMsg(null);
+    const receiptSnapshot: BillDoc = {
+      ...bill,
+      discountAmount: recalculatedFinancials
+        ? recalculatedFinancials.discountAmount
+        : bill.discountAmount,
+      serviceChargeAmount: recalculatedFinancials
+        ? recalculatedFinancials.serviceChargeAmount
+        : bill.serviceChargeAmount,
+      vatAmount: recalculatedFinancials ? recalculatedFinancials.vatAmount : bill.vatAmount,
+      grandTotal: effectiveGrandTotal,
+      netSales: effectiveNetSales,
+      ...(matchedMember?.name ? { memberName: matchedMember.name } : {}),
+    };
+    if (hasPairedBluetoothPrinter()) {
+      setIsPrintingCheck(true);
+      try {
+        await printPosBillBluetooth(
+          receiptSnapshot,
+          settings,
+          lang,
+          true,
+          printer.config.paperWidth
+        );
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setIsPrintingCheck(false);
+      }
+      return;
+    }
+    setShowCheckReceipt(true);
+  };
+
   const handleProcessPayment = async () => {
     if (isSplitMismatch) {
       setErrorMsg(
@@ -591,12 +635,17 @@ export const PaymentModal: React.FC<Props> = ({
             <div className="hidden md:block shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#f3f4f6] border-t border-neutral-200/80">
               <button
                 type="button"
-                onClick={() => setShowCheckReceipt(true)}
+                disabled={isPrintingCheck}
+                onClick={() => void handleDirectPrintCheckReceipt()}
                 title={t.pos.printCheckReceipt}
                 aria-label={t.pos.printCheckReceipt}
-                className="w-full min-h-[48px] py-3 sm:py-3.5 px-4 bg-white hover:bg-orange-50 active:scale-[0.99] text-neutral-800 border-2 border-neutral-300 hover:border-orange-400 rounded-sm font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
+                className="w-full min-h-[48px] py-3 sm:py-3.5 px-4 bg-white hover:bg-orange-50 active:scale-[0.99] text-neutral-800 border-2 border-neutral-300 hover:border-orange-400 rounded-sm font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-60"
               >
-                <Printer className="w-5 h-5 text-orange-600 shrink-0" />
+                {isPrintingCheck ? (
+                  <Loader2 className="w-5 h-5 text-orange-600 animate-spin shrink-0" />
+                ) : (
+                  <Printer className="w-5 h-5 text-orange-600 shrink-0" />
+                )}
                 <span>{t.common.print}</span>
               </button>
             </div>
@@ -859,12 +908,17 @@ export const PaymentModal: React.FC<Props> = ({
             <div className="shrink-0 px-3 sm:px-4 md:pl-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#f3f4f6] border-t border-neutral-200/80 flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setShowCheckReceipt(true)}
+                disabled={isPrintingCheck}
+                onClick={() => void handleDirectPrintCheckReceipt()}
                 title={t.pos.printCheckReceipt}
                 aria-label={t.pos.printCheckReceipt}
-                className="md:hidden shrink-0 min-h-[48px] py-3 px-4 bg-white hover:bg-orange-50 active:scale-[0.99] text-neutral-800 border-2 border-neutral-300 hover:border-orange-400 rounded-sm font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
+                className="md:hidden shrink-0 min-h-[48px] py-3 px-4 bg-white hover:bg-orange-50 active:scale-[0.99] text-neutral-800 border-2 border-neutral-300 hover:border-orange-400 rounded-sm font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-60"
               >
-                <Printer className="w-5 h-5 text-orange-600 shrink-0" />
+                {isPrintingCheck ? (
+                  <Loader2 className="w-5 h-5 text-orange-600 animate-spin shrink-0" />
+                ) : (
+                  <Printer className="w-5 h-5 text-orange-600 shrink-0" />
+                )}
                 <span>{t.common.print}</span>
               </button>
               <button
@@ -1048,7 +1102,7 @@ export const PaymentModal: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Check Receipt Preview Modal triggered by Printer button */}
+      {/* Direct OS Print Fallback (no preview modal) */}
       {showCheckReceipt && (
         <ReceiptModal
           bill={{
@@ -1069,6 +1123,7 @@ export const PaymentModal: React.FC<Props> = ({
           settings={settings}
           lang={lang}
           isCheckReceipt={true}
+          printOnly={true}
           onClose={() => setShowCheckReceipt(false)}
         />
       )}

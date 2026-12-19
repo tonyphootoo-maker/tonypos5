@@ -183,6 +183,7 @@ import { CENTRAL_RECIPE_BUTTON_LABELS } from '../costing/utils/centralRecipeNav'
 import {
   hasPairedBluetoothPrinter,
   printOnlineOrderBluetooth,
+  printPosBillBluetooth,
   useBluetoothPrinter,
 } from '../utils/bluetoothPrinter';
 
@@ -431,6 +432,8 @@ export const TablesPosPage: React.FC<Props> = ({
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [receiptBillToView, setReceiptBillToView] = useState<BillDoc | null>(null);
   const [isCheckReceipt, setIsCheckReceipt] = useState(false);
+  const [isPrintingReceipt, setIsPrintingReceipt] = useState(false);
+  const [receiptPrintError, setReceiptPrintError] = useState<string | null>(null);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
   const [orderSavedNotice, setOrderSavedNotice] = useState<string | null>(null);
   const savedNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1199,9 +1202,9 @@ export const TablesPosPage: React.FC<Props> = ({
     setIsPaymentModalOpen(true);
   };
 
-  // Print Check Receipt before payment
-  const handlePrintCheckReceipt = () => {
-    if (!activeBill) return;
+  // Print Check Receipt directly without preview modal
+  const handlePrintCheckReceipt = async () => {
+    if (!activeBill || isPrintingReceipt) return;
     const currentSnapshot: BillDoc = {
       ...activeBill,
       channelId: currentChannel?.id || selectedChannelId,
@@ -1227,6 +1230,29 @@ export const TablesPosPage: React.FC<Props> = ({
       netSales: financials.netSales,
       totalFoodCost: financials.totalFoodCost,
     };
+    setReceiptPrintError(null);
+    if (hasPairedBluetoothPrinter()) {
+      setIsPrintingReceipt(true);
+      try {
+        await printPosBillBluetooth(
+          currentSnapshot,
+          settings,
+          lang,
+          true,
+          btPrinter.config.paperWidth
+        );
+        if (savedNoticeTimerRef.current) clearTimeout(savedNoticeTimerRef.current);
+        setOrderSavedNotice(
+          lang === 'th' ? 'ส่งพิมพ์ใบเสร็จเรียบร้อยแล้ว' : 'Receipt sent to printer'
+        );
+        savedNoticeTimerRef.current = setTimeout(() => setOrderSavedNotice(null), 3000);
+      } catch (err) {
+        setReceiptPrintError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setIsPrintingReceipt(false);
+      }
+      return;
+    }
     setReceiptBillToView(currentSnapshot);
     setIsCheckReceipt(true);
     setIsReceiptModalOpen(true);
@@ -3962,6 +3988,7 @@ export const TablesPosPage: React.FC<Props> = ({
                         filteredQuickCustomers.map((cust) => {
                           const split = splitCustomerAddress(cust);
                           const houseNo = split.houseNumber || extractHouseNumber(cust.address);
+                          const projectName = split.villageName || (!houseNo ? cust.address?.trim() || '' : '');
                           const combinedAddress =
                             cust.address?.trim() ||
                             combineCustomerAddress(split.houseNumber, split.villageName);
@@ -3979,23 +4006,39 @@ export const TablesPosPage: React.FC<Props> = ({
                                 setCustomerQuickSearch('');
                                 setIsCustomerSearchOpen(false);
                               }}
-                              className="w-full text-left px-2.5 py-2 hover:bg-orange-50 transition-colors cursor-pointer space-y-0.5"
+                              className="w-full text-left px-2.5 py-2 hover:bg-orange-50 transition-colors cursor-pointer space-y-0.5 text-[11px] leading-snug"
                             >
-                              <div className="flex items-center justify-between gap-1.5 text-xs">
-                                <span className="font-bold text-neutral-900 truncate">{cust.name}</span>
-                                {houseNo && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-black shrink-0 inline-flex items-center gap-0.5">
-                                    <Home className="w-2.5 h-2.5" />
-                                    {houseNo}
-                                  </span>
-                                )}
+                              <div className="flex items-start gap-1.5">
+                                <span className="text-neutral-500 font-semibold shrink-0">
+                                  {lang === 'th' ? 'บ้านเลขที่:' : 'House No.:'}
+                                </span>
+                                <span className="font-black text-orange-700 break-words">
+                                  {houseNo || '-'}
+                                </span>
                               </div>
-                              <div className="text-[10px] text-neutral-600 flex items-center gap-2 truncate">
-                                {cust.phone && <span className="font-semibold">{cust.phone}</span>}
-                                {split.villageName && <span className="truncate">{split.villageName}</span>}
-                                {!split.villageName && combinedAddress && (
-                                  <span className="truncate">{combinedAddress}</span>
-                                )}
+                              <div className="flex items-start gap-1.5">
+                                <span className="text-neutral-500 font-semibold shrink-0">
+                                  {lang === 'th' ? 'ชื่อโครงการ:' : 'Project:'}
+                                </span>
+                                <span className="font-semibold text-neutral-800 break-words">
+                                  {projectName || '-'}
+                                </span>
+                              </div>
+                              <div className="flex items-start gap-1.5">
+                                <span className="text-neutral-500 font-semibold shrink-0">
+                                  {lang === 'th' ? 'ชื่อลูกค้า:' : 'Customer:'}
+                                </span>
+                                <span className="font-bold text-neutral-900 break-words">
+                                  {cust.name || '-'}
+                                </span>
+                              </div>
+                              <div className="flex items-start gap-1.5">
+                                <span className="text-neutral-500 font-semibold shrink-0">
+                                  {lang === 'th' ? 'เบอร์โทร:' : 'Phone:'}
+                                </span>
+                                <span className="font-bold text-neutral-800 tabular-nums break-words">
+                                  {cust.phone || '-'}
+                                </span>
                               </div>
                             </button>
                           );
@@ -4059,52 +4102,68 @@ export const TablesPosPage: React.FC<Props> = ({
                 </button>
               </div>
 
-              {/* Attached Delivery Customer Summary & Print Address Button */}
+              {/* Attached Delivery Customer Summary Card (House No., Project, Name, Phone) */}
               {attachedCustomer &&
               (attachedCustomer.customerName ||
                 attachedCustomer.customerPhone ||
                 attachedCustomer.deliveryAddress) ? (() => {
+                const existingCust = attachedCustomer.customerId
+                  ? customers.find((c) => c.id === attachedCustomer.customerId) || null
+                  : null;
                 const attachedSplit = splitCustomerAddress({
-                  address: attachedCustomer.deliveryAddress,
+                  houseNumber: existingCust?.houseNumber,
+                  villageName: existingCust?.villageName,
+                  address: attachedCustomer.deliveryAddress || existingCust?.address || '',
                 });
-                const attachedHouseText = attachedSplit.houseNumber
-                  ? formatHouseNumberLabel(attachedSplit.houseNumber)
+                const displayHouseNo = attachedSplit.houseNumber
+                  ? formatHouseNumberLabel(attachedSplit.houseNumber).replace(/^บ้าน\s*-\s*/, '')
                   : '';
+                const displayProjectName =
+                  attachedSplit.villageName ||
+                  (!displayHouseNo ? attachedCustomer.deliveryAddress?.trim() || '' : '');
+                const displayCustomerName = attachedCustomer.customerName || existingCust?.name || '';
+                const displayPhone = attachedCustomer.customerPhone || existingCust?.phone || '';
                 return (
-                <div className="p-2 bg-white rounded-xl border border-orange-200 space-y-1.5">
-                  <div className="flex items-start justify-between gap-1.5">
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      {attachedHouseText && (
-                        <div className="text-xs font-black text-orange-700 flex items-center gap-1">
-                          <Home className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{attachedHouseText}</span>
-                        </div>
-                      )}
-                      <div className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5 flex-wrap">
-                        <span>{attachedCustomer.customerName}</span>
-                        {attachedCustomer.customerPhone && (
-                          <span className="text-[11px] font-bold text-orange-700 inline-flex items-center gap-0.5 tabular-nums">
-                            <Phone className="w-3 h-3" />
-                            {attachedCustomer.customerPhone}
-                          </span>
-                        )}
+                <div className="p-2.5 bg-white rounded-xl border border-orange-200">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1 text-[11px] leading-snug">
+                      <div className="flex items-start gap-1.5">
+                        <span className="text-neutral-500 font-semibold shrink-0">
+                          {lang === 'th' ? 'บ้านเลขที่:' : 'House No.:'}
+                        </span>
+                        <span className="font-black text-orange-700 break-words">
+                          {displayHouseNo || '-'}
+                        </span>
                       </div>
-                      {(attachedSplit.villageName || attachedCustomer.deliveryAddress) && (
-                        <div className="text-[11px] text-neutral-600 flex items-start gap-1 leading-snug">
-                          <MapPin className="w-3 h-3 text-rose-500 shrink-0 mt-0.5" />
-                          <span className="line-clamp-2 break-words">
-                            {attachedSplit.villageName || attachedCustomer.deliveryAddress}
-                          </span>
-                        </div>
-                      )}
+                      <div className="flex items-start gap-1.5">
+                        <span className="text-neutral-500 font-semibold shrink-0">
+                          {lang === 'th' ? 'ชื่อโครงการ:' : 'Project:'}
+                        </span>
+                        <span className="font-semibold text-neutral-800 break-words">
+                          {displayProjectName || '-'}
+                        </span>
+                      </div>
+                      <div className="flex items-start gap-1.5">
+                        <span className="text-neutral-500 font-semibold shrink-0">
+                          {lang === 'th' ? 'ชื่อลูกค้า:' : 'Customer:'}
+                        </span>
+                        <span className="font-bold text-neutral-900 break-words">
+                          {displayCustomerName || '-'}
+                        </span>
+                      </div>
+                      <div className="flex items-start gap-1.5">
+                        <span className="text-neutral-500 font-semibold shrink-0">
+                          {lang === 'th' ? 'เบอร์โทร:' : 'Phone:'}
+                        </span>
+                        <span className="font-bold text-neutral-800 tabular-nums break-words">
+                          {displayPhone || '-'}
+                        </span>
+                      </div>
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
-                          const existingCust = attachedCustomer.customerId
-                            ? customers.find((c) => c.id === attachedCustomer.customerId) || null
-                            : null;
                           setCustomerModalEditTarget(
                             existingCust || {
                               id: `cust_${Date.now()}`,
@@ -4137,26 +4196,6 @@ export const TablesPosPage: React.FC<Props> = ({
                       </button>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDeliveryPrintTarget({
-                        customerName: attachedCustomer.customerName,
-                        customerPhone: attachedCustomer.customerPhone,
-                        deliveryAddress: attachedCustomer.deliveryAddress,
-                        billNumber: activeBill?.billNumber || undefined,
-                        workDate: activeBill?.workDate,
-                        items: cartItems,
-                        grandTotal: financials.grandTotal,
-                        status: activeBill?.status || 'saved',
-                      })
-                    }
-                    className="w-full py-1.5 px-2.5 bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300 rounded-lg text-[11px] font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-orange-700" />
-                    <span>{lang === 'th' ? 'พิมพ์ที่อยู่ลูกค้า' : 'Print Customer Address'}</span>
-                  </button>
                 </div>
                 );
               })() : (
@@ -4284,16 +4323,26 @@ export const TablesPosPage: React.FC<Props> = ({
                   <span className="truncate">{orderSavedNotice}</span>
                 </div>
               )}
+              {receiptPrintError && (
+                <div className="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center justify-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  <span className="truncate">{receiptPrintError}</span>
+                </div>
+              )}
               <div className="flex gap-1.5">
-                {/* Print Check Receipt for unpaid saved bill */}
+                {/* Print Receipt directly for unpaid saved bill */}
                 <button
                   type="button"
-                  disabled={!activeBill?.billNumber || cartItems.length === 0}
-                  onClick={handlePrintCheckReceipt}
+                  disabled={!activeBill?.billNumber || cartItems.length === 0 || isPrintingReceipt}
+                  onClick={() => void handlePrintCheckReceipt()}
                   className="flex-1 py-2 px-2 bg-neutral-200 hover:bg-neutral-300 text-neutral-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
-                  title="Print receipt for customer to check before paying"
+                  title={t.pos.printCheckReceipt}
                 >
-                  <Printer className="w-3.5 h-3.5" />
+                  {isPrintingReceipt ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Printer className="w-3.5 h-3.5" />
+                  )}
                   <span className="truncate">{t.pos.printCheckReceipt}</span>
                 </button>
 
@@ -5020,13 +5069,14 @@ export const TablesPosPage: React.FC<Props> = ({
         );
       })()}
 
-      {/* Receipt Modal */}
+      {/* Direct OS Print Fallback (no preview modal) */}
       {isReceiptModalOpen && receiptBillToView && (
         <ReceiptModal
           bill={receiptBillToView}
           settings={settings}
           lang={lang}
           isCheckReceipt={isCheckReceipt}
+          printOnly={true}
           onClose={() => {
             setIsReceiptModalOpen(false);
             setReceiptBillToView(null);

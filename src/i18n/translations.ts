@@ -538,7 +538,7 @@ export const translations = {
       noRecipeLinked: 'ยังไม่ได้ผูกสูตรอาหาร',
       foodCostExceedsTarget: 'ต้นทุนอาหารเกินเป้าหมายที่ตั้งไว้!',
       confirmOrder: 'ยืนยันออเดอร์',
-      printCheckReceipt: 'พิมพ์ใบตรวจสอบยอด',
+      printCheckReceipt: 'พิมพ์ใบเสร็จ',
       payNow: 'รับชำระเงิน',
       splitPayment: 'แยกชำระหลายวิธี',
       tenderedCash: 'รับเงินสดมา',
