@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { CustomerDoc, Language, SettingsDoc } from '../types';
-import { deleteDocument, saveDocumentAuto } from '../data/db';
+import { deleteDocument, formatFirestoreUserMessage, saveDocumentAuto } from '../data/db';
 import { searchCustomers } from '../engine/customers';
 import {
   buildDeliveryCustomersCsvBackup,
@@ -137,6 +137,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const grabInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const formModalBodyRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
@@ -432,7 +433,12 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
         await handlePrintCustomerAddress(saved);
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      const msg = formatFirestoreUserMessage(err, lang);
+      setFormError(msg);
+      showToast('err', msg);
+      window.setTimeout(() => {
+        formModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 0);
     } finally {
       setIsSavingCustomer(false);
     }
@@ -662,23 +668,28 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
         </div>
       </header>
 
-      {/* Toast Feedback */}
+      {/* Toast Feedback (fixed above modals so save errors/success are always visible) */}
       {toast && (
         <div
-          className={`px-4 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+          role={toast.type === 'err' ? 'alert' : 'status'}
+          className={`fixed top-4 left-1/2 -translate-x-1/2 z-[70] max-w-md w-[calc(100%-2rem)] px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-bold flex items-center justify-between gap-2 ${
             toast.type === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : 'bg-rose-50 border-rose-300 text-rose-900'
           }`}
         >
-          <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{toast.text}</span>
+          <span className="flex items-start gap-2 min-w-0">
+            {toast.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            )}
+            <span className="break-words">{toast.text}</span>
           </span>
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="p-0.5 hover:opacity-70 cursor-pointer"
+            className="p-0.5 hover:opacity-70 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1180,7 +1191,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
               </button>
             </div>
 
-            <div className="modal-body space-y-3">
+            <div ref={formModalBodyRef} className="modal-body space-y-3">
               {formError && (
                 <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
                   {formError}
@@ -1296,17 +1307,30 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
                 type="button"
                 disabled={isSavingCustomer}
                 onClick={() => void handleSaveCustomer(false)}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                {isTh ? 'บันทึกข้อมูล' : 'Save'}
+                {isSavingCustomer && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                <span>
+                  {isSavingCustomer
+                    ? isTh
+                      ? 'กำลังบันทึก...'
+                      : 'Saving...'
+                    : isTh
+                    ? 'บันทึกข้อมูล'
+                    : 'Save'}
+                </span>
               </button>
               <button
                 type="button"
                 disabled={isSavingCustomer}
                 onClick={() => void handleSaveCustomer(true)}
-                className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                <Printer className="w-4 h-4" />
+                {isSavingCustomer ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <Printer className="w-4 h-4 shrink-0" />
+                )}
                 <span>{isTh ? 'บันทึกและพิมพ์ทันที' : 'Save & Print'}</span>
               </button>
             </div>

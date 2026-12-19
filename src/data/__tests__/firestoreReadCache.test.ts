@@ -190,4 +190,35 @@ describe('firestoreReadCache', () => {
     expect(reloaded).toEqual({ dataUrl: 'reloaded' });
     expect(refillFetcher).toHaveBeenCalledTimes(1);
   });
+
+  it('preserves local upsert and delete mutations made while an initial fetch is in flight', async () => {
+    const path = 'users/u1/customers';
+    let resolveFetch: ((items: Array<{ id: string; name: string }>) => void) | null = null;
+    const fetcher = () =>
+      new Promise<Array<{ id: string; name: string }>>((resolve) => {
+        resolveFetch = resolve;
+      });
+
+    const cb = vi.fn();
+    const unsub = subscribeCachedCollection(path, fetcher, cb);
+
+    // While initial getDocs is still pending, user adds c_new and deletes c_old
+    upsertCachedCollectionDoc(path, { id: 'c_new', name: 'New House' });
+    removeCachedCollectionDoc(path, 'c_old');
+
+    // Initial fetch finishes with stale snapshot containing c_old and missing c_new
+    resolveFetch!([
+      { id: 'c_old', name: 'Old House' },
+      { id: 'c_keep', name: 'Kept House' },
+    ]);
+
+    await vi.waitFor(() => {
+      expect(cb).toHaveBeenLastCalledWith([
+        { id: 'c_keep', name: 'Kept House' },
+        { id: 'c_new', name: 'New House' },
+      ]);
+    });
+
+    unsub();
+  });
 });

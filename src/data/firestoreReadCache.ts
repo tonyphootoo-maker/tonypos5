@@ -75,6 +75,8 @@ interface CollectionCacheEntry {
   fetchedAt: number;
   inFlight: Promise<any[]> | null;
   subscribers: Set<(items: any[]) => void>;
+  pendingUpserts: Map<string, any>;
+  pendingDeletes: Set<string>;
 }
 
 const collectionCache = new Map<string, CollectionCacheEntry>();
@@ -87,6 +89,8 @@ function getOrCreateColEntry(path: string): CollectionCacheEntry {
       fetchedAt: 0,
       inFlight: null,
       subscribers: new Set(),
+      pendingUpserts: new Map(),
+      pendingDeletes: new Set(),
     };
     collectionCache.set(path, entry);
   }
@@ -127,7 +131,28 @@ export async function fetchCollectionCached<T>(
 
   const promise = fetcher()
     .then((items) => {
-      entry.items = items.slice();
+      const mergedMap = new Map<string, any>();
+      for (const item of items) {
+        if (item && typeof item === 'object' && 'id' in item) {
+          const id = (item as { id?: unknown }).id;
+          if (typeof id === 'string' && id && !entry.pendingDeletes.has(id)) {
+            mergedMap.set(id, item);
+          }
+        }
+      }
+      entry.pendingUpserts.forEach((docItem, docId) => {
+        if (!entry.pendingDeletes.has(docId)) {
+          const prev = mergedMap.get(docId);
+          mergedMap.set(docId, prev ? { ...prev, ...docItem, id: docId } : docItem);
+        }
+      });
+      const finalItems =
+        entry.pendingUpserts.size > 0 || entry.pendingDeletes.size > 0
+          ? Array.from(mergedMap.values())
+          : items.slice();
+      entry.pendingUpserts.clear();
+      entry.pendingDeletes.clear();
+      entry.items = finalItems;
       entry.fetchedAt = Date.now();
       entry.inFlight = null;
       notifyCollectionSubscribers(entry);
@@ -135,6 +160,8 @@ export async function fetchCollectionCached<T>(
     })
     .catch((err) => {
       entry.inFlight = null;
+      entry.pendingUpserts.clear();
+      entry.pendingDeletes.clear();
       throw err;
     });
 
@@ -193,6 +220,10 @@ export function upsertCachedCollectionDoc<T extends { id?: string }>(
   if (!entry || !docData?.id) return;
   if (entry.fetchedAt === 0 && entry.subscribers.size === 0) return;
 
+  if (entry.inFlight) {
+    entry.pendingDeletes.delete(docData.id);
+    entry.pendingUpserts.set(docData.id, docData);
+  }
   const idx = entry.items.findIndex((item) => item?.id === docData.id);
   if (idx >= 0) {
     entry.items = entry.items.map((item, i) =>
@@ -222,6 +253,10 @@ export function batchUpsertCachedCollectionDocs<T extends { id?: string }>(
   }
   for (const docItem of docs) {
     if (!docItem?.id) continue;
+    if (entry.inFlight) {
+      entry.pendingDeletes.delete(docItem.id);
+      entry.pendingUpserts.set(docItem.id, docItem);
+    }
     const prev = byId.get(docItem.id);
     byId.set(docItem.id, prev ? { ...prev, ...docItem, id: docItem.id } : docItem);
   }
@@ -246,7 +281,11 @@ export function patchCachedCollectionDocs(
     const patch = item?.id ? patchMap.get(item.id) : undefined;
     if (!patch) return item;
     changed = true;
-    return { ...item, ...patch };
+    const merged = { ...item, ...patch };
+    if (entry.inFlight) {
+      entry.pendingUpserts.set(item.id, merged);
+    }
+    return merged;
   });
   if (changed) {
     notifyCollectionSubscribers(entry);
@@ -261,6 +300,10 @@ export function removeCachedCollectionDoc(path: string, docId: string): void {
   const entry = collectionCache.get(path);
   if (!entry || (entry.fetchedAt === 0 && entry.subscribers.size === 0)) return;
 
+  if (entry.inFlight) {
+    entry.pendingUpserts.delete(docId);
+    entry.pendingDeletes.add(docId);
+  }
   const next = entry.items.filter((item) => item?.id !== docId);
   if (next.length !== entry.items.length) {
     entry.items = next;

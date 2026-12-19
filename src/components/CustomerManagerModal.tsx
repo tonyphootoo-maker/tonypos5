@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { CustomerDoc, Language } from '../types';
-import { saveDocumentAuto, deleteDocument } from '../data/db';
+import { saveDocumentAuto, deleteDocument, formatFirestoreUserMessage } from '../data/db';
 import { extractHouseNumber, searchCustomers } from '../engine/customers';
 import {
   combineCustomerAddress,
@@ -149,11 +149,7 @@ export const CustomerManagerModal: React.FC<Props> = ({
       }
     } catch (err) {
       console.error('Save customer error:', err);
-      setFormError(
-        lang === 'th'
-          ? 'บันทึกข้อมูลลูกค้าไม่สำเร็จ กรุณาลองใหม่อีกครั้ง'
-          : 'Failed to save customer. Please try again.'
-      );
+      setFormError(formatFirestoreUserMessage(err, lang));
     } finally {
       setIsSaving(false);
     }
@@ -192,7 +188,7 @@ export const CustomerManagerModal: React.FC<Props> = ({
       setPendingDeleteId(null);
     } catch (err) {
       console.error('Delete customer error:', err);
-      setFormError(lang === 'th' ? 'ลบข้อมูลลูกค้าไม่สำเร็จ' : 'Failed to delete customer');
+      setFormError(formatFirestoreUserMessage(err, lang));
     } finally {
       setIsDeleting(false);
     }

@@ -229,6 +229,58 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatFirestoreUserMessage(error: unknown, lang: 'th' | 'en'): string {
+  let raw = error instanceof Error ? error.message : String(error ?? '');
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown };
+    if (parsed && typeof parsed.error === 'string' && parsed.error) {
+      raw = parsed.error;
+    }
+  } catch {
+    // plain text error message
+  }
+  const lower = raw.toLowerCase();
+  if (lower.includes('quota exceeded') || lower.includes('resource-exhausted') || lower.includes('resource_exhausted')) {
+    return lang === 'th'
+      ? 'โควต้าฐานข้อมูล Firestore ประจำวันเต็มแล้ว จึงยังไม่สามารถบันทึกข้อมูลได้ในขณะนี้ (รีเซ็ตประมาณ 15:00 น. เวลาไทย หรืออัปเกรดแพลน)'
+      : 'Daily Firestore quota exceeded. Unable to save right now (resets at midnight Pacific or upgrade your plan).';
+  }
+  if (lower.includes('write_timeout') || lower.includes('timed out') || lower.includes('timeout')) {
+    return lang === 'th'
+      ? 'การบันทึกข้อมูลใช้เวลานานเกินไป (อาจเกิดจากอินเทอร์เน็ตขัดข้องหรือโควต้า Firestore เต็ม) กรุณาลองใหม่อีกครั้ง'
+      : 'Saving timed out (network issue or Firestore quota reached). Please try again.';
+  }
+  if (lower.includes('permission-denied') || lower.includes('insufficient permissions') || lower.includes('not authenticated')) {
+    return lang === 'th'
+      ? 'ไม่มีสิทธิ์บันทึกข้อมูล กรุณาเข้าสู่ระบบบัญชีร้านใหม่อีกครั้ง'
+      : 'Permission denied. Please sign in again with your store account.';
+  }
+  if (lower.includes('offline') || lower.includes('unavailable') || lower.includes('network')) {
+    return lang === 'th'
+      ? 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง'
+      : 'Cannot reach the database. Please check your internet connection and try again.';
+  }
+  return raw || (lang === 'th' ? 'บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง' : 'Failed to save. Please try again.');
+}
+
+function withWriteTimeout<T>(promise: Promise<T>, timeoutMs: number = 10000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('WRITE_TIMEOUT'));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 // ==========================================
 // Authentication
 // ==========================================
@@ -694,39 +746,41 @@ export async function saveDocumentAuto<T extends { id: string; version: number }
         ...docData,
         ...createMetadata(0),
       }) as T;
-      await setDoc(docRef, newDoc);
+      await withWriteTimeout(setDoc(docRef, newDoc));
       if (isCachedStaticCollection(collectionName)) {
         upsertCachedCollectionDoc(colPath, newDoc);
       }
       return newDoc;
     }
 
-    const result = await runTransaction(db, async (txn) => {
-      const snap = await txn.get(docRef);
-      if (!snap.exists()) {
-        const created = stripUndefined({
+    const result = await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        const snap = await txn.get(docRef);
+        if (!snap.exists()) {
+          const created = stripUndefined({
+            ...docData,
+            ...createMetadata(0),
+          }) as T;
+          txn.set(docRef, created);
+          return created;
+        }
+
+        const serverData = snap.data() as Record<string, unknown>;
+        const serverVersion = typeof serverData.version === 'number' ? serverData.version : 0;
+        const preservedCreatedAt =
+          typeof serverData.createdAt === 'string' && serverData.createdAt
+            ? serverData.createdAt
+            : (docData as { createdAt?: string }).createdAt || new Date().toISOString();
+
+        const updatedDoc = stripUndefined({
           ...docData,
-          ...createMetadata(0),
+          createdAt: preservedCreatedAt,
+          ...updateMetadata(serverVersion),
         }) as T;
-        txn.set(docRef, created);
-        return created;
-      }
-
-      const serverData = snap.data() as Record<string, unknown>;
-      const serverVersion = typeof serverData.version === 'number' ? serverData.version : 0;
-      const preservedCreatedAt =
-        typeof serverData.createdAt === 'string' && serverData.createdAt
-          ? serverData.createdAt
-          : (docData as { createdAt?: string }).createdAt || new Date().toISOString();
-
-      const updatedDoc = stripUndefined({
-        ...docData,
-        createdAt: preservedCreatedAt,
-        ...updateMetadata(serverVersion),
-      }) as T;
-      txn.set(docRef, updatedDoc);
-      return updatedDoc;
-    });
+        txn.set(docRef, updatedDoc);
+        return updatedDoc;
+      })
+    );
     if (isCachedStaticCollection(collectionName)) {
       upsertCachedCollectionDoc(colPath, result);
     }
