@@ -6,7 +6,7 @@ import {
   formatBillElapsedDuration,
   formatBillStartDateTime,
 } from '../billActionMenu';
-import { buildKitchenTicketLines } from '../bluetoothPrinter';
+import { buildKitchenTicketLines, extractTableNumberOnly } from '../bluetoothPrinter';
 
 describe('billActionMenu helpers', () => {
   it('formats bill start time in Thai BE and English CE formats', () => {
@@ -129,6 +129,24 @@ describe('buildKitchenTicketLines', () => {
     expect(serialized).toContain('รวมจำนวน 3');
     expect(serialized).not.toContain('139');
     expect(serialized).not.toContain('278');
+    expect(lines[lines.length - 1]).toEqual({
+      type: 'circled_number',
+      text: '2',
+      fontSizePx: 100,
+    });
+  });
+
+  it('extracts digits only for circled table number and omits circle when unnumbered', () => {
+    expect(extractTableNumberOnly('D2')).toBe('2');
+    expect(extractTableNumberOnly('โต๊ะ 12')).toBe('12');
+    expect(extractTableNumberOnly('ชั้น 2 โต๊ะ 05')).toBe('05');
+    expect(extractTableNumberOnly('Takeaway')).toBe('');
+
+    const unnumberedLines = buildKitchenTicketLines(
+      { ...sampleBill, tableName: 'Takeaway' },
+      'th'
+    );
+    expect(unnumberedLines.some((l) => l.type === 'circled_number')).toBe(false);
   });
 });
 

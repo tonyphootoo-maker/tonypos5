@@ -80,7 +80,8 @@ export type ReceiptLine =
   | { type: 'text'; text: string; bold?: boolean; small?: boolean; fontSizePx?: number }
   | { type: 'kv'; left: string; right: string; bold?: boolean; large?: boolean }
   | { type: 'subitem'; text: string; italic?: boolean }
-  | { type: 'kitchen_item'; qty: number; text: string };
+  | { type: 'kitchen_item'; qty: number; text: string }
+  | { type: 'circled_number'; text: string; fontSizePx?: number };
 
 interface BleCharacteristicLike {
   properties?: {
@@ -1650,6 +1651,45 @@ export function renderReceiptLinesToEscPos(
       continue;
     }
 
+    if (line.type === 'circled_number') {
+      const px = line.fontSizePx ?? 100;
+      const circleFont = `700 ${px}px ${fontFamily}`;
+      const strokeWidth = Math.max(4, Math.round(5 * scale));
+      const padTop = Math.round(14 * scale);
+      const padBottom = Math.round(10 * scale);
+
+      mctx.font = circleFont;
+      const textW = mctx.measureText(line.text).width;
+      const minDiameter = Math.round(px * 1.45);
+      const maxDiameter = Math.max(minDiameter, contentWidth - strokeWidth * 2);
+      const diameter = Math.min(maxDiameter, Math.max(minDiameter, Math.ceil(textW + px * 0.5)));
+      const radius = diameter / 2;
+      const centerX = width / 2;
+      const centerY = cursorY + padTop + radius;
+
+      ops.push({
+        y: centerY,
+        draw: (ctx) => {
+          ctx.save();
+          ctx.strokeStyle = '#000000';
+          ctx.fillStyle = '#000000';
+          ctx.lineWidth = strokeWidth;
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, radius - strokeWidth / 2, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.font = circleFont;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(line.text, centerX, centerY + Math.round(px * 0.04));
+          ctx.restore();
+        },
+      });
+
+      cursorY += padTop + diameter + padBottom;
+      continue;
+    }
+
     if (line.type === 'text' || line.type === 'subitem') {
       const indent = line.type === 'subitem' ? Math.round(12 * scale) : 0;
       const px =
@@ -2712,6 +2752,11 @@ export async function printPosBillBluetooth(
   await printReceiptLinesBluetooth(lines, overridePaperWidth, settings);
 }
 
+export function extractTableNumberOnly(tableName?: string | null): string {
+  const matches = String(tableName ?? '').match(/\d+/g);
+  return matches && matches.length > 0 ? matches[matches.length - 1] : '';
+}
+
 export function buildKitchenTicketLines(
   bill: BillDoc,
   lang: Language
@@ -2810,6 +2855,15 @@ export function buildKitchenTicketLines(
     bold: true,
     large: true,
   });
+
+  const tableNumberOnly = extractTableNumberOnly(bill.tableName);
+  if (tableNumberOnly) {
+    lines.push({
+      type: 'circled_number',
+      text: tableNumberOnly,
+      fontSizePx: 100,
+    });
+  }
 
   return lines;
 }
