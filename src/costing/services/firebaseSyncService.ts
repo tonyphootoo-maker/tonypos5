@@ -20,8 +20,10 @@ import {
 } from './firebase';
 import {
   batchUpsertCachedCollectionDocs,
+  getSharedLiveValue,
   isCachedStaticCollection,
   isCachedStaticDocCollection,
+  pushSharedLiveValue,
   removeCachedCollectionDoc,
   subscribeCachedCollection,
   subscribeCachedDoc,
@@ -29,6 +31,21 @@ import {
   upsertCachedCollectionDoc,
   upsertCachedDoc,
 } from '../../data/firestoreReadCache';
+import {
+  applyPendingOpsToCollection,
+  applyPendingOpsToDoc,
+  deleteLocalDocSnapshot,
+  enqueueLocalOp,
+  getLocalDocSnapshot,
+  isFirestoreQuotaExceededError,
+  isQuotaModeActive,
+  loadLocalCollectionSnapshot,
+  markQuotaExceeded,
+  sanitizeForLocalQueue,
+  saveLocalCollectionSnapshot,
+  setLocalSyncScope,
+  upsertLocalDocSnapshot,
+} from '../../data/localSyncQueue';
 import { StorageService } from './storageService';
 import {
   Ingredient,
@@ -125,10 +142,56 @@ export const FirebaseSyncService = {
     data: T
   ): Promise<void> {
     if (!userId || !docId || !db) return;
+    setLocalSyncScope(userId);
     const path = `users/${userId}/${collectionName}/${docId}`;
+    const colPath = `users/${userId}/${collectionName}`;
+    const clean = stripUndefined(data) as Record<string, any>;
+
+    const saveLocally = () => {
+      const nowIso = new Date().toISOString();
+      const localDoc = sanitizeForLocalQueue(
+        {
+          ...clean,
+          id: docId,
+          updatedAt: nowIso,
+          createdAt: clean.createdAt || nowIso,
+        },
+        nowIso
+      ) as Record<string, any>;
+      upsertLocalDocSnapshot(collectionName, docId, localDoc, true);
+      enqueueLocalOp({
+        kind: 'upsert',
+        collection: collectionName,
+        docId,
+        data: localDoc,
+        merge: true,
+      });
+      if (isCachedStaticCollection(collectionName)) {
+        upsertCachedCollectionDoc(colPath, localDoc);
+      }
+      if (isCachedStaticDocCollection(collectionName)) {
+        upsertCachedDoc(path, localDoc);
+      }
+      const liveColKey = `live:${colPath}`;
+      const liveCol = getSharedLiveValue<Array<Record<string, any>>>(liveColKey);
+      if (liveCol.hasValue && Array.isArray(liveCol.value)) {
+        const nextList = applyPendingOpsToCollection(collectionName, liveCol.value);
+        pushSharedLiveValue(liveColKey, nextList);
+      }
+      const liveDocKey = `live:doc:${path}`;
+      const liveDoc = getSharedLiveValue<Record<string, any> | null>(liveDocKey);
+      if (liveDoc.hasValue) {
+        pushSharedLiveValue(liveDocKey, { ...(liveDoc.value || {}), ...localDoc, id: docId });
+      }
+    };
+
+    if (isQuotaModeActive()) {
+      saveLocally();
+      return;
+    }
+
     try {
       const docRef = doc(db, 'users', userId, collectionName, docId);
-      const clean = stripUndefined(data) as Record<string, any>;
       const payload: Record<string, any> = {
         ...clean,
         id: docId,
@@ -138,11 +201,14 @@ export const FirebaseSyncService = {
         payload.createdAt = serverTimestamp();
       }
       await setDoc(docRef, stripUndefined(payload), { merge: true });
-      const colPath = `users/${userId}/${collectionName}`;
+      const nowIso = new Date().toISOString();
       const localCachedDoc = {
         ...clean,
         id: docId,
+        updatedAt: nowIso,
+        createdAt: clean.createdAt || nowIso,
       };
+      upsertLocalDocSnapshot(collectionName, docId, localCachedDoc, true);
       if (isCachedStaticCollection(collectionName)) {
         upsertCachedCollectionDoc(colPath, localCachedDoc);
       }
@@ -150,6 +216,11 @@ export const FirebaseSyncService = {
         upsertCachedDoc(path, localCachedDoc);
       }
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        saveLocally();
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, path);
     }
   },
@@ -159,17 +230,59 @@ export const FirebaseSyncService = {
    */
   async deleteUserDoc(userId: string, collectionName: string, docId: string): Promise<void> {
     if (!userId || !docId || !db) return;
+    setLocalSyncScope(userId);
     const path = `users/${userId}/${collectionName}/${docId}`;
+    const colPath = `users/${userId}/${collectionName}`;
+
+    const deleteLocally = () => {
+      deleteLocalDocSnapshot(collectionName, docId);
+      enqueueLocalOp({
+        kind: 'delete',
+        collection: collectionName,
+        docId,
+      });
+      if (isCachedStaticCollection(collectionName)) {
+        removeCachedCollectionDoc(colPath, docId);
+      }
+      if (isCachedStaticDocCollection(collectionName)) {
+        upsertCachedDoc(path, null);
+      }
+      const liveColKey = `live:${colPath}`;
+      const liveCol = getSharedLiveValue<Array<Record<string, any>>>(liveColKey);
+      if (liveCol.hasValue && Array.isArray(liveCol.value)) {
+        pushSharedLiveValue(
+          liveColKey,
+          liveCol.value.filter((item) => item?.id !== docId)
+        );
+      }
+      const liveDocKey = `live:doc:${path}`;
+      const liveDoc = getSharedLiveValue<Record<string, any> | null>(liveDocKey);
+      if (liveDoc.hasValue) {
+        pushSharedLiveValue(liveDocKey, null);
+      }
+    };
+
+    if (isQuotaModeActive()) {
+      deleteLocally();
+      return;
+    }
+
     try {
       const docRef = doc(db, 'users', userId, collectionName, docId);
       await deleteDoc(docRef);
+      deleteLocalDocSnapshot(collectionName, docId);
       if (isCachedStaticCollection(collectionName)) {
-        removeCachedCollectionDoc(`users/${userId}/${collectionName}`, docId);
+        removeCachedCollectionDoc(colPath, docId);
       }
       if (isCachedStaticDocCollection(collectionName)) {
         upsertCachedDoc(path, null);
       }
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        deleteLocally();
+        return;
+      }
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   },
@@ -183,7 +296,50 @@ export const FirebaseSyncService = {
     items: T[]
   ): Promise<void> {
     if (!userId || !items || items.length === 0 || !db) return;
+    setLocalSyncScope(userId);
     const basePath = `users/${userId}/${collectionName}`;
+
+    const saveBatchLocally = () => {
+      const nowIso = new Date().toISOString();
+      const savedLocalDocs: Array<Record<string, any>> = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const docId = item.id || `doc_${Date.now()}_${i}`;
+        const clean = stripUndefined(item) as Record<string, any>;
+        const localDoc = sanitizeForLocalQueue(
+          {
+            ...clean,
+            id: docId,
+            updatedAt: nowIso,
+            createdAt: clean.createdAt || nowIso,
+          },
+          nowIso
+        ) as Record<string, any>;
+        upsertLocalDocSnapshot(collectionName, docId, localDoc, true);
+        enqueueLocalOp({
+          kind: 'upsert',
+          collection: collectionName,
+          docId,
+          data: localDoc,
+          merge: true,
+        });
+        savedLocalDocs.push(localDoc);
+      }
+      if (isCachedStaticCollection(collectionName) && savedLocalDocs.length > 0) {
+        batchUpsertCachedCollectionDocs(basePath, savedLocalDocs);
+      }
+      const liveColKey = `live:${basePath}`;
+      const liveCol = getSharedLiveValue<Array<Record<string, any>>>(liveColKey);
+      if (liveCol.hasValue && Array.isArray(liveCol.value)) {
+        pushSharedLiveValue(liveColKey, applyPendingOpsToCollection(collectionName, liveCol.value));
+      }
+    };
+
+    if (isQuotaModeActive()) {
+      saveBatchLocally();
+      return;
+    }
+
     try {
       let batch = writeBatch(db);
       let count = 0;
@@ -214,10 +370,16 @@ export const FirebaseSyncService = {
       if (count > 0) {
         await batch.commit();
       }
+      savedLocalDocs.forEach((d) => upsertLocalDocSnapshot(collectionName, d.id, d, true));
       if (isCachedStaticCollection(collectionName) && savedLocalDocs.length > 0) {
         batchUpsertCachedCollectionDocs(basePath, savedLocalDocs);
       }
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        saveBatchLocally();
+        return;
+      }
       handleFirestoreError(err, OperationType.WRITE, basePath);
     }
   },
@@ -234,20 +396,44 @@ export const FirebaseSyncService = {
     onError?: (err: Error) => void
   ): () => void {
     if (!userId || !db) return () => {};
+    setLocalSyncScope(userId);
     const path = `users/${userId}/${collectionName}`;
+
+    const readLocalFallback = (): T[] => {
+      const localDocs = loadLocalCollectionSnapshot<Record<string, any>>(collectionName);
+      return applyPendingOpsToCollection(collectionName, localDocs) as T[];
+    };
 
     if (isCachedStaticCollection(collectionName)) {
       return subscribeCachedCollection<T>(
         path,
         async () => {
-          const snapshot = await getDocs(collection(db, 'users', userId, collectionName));
-          return snapshot.docs.map((d) => ({
-            ...d.data(),
-            id: d.id,
-          })) as T[];
+          if (isQuotaModeActive()) {
+            return readLocalFallback();
+          }
+          try {
+            const snapshot = await getDocs(collection(db, 'users', userId, collectionName));
+            const list = snapshot.docs.map((d) => ({
+              ...d.data(),
+              id: d.id,
+            })) as Array<Record<string, any>>;
+            saveLocalCollectionSnapshot(collectionName, list);
+            return applyPendingOpsToCollection(collectionName, list) as T[];
+          } catch (err) {
+            if (isFirestoreQuotaExceededError(err)) {
+              markQuotaExceeded(err);
+              return readLocalFallback();
+            }
+            throw err;
+          }
         },
         onData,
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onData(readLocalFallback());
+            return;
+          }
           console.error(`Error fetching cached ${path}:`, err);
           if (onError) onError(err);
         }
@@ -256,21 +442,32 @@ export const FirebaseSyncService = {
 
     return subscribeSharedLive<T[]>(
       `live:${path}`,
-      (onNext, onErr) =>
-        onSnapshot(
+      (onNext, onErr) => {
+        if (isQuotaModeActive()) {
+          onNext(readLocalFallback());
+          return () => {};
+        }
+        return onSnapshot(
           collection(db, 'users', userId, collectionName),
           (snapshot) => {
             const list = snapshot.docs.map((d) => ({
               ...d.data(),
               id: d.id,
-            })) as T[];
-            onNext(list);
+            })) as Array<Record<string, any>>;
+            saveLocalCollectionSnapshot(collectionName, list);
+            onNext(applyPendingOpsToCollection(collectionName, list) as T[]);
           },
           (err) => {
+            if (isFirestoreQuotaExceededError(err)) {
+              markQuotaExceeded(err);
+              onNext(readLocalFallback());
+              return;
+            }
             console.error(`Error subscribing to ${path}:`, err);
             onErr(err);
           }
-        ),
+        );
+      },
       onData,
       onError
     );
@@ -288,17 +485,45 @@ export const FirebaseSyncService = {
     onError?: (err: Error) => void
   ): () => void {
     if (!userId || !docId || !db) return () => {};
+    setLocalSyncScope(userId);
     const path = `users/${userId}/${collectionName}/${docId}`;
+
+    const readLocalDocFallback = (): T | null => {
+      const localDoc = getLocalDocSnapshot<Record<string, any>>(collectionName, docId);
+      return applyPendingOpsToDoc(collectionName, docId, localDoc) as T | null;
+    };
 
     if (isCachedStaticDocCollection(collectionName)) {
       return subscribeCachedDoc<T>(
         path,
         async () => {
-          const snapshot = await getDoc(doc(db, 'users', userId, collectionName, docId));
-          return snapshot.exists() ? ({ ...snapshot.data(), id: snapshot.id } as T) : null;
+          if (isQuotaModeActive()) {
+            return readLocalDocFallback();
+          }
+          try {
+            const snapshot = await getDoc(doc(db, 'users', userId, collectionName, docId));
+            const remote = snapshot.exists()
+              ? ({ ...snapshot.data(), id: snapshot.id } as Record<string, any>)
+              : null;
+            if (remote) {
+              upsertLocalDocSnapshot(collectionName, docId, remote, false);
+            }
+            return applyPendingOpsToDoc(collectionName, docId, remote) as T | null;
+          } catch (err) {
+            if (isFirestoreQuotaExceededError(err)) {
+              markQuotaExceeded(err);
+              return readLocalDocFallback();
+            }
+            throw err;
+          }
         },
         onData,
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onData(readLocalDocFallback());
+            return;
+          }
           console.error(`Error fetching cached ${path}:`, err);
           if (onError) onError(err);
         }
@@ -307,21 +532,33 @@ export const FirebaseSyncService = {
 
     return subscribeSharedLive<T | null>(
       `live:doc:${path}`,
-      (onNext, onErr) =>
-        onSnapshot(
+      (onNext, onErr) => {
+        if (isQuotaModeActive()) {
+          onNext(readLocalDocFallback());
+          return () => {};
+        }
+        return onSnapshot(
           doc(db, 'users', userId, collectionName, docId),
           (snapshot) => {
-            if (snapshot.exists()) {
-              onNext({ ...snapshot.data(), id: snapshot.id } as T);
-            } else {
-              onNext(null);
+            const remote = snapshot.exists()
+              ? ({ ...snapshot.data(), id: snapshot.id } as Record<string, any>)
+              : null;
+            if (remote) {
+              upsertLocalDocSnapshot(collectionName, docId, remote, false);
             }
+            onNext(applyPendingOpsToDoc(collectionName, docId, remote) as T | null);
           },
           (err) => {
+            if (isFirestoreQuotaExceededError(err)) {
+              markQuotaExceeded(err);
+              onNext(readLocalDocFallback());
+              return;
+            }
             console.error(`Error subscribing to ${path}:`, err);
             onErr(err);
           }
-        ),
+        );
+      },
       onData,
       onError
     );
@@ -333,7 +570,15 @@ export const FirebaseSyncService = {
    */
   async hasUserData(userId: string): Promise<boolean> {
     if (!userId || !db) return false;
+    setLocalSyncScope(userId);
     if (hasUserDataSentinel(userId)) return true;
+    if (isQuotaModeActive()) {
+      return Boolean(
+        getLocalDocSnapshot(COST_COLLECTIONS.SETTINGS, 'default') ||
+          loadLocalCollectionSnapshot(COST_COLLECTIONS.INGREDIENTS).length > 0 ||
+          loadLocalCollectionSnapshot(COST_COLLECTIONS.MENUS).length > 0
+      );
+    }
     try {
       const settingsSnap = await getDoc(doc(db, 'users', userId, COST_COLLECTIONS.SETTINGS, 'default'));
       if (settingsSnap.exists()) {
@@ -348,6 +593,9 @@ export const FirebaseSyncService = {
       if (exists) markUserDataSentinel(userId);
       return exists;
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+      }
       console.warn('Error checking user costing cloud state:', err);
       return false;
     }
@@ -430,12 +678,43 @@ export const FirebaseSyncService = {
     userId?: string,
     preloadedSummaries?: DailySummaryDoc[]
   ): Promise<{ success: boolean; data: DailySalesRecord[]; error?: string }> {
-    try {
-      const uid = userId || auth?.currentUser?.uid;
-      if (!uid || !db) {
-        return { success: true, data: StorageService.getDailySales() };
-      }
+    const uid = userId || auth?.currentUser?.uid;
+    if (!uid || !db) {
+      return { success: true, data: StorageService.getDailySales() };
+    }
+    setLocalSyncScope(uid);
 
+    const pullFromLocalFallback = () => {
+      const localSummaries = preloadedSummaries
+        ? applyPendingOpsToCollection('dailySummaries', preloadedSummaries)
+        : applyPendingOpsToCollection(
+            'dailySummaries',
+            loadLocalCollectionSnapshot<DailySummaryDoc>('dailySummaries')
+          );
+      const localCloudSales = applyPendingOpsToCollection(
+        COST_COLLECTIONS.DAILY_SALES,
+        loadLocalCollectionSnapshot<DailySalesRecord>(COST_COLLECTIONS.DAILY_SALES)
+      );
+      const localRecords = StorageService.getDailySales();
+      const map = new Map<string, DailySalesRecord>();
+      for (const rec of localRecords) {
+        if (rec?.id) map.set(rec.id, rec);
+      }
+      for (const rec of localCloudSales) {
+        if (rec?.id && (!rec.id.startsWith('pos_sync_') || !map.has(rec.id))) {
+          map.set(rec.id, rec);
+        }
+      }
+      const merged = convertDailySummariesToSalesRecords(localSummaries, Array.from(map.values()));
+      StorageService.saveDailySales(merged);
+      return merged;
+    };
+
+    if (isQuotaModeActive()) {
+      return { success: true, data: pullFromLocalFallback() };
+    }
+
+    try {
       const summaries = preloadedSummaries
         ? preloadedSummaries
         : (await getDocs(collection(db, 'users', uid, 'dailySummaries'))).docs.map(
@@ -454,10 +733,19 @@ export const FirebaseSyncService = {
         }
       }
 
-      const merged = convertDailySummariesToSalesRecords(summaries, Array.from(cloudMap.values()));
+      const overlaidSummaries = applyPendingOpsToCollection('dailySummaries', summaries);
+      const overlaidSales = applyPendingOpsToCollection(
+        COST_COLLECTIONS.DAILY_SALES,
+        Array.from(cloudMap.values())
+      );
+      const merged = convertDailySummariesToSalesRecords(overlaidSummaries, overlaidSales);
       StorageService.saveDailySales(merged);
       return { success: true, data: merged };
     } catch (err: any) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        return { success: true, data: pullFromLocalFallback() };
+      }
       console.error('Error pulling live POS daily sales:', err);
       return {
         success: false,

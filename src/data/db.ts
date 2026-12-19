@@ -62,21 +62,46 @@ import { installFirestoreMultiTabLogGuard } from './firestoreLogGuard';
 import {
   fetchCollectionCached,
   fetchImageCached,
+  getActiveSharedLiveKeys,
+  getSharedLiveValue,
   invalidateAllReadCaches,
   isCachedStaticCollection,
   isCachedStaticDocCollection,
   patchCachedCollectionDocs,
+  pushSharedLiveValue,
   removeCachedCollectionDoc,
   setCachedImage,
   subscribeCachedCollection,
   subscribeCachedDoc,
   subscribeSharedLive,
   upsertCachedCollectionDoc,
+  upsertCachedDoc,
 } from './firestoreReadCache';
 import {
   loadLocalCustomers,
   saveLocalCustomersBatch,
 } from './localCustomersStore';
+import {
+  applyPendingOpsToCollection,
+  applyPendingOpsToDoc,
+  clearQuotaExceeded,
+  deleteLocalDocSnapshot,
+  enqueueLocalOp,
+  getLocalDocSnapshot,
+  isFirestoreQuotaExceededError,
+  isOfflineOrTransientNetworkError,
+  isQuotaModeActive,
+  loadLocalCollectionSnapshot,
+  LocalSyncOp,
+  LocalSyncOpResult,
+  markQuotaExceeded,
+  patchLocalDocSnapshot,
+  registerLocalSyncHandlers,
+  saveLocalCollectionSnapshot,
+  setLocalSyncScope,
+  triggerLocalSyncFlush,
+  upsertLocalDocSnapshot,
+} from './localSyncQueue';
 
 // Guard against harmless IndexedDB multi-tab lease contention & clock-skew diagnostics
 // from @firebase/firestore without suppressing any real Firestore, Auth, or app errors.
@@ -179,10 +204,14 @@ export const auth = authInstance;
 // Test server connection per skill requirements safely
 async function testConnection() {
   try {
-    if (db) {
+    if (db && !isQuotaModeActive()) {
       await getDocFromServer(doc(db, 'test', 'connection'));
     }
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return;
+    }
     // Non-fatal warning if offline
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn('Firebase client is currently offline. Operating from local cache.');
@@ -301,6 +330,7 @@ export async function signInWithGoogle(): Promise<User> {
 
 export async function signOutOwner(): Promise<void> {
   invalidateAllReadCaches();
+  setLocalSyncScope(null);
   if (auth) {
     await fbSignOut(auth);
   }
@@ -376,6 +406,426 @@ export function stripUndefined<T>(value: T): T {
     }
   }
   return cleaned as T;
+}
+
+// ==========================================
+// Local Overlay Broadcast Helpers (Instant UI sync during quota mode)
+// ==========================================
+function ensureLocalSyncScopeForCurrentUser(): string {
+  const uid = getCurrentUid();
+  setLocalSyncScope(uid);
+  return uid;
+}
+
+function broadcastLocalCollectionChange(uid: string, collectionName: string, docId?: string): void {
+  const colPath = `users/${uid}/${collectionName}`;
+  const fullList = applyPendingOpsToCollection<any>(
+    collectionName,
+    loadLocalCollectionSnapshot<any>(collectionName)
+  );
+
+  // 1. Update cached static collection subscribers if present
+  if (isCachedStaticCollection(collectionName)) {
+    if (docId) {
+      const updated = fullList.find((item) => item?.id === docId);
+      if (updated) {
+        upsertCachedCollectionDoc(colPath, updated);
+      } else {
+        removeCachedCollectionDoc(colPath, docId);
+      }
+    } else {
+      for (const item of fullList) {
+        if (item?.id) upsertCachedCollectionDoc(colPath, item);
+      }
+    }
+  }
+
+  // 2. Update cached static doc subscribers if present
+  if (docId && isCachedStaticDocCollection(collectionName)) {
+    const docVal = applyPendingOpsToDoc<any>(
+      collectionName,
+      docId,
+      getLocalDocSnapshot<any>(collectionName, docId)
+    );
+    upsertCachedDoc(`${colPath}/${docId}`, docVal);
+  }
+
+  // 3. Push directly to active shared live listeners
+  pushSharedLiveValue(`live:${colPath}`, fullList);
+
+  if (collectionName === 'bills') {
+    const openOnly = fullList.filter((b) => b?.status === 'saved');
+    pushSharedLiveValue(`live:${colPath}:status=saved`, openOnly);
+  }
+
+  if (docId) {
+    const docVal = applyPendingOpsToDoc<any>(
+      collectionName,
+      docId,
+      getLocalDocSnapshot<any>(collectionName, docId)
+    );
+    pushSharedLiveValue(`live:doc:${colPath}/${docId}`, docVal);
+  }
+
+  if (collectionName === 'dailySummaries') {
+    const rangePrefix = `live:${colPath}:range:`;
+    for (const key of getActiveSharedLiveKeys(rangePrefix)) {
+      const rangePart = key.slice(rangePrefix.length);
+      const [startDate, endDate] = rangePart.split('..');
+      if (startDate && endDate) {
+        const filtered = fullList
+          .filter((s) => s?.date >= startDate && s?.date <= endDate)
+          .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+        pushSharedLiveValue(key, filtered);
+      }
+    }
+  }
+}
+
+export function broadcastLocalUpdateFromExternal(collectionName: string, docId?: string): void {
+  const uid = auth?.currentUser?.uid;
+  if (!uid) return;
+  broadcastLocalCollectionChange(uid, collectionName, docId);
+}
+
+export async function syncPendingLocalChangesNow(): Promise<{
+  syncedCount: number;
+  remainingCount: number;
+  quotaStillExceeded: boolean;
+  error?: string;
+}> {
+  return triggerLocalSyncFlush({ force: true });
+}
+
+function getLocalBillCounterFallback(workDate: string, tableName?: string): string {
+  const tableCode = formatBillTableCode(tableName);
+  const dateCode = formatBillDateBE6(workDate);
+  const existing = getLocalDocSnapshot<{
+    id: string;
+    workDate: string;
+    count: number;
+    tableCounts: Record<string, number>;
+    version: number;
+  }>('counters', 'bills');
+
+  let nextGlobalCount = 1;
+  let tableCounts: Record<string, number> = {};
+  if (existing && existing.workDate === workDate) {
+    nextGlobalCount = (existing.count || 0) + 1;
+    tableCounts = { ...(existing.tableCounts || {}) };
+  }
+  const nextTableSeq = (tableCounts[tableCode] || 0) + 1;
+  tableCounts[tableCode] = nextTableSeq;
+
+  const counterDoc = stripUndefined({
+    id: 'bills',
+    workDate,
+    count: nextGlobalCount,
+    tableCounts,
+    ...updateMetadata(existing?.version || 0),
+  });
+
+  upsertLocalDocSnapshot('counters', 'bills', counterDoc, false);
+  enqueueLocalOp({
+    kind: 'upsert',
+    collection: 'counters',
+    docId: 'bills',
+    data: counterDoc,
+    merge: false,
+  });
+
+  return nextTableSeq === 1
+    ? `${tableCode}-${dateCode}`
+    : `${tableCode}-${dateCode}-${nextTableSeq}`;
+}
+
+function applyLocalSaveOrderFallback(
+  uid: string,
+  billData: BillDoc,
+  tableId: string | null
+): BillDoc {
+  const isNew = !billData.billNumber;
+  let resolvedTableName = billData.tableName;
+  if (isNew && !resolvedTableName && tableId) {
+    const tLocal = getLocalDocSnapshot<TableDoc>('tables', tableId);
+    if (tLocal?.name) resolvedTableName = tLocal.name;
+  }
+  const billNumber = isNew
+    ? getLocalBillCounterFallback(billData.workDate, resolvedTableName)
+    : billData.billNumber;
+  const billId = billData.id || `bill_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const existingBill = isNew ? null : getLocalDocSnapshot<BillDoc>('bills', billId);
+  const metadata = isNew
+    ? createMetadata(0)
+    : updateMetadata(existingBill?.version || billData.version || 0);
+
+  const completeBill = stripUndefined({
+    ...billData,
+    id: billId,
+    billNumber,
+    status: 'saved' as const,
+    tableId: tableId || null,
+    tableName: resolvedTableName ?? billData.tableName,
+    ...metadata,
+  }) as BillDoc;
+
+  upsertLocalDocSnapshot('bills', billId, completeBill, false);
+  enqueueLocalOp({
+    kind: 'upsert',
+    collection: 'bills',
+    docId: billId,
+    data: completeBill,
+    merge: false,
+  });
+
+  if (tableId) {
+    const existingTable = getLocalDocSnapshot<TableDoc>('tables', tableId);
+    const tblPatch = {
+      currentBillId: billId,
+      updatedAt: metadata.updatedAt,
+      version: (existingTable?.version || 0) + 1,
+    };
+    patchLocalDocSnapshot('tables', tableId, tblPatch);
+    enqueueLocalOp({
+      kind: 'patch',
+      collection: 'tables',
+      docId: tableId,
+      patch: tblPatch,
+    });
+    broadcastLocalCollectionChange(uid, 'tables', tableId);
+  }
+
+  broadcastLocalCollectionChange(uid, 'bills', billId);
+  return completeBill;
+}
+
+function applyLocalPayBillFallback(
+  uid: string,
+  bill: BillDoc,
+  payments: BillDoc['payments']
+): void {
+  const nowIso = new Date().toISOString();
+  const existingBill = getLocalDocSnapshot<BillDoc>('bills', bill.id) || bill;
+  const paidBill = stripUndefined({
+    ...existingBill,
+    ...bill,
+    status: 'paid' as const,
+    payments,
+    paidAt: nowIso,
+    updatedAt: nowIso,
+    version: (existingBill.version || 0) + 1,
+  }) as BillDoc;
+
+  const existingSummary =
+    getLocalDocSnapshot<DailySummaryDoc>('dailySummaries', bill.workDate) ||
+    createEmptyDailySummary(bill.workDate, nowIso);
+  const nextSummary = applyBillToDailySummary(existingSummary, paidBill, payments, nowIso);
+
+  upsertLocalDocSnapshot('bills', bill.id, paidBill, false);
+  upsertLocalDocSnapshot('dailySummaries', bill.workDate, nextSummary, false);
+
+  if (bill.tableId) {
+    const tbl = getLocalDocSnapshot<TableDoc>('tables', bill.tableId);
+    if (tbl) {
+      patchLocalDocSnapshot('tables', bill.tableId, {
+        currentBillId: null,
+        updatedAt: nowIso,
+        version: (tbl.version || 0) + 1,
+      });
+    }
+  }
+
+  if (bill.memberId) {
+    const mem = getLocalDocSnapshot<MemberDoc>('members', bill.memberId);
+    if (mem) {
+      const newPoints = Math.max(
+        0,
+        (mem.points || 0) - (bill.pointsRedeemed || 0) + (bill.pointsEarned || 0)
+      );
+      patchLocalDocSnapshot('members', bill.memberId, {
+        points: newPoints,
+        totalSpent: roundTo2((mem.totalSpent || 0) + bill.netSales),
+        visitCount: (mem.visitCount || 0) + 1,
+        updatedAt: nowIso,
+        version: (mem.version || 0) + 1,
+      });
+    }
+  }
+
+  enqueueLocalOp({
+    kind: 'pay_bill',
+    billId: bill.id,
+    bill: paidBill,
+    payments,
+  });
+
+  broadcastLocalCollectionChange(uid, 'bills', bill.id);
+  broadcastLocalCollectionChange(uid, 'dailySummaries', bill.workDate);
+  if (bill.tableId) broadcastLocalCollectionChange(uid, 'tables', bill.tableId);
+  if (bill.memberId) broadcastLocalCollectionChange(uid, 'members', bill.memberId);
+}
+
+function applyLocalVoidBillFallback(uid: string, billId: string, voidReason: string): void {
+  const existing = getLocalDocSnapshot<BillDoc>('bills', billId);
+  if (!existing || existing.status === 'voided') return;
+  const nowIso = new Date().toISOString();
+
+  if (existing.status === 'paid') {
+    const sum = getLocalDocSnapshot<DailySummaryDoc>('dailySummaries', existing.workDate);
+    if (sum) {
+      const reverted = revertBillFromDailySummary(sum, existing, nowIso);
+      upsertLocalDocSnapshot('dailySummaries', existing.workDate, reverted, false);
+      broadcastLocalCollectionChange(uid, 'dailySummaries', existing.workDate);
+    }
+  }
+
+  if (existing.tableId) {
+    const tbl = getLocalDocSnapshot<TableDoc>('tables', existing.tableId);
+    if (tbl && tbl.currentBillId === billId) {
+      patchLocalDocSnapshot('tables', existing.tableId, {
+        currentBillId: null,
+        updatedAt: nowIso,
+        version: (tbl.version || 0) + 1,
+      });
+      broadcastLocalCollectionChange(uid, 'tables', existing.tableId);
+    }
+  }
+
+  patchLocalDocSnapshot('bills', billId, {
+    status: 'voided',
+    voidReason,
+    voidedAt: nowIso,
+    updatedAt: nowIso,
+    version: (existing.version || 0) + 1,
+  });
+
+  enqueueLocalOp({
+    kind: 'void_bill',
+    billId,
+    voidReason,
+  });
+
+  broadcastLocalCollectionChange(uid, 'bills', billId);
+}
+
+function applyLocalMoveBillFallback(
+  uid: string,
+  billId: string,
+  targetTableId: string
+): { tableId: string; tableName: string } {
+  const bill = getLocalDocSnapshot<BillDoc>('bills', billId);
+  const targetTable = getLocalDocSnapshot<TableDoc>('tables', targetTableId);
+  if (!bill) throw new Error('Bill not found');
+  if (!targetTable) throw new Error('Destination table not found');
+  if (bill.tableId === targetTableId) {
+    return { tableId: targetTableId, tableName: bill.tableName || targetTable.name };
+  }
+  if (targetTable.currentBillId && targetTable.currentBillId !== billId) {
+    throw new Error('TABLE_OCCUPIED');
+  }
+  const nowIso = new Date().toISOString();
+  const oldTableId = bill.tableId || null;
+
+  if (oldTableId) {
+    const oldTbl = getLocalDocSnapshot<TableDoc>('tables', oldTableId);
+    if (oldTbl && oldTbl.currentBillId === billId) {
+      patchLocalDocSnapshot('tables', oldTableId, {
+        currentBillId: null,
+        updatedAt: nowIso,
+        version: (oldTbl.version || 0) + 1,
+      });
+    }
+  }
+
+  patchLocalDocSnapshot('tables', targetTableId, {
+    currentBillId: billId,
+    updatedAt: nowIso,
+    version: (targetTable.version || 0) + 1,
+  });
+
+  patchLocalDocSnapshot('bills', billId, {
+    tableId: targetTableId,
+    tableName: targetTable.name,
+    updatedAt: nowIso,
+    version: (bill.version || 0) + 1,
+  });
+
+  enqueueLocalOp({
+    kind: 'move_bill',
+    billId,
+    targetTableId,
+    targetTableName: targetTable.name,
+    oldTableId,
+  });
+
+  broadcastLocalCollectionChange(uid, 'bills', billId);
+  if (oldTableId) broadcastLocalCollectionChange(uid, 'tables', oldTableId);
+  broadcastLocalCollectionChange(uid, 'tables', targetTableId);
+  return { tableId: targetTableId, tableName: targetTable.name };
+}
+
+function applyLocalMergeBillsFallback(
+  uid: string,
+  targetBillId: string,
+  sourceBillId: string,
+  mergedTotals: Pick<
+    BillDoc,
+    | 'items'
+    | 'subtotal'
+    | 'discountAmount'
+    | 'serviceChargeAmount'
+    | 'vatAmount'
+    | 'grandTotal'
+    | 'netSales'
+    | 'totalFoodCost'
+    | 'packagingCost'
+    | 'platformFee'
+    | 'notes'
+  >
+): void {
+  const targetBill = getLocalDocSnapshot<BillDoc>('bills', targetBillId);
+  const sourceBill = getLocalDocSnapshot<BillDoc>('bills', sourceBillId);
+  if (!targetBill || !sourceBill) throw new Error('Bill not found');
+
+  const nowIso = new Date().toISOString();
+  patchLocalDocSnapshot('bills', targetBillId, stripUndefined({
+    ...mergedTotals,
+    updatedAt: nowIso,
+    version: (targetBill.version || 0) + 1,
+  }));
+
+  patchLocalDocSnapshot('bills', sourceBillId, {
+    status: 'voided',
+    voidReason: `Merged into ${targetBill.billNumber || targetBillId}`,
+    voidedAt: nowIso,
+    updatedAt: nowIso,
+    version: (sourceBill.version || 0) + 1,
+  });
+
+  const sourceTableId =
+    sourceBill.tableId && sourceBill.tableId !== targetBill.tableId ? sourceBill.tableId : null;
+  if (sourceTableId) {
+    const sourceTbl = getLocalDocSnapshot<TableDoc>('tables', sourceTableId);
+    if (sourceTbl && sourceTbl.currentBillId === sourceBillId) {
+      patchLocalDocSnapshot('tables', sourceTableId, {
+        currentBillId: null,
+        updatedAt: nowIso,
+        version: (sourceTbl.version || 0) + 1,
+      });
+      broadcastLocalCollectionChange(uid, 'tables', sourceTableId);
+    }
+  }
+
+  enqueueLocalOp({
+    kind: 'merge_bills',
+    targetBillId,
+    sourceBillId,
+    sourceTableId,
+    mergedTotals: stripUndefined(mergedTotals),
+  });
+
+  broadcastLocalCollectionChange(uid, 'bills', targetBillId);
+  broadcastLocalCollectionChange(uid, 'bills', sourceBillId);
 }
 
 // ==========================================
@@ -617,45 +1067,102 @@ export async function initializeDefaultsIfEmpty(): Promise<void> {
 // Settings Operations
 // ==========================================
 export async function getSettings(): Promise<SettingsDoc> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const ref = doc(db, `users/${uid}/settings/main`);
+  if (isQuotaModeActive()) {
+    const local = applyPendingOpsToDoc<SettingsDoc>(
+      'settings',
+      'main',
+      getLocalDocSnapshot<SettingsDoc>('settings', 'main')
+    );
+    if (local) return local;
+  }
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await initializeDefaultsIfEmpty();
       const fresh = await getDoc(ref);
-      return fresh.data() as SettingsDoc;
+      const data = fresh.data() as SettingsDoc;
+      upsertLocalDocSnapshot('settings', 'main', data, false);
+      return data;
     }
-    return snap.data() as SettingsDoc;
+    const data = snap.data() as SettingsDoc;
+    upsertLocalDocSnapshot('settings', 'main', data, false);
+    return applyPendingOpsToDoc<SettingsDoc>('settings', 'main', data) || data;
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      const local = applyPendingOpsToDoc<SettingsDoc>(
+        'settings',
+        'main',
+        getLocalDocSnapshot<SettingsDoc>('settings', 'main')
+      );
+      if (local) return local;
+    }
     handleFirestoreError(error, OperationType.GET, ref.path);
   }
 }
 
 export async function updateSettings(settings: Partial<SettingsDoc>, expectedVersion: number): Promise<void> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const ref = doc(db, `users/${uid}/settings/main`);
-  try {
-    await runTransaction(db, async (txn) => {
-      const snap = await txn.get(ref);
-      if (snap.exists()) {
-        const currentVersion = snap.data().version || 1;
-        if (currentVersion !== expectedVersion) {
-          throw new Error('VERSION_CONFLICT');
-        }
-      }
-      txn.set(
-        ref,
-        stripUndefined({
-          ...settings,
-          ...updateMetadata(expectedVersion),
-        }),
-        { merge: true }
-      );
+
+  const saveLocally = () => {
+    const current = getLocalDocSnapshot<SettingsDoc>('settings', 'main');
+    const mergedPatch = stripUndefined({
+      ...settings,
+      ...updateMetadata(current?.version || expectedVersion),
     });
+    upsertLocalDocSnapshot('settings', 'main', mergedPatch, true);
+    enqueueLocalOp({
+      kind: 'upsert',
+      collection: 'settings',
+      docId: 'main',
+      data: mergedPatch,
+      merge: true,
+    });
+    broadcastLocalCollectionChange(uid, 'settings', 'main');
+  };
+
+  if (isQuotaModeActive()) {
+    saveLocally();
+    return;
+  }
+
+  try {
+    await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        const snap = await txn.get(ref);
+        if (snap.exists()) {
+          const currentVersion = snap.data().version || 1;
+          if (currentVersion !== expectedVersion) {
+            throw new Error('VERSION_CONFLICT');
+          }
+        }
+        txn.set(
+          ref,
+          stripUndefined({
+            ...settings,
+            ...updateMetadata(expectedVersion),
+          }),
+          { merge: true }
+        );
+      })
+    );
+    upsertLocalDocSnapshot(
+      'settings',
+      'main',
+      stripUndefined({ ...settings, ...updateMetadata(expectedVersion) }),
+      true
+    );
   } catch (error) {
     if (error instanceof Error && error.message === 'VERSION_CONFLICT') {
       throw error;
+    }
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      saveLocally();
+      return;
     }
     handleFirestoreError(error, OperationType.WRITE, ref.path);
   }
@@ -665,13 +1172,29 @@ export async function updateSettings(settings: Partial<SettingsDoc>, expectedVer
 // Generic CRUD with Optimistic Concurrency
 // ==========================================
 export async function fetchCollection<T>(collectionName: string): Promise<T[]> {
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const path = getColPath(collectionName);
+  const readLocal = () =>
+    applyPendingOpsToCollection<any>(
+      collectionName,
+      loadLocalCollectionSnapshot<any>(collectionName)
+    ) as T[];
+
   const fetcher = async (): Promise<T[]> => {
+    if (isQuotaModeActive()) {
+      return readLocal();
+    }
     const colRef = collection(db, path);
     try {
       const snapshot = await getDocs(colRef);
-      return snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+      const items = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+      saveLocalCollectionSnapshot(collectionName, items as any[]);
+      return applyPendingOpsToCollection<any>(collectionName, items as any[]) as T[];
     } catch (error) {
+      if (isFirestoreQuotaExceededError(error)) {
+        markQuotaExceeded(error);
+        return readLocal();
+      }
       handleFirestoreError(error, OperationType.LIST, path);
     }
   };
@@ -686,9 +1209,32 @@ export async function saveDocument<T extends { id: string; version: number }>(
   docData: T,
   isNew: boolean
 ): Promise<void> {
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const colPath = getColPath(collectionName);
   const path = `${colPath}/${docData.id}`;
   const docRef = doc(db, path);
+
+  const saveLocally = (): T => {
+    const saved = stripUndefined({
+      ...docData,
+      ...(isNew ? createMetadata(0) : updateMetadata(docData.version)),
+    }) as T;
+    upsertLocalDocSnapshot(collectionName, docData.id, saved, false);
+    enqueueLocalOp({
+      kind: 'upsert',
+      collection: collectionName,
+      docId: docData.id,
+      data: saved,
+      merge: false,
+    });
+    broadcastLocalCollectionChange(uid, collectionName, docData.id);
+    return saved;
+  };
+
+  if (isQuotaModeActive()) {
+    saveLocally();
+    return;
+  }
 
   try {
     if (isNew) {
@@ -696,35 +1242,48 @@ export async function saveDocument<T extends { id: string; version: number }>(
         ...docData,
         ...createMetadata(0),
       }) as T;
-      await setDoc(docRef, newDoc);
+      await withWriteTimeout(setDoc(docRef, newDoc));
+      upsertLocalDocSnapshot(collectionName, docData.id, newDoc, false);
       if (isCachedStaticCollection(collectionName)) {
         upsertCachedCollectionDoc(colPath, newDoc);
       }
+      broadcastLocalCollectionChange(uid, collectionName, docData.id);
     } else {
       // Optimistic concurrency check
       let savedDoc: T | null = null;
-      await runTransaction(db, async (txn) => {
-        const snap = await txn.get(docRef);
-        if (snap.exists()) {
-          const currentVersion = snap.data().version || 0;
-          if (currentVersion !== docData.version) {
-            throw new Error('VERSION_CONFLICT');
+      await withWriteTimeout(
+        runTransaction(db, async (txn) => {
+          const snap = await txn.get(docRef);
+          if (snap.exists()) {
+            const currentVersion = snap.data().version || 0;
+            if (currentVersion !== docData.version) {
+              throw new Error('VERSION_CONFLICT');
+            }
           }
+          const updatedDoc = stripUndefined({
+            ...docData,
+            ...updateMetadata(docData.version),
+          }) as T;
+          txn.set(docRef, updatedDoc);
+          savedDoc = updatedDoc;
+        })
+      );
+      if (savedDoc) {
+        upsertLocalDocSnapshot(collectionName, docData.id, savedDoc, false);
+        if (isCachedStaticCollection(collectionName)) {
+          upsertCachedCollectionDoc(colPath, savedDoc);
         }
-        const updatedDoc = stripUndefined({
-          ...docData,
-          ...updateMetadata(docData.version),
-        }) as T;
-        txn.set(docRef, updatedDoc);
-        savedDoc = updatedDoc;
-      });
-      if (savedDoc && isCachedStaticCollection(collectionName)) {
-        upsertCachedCollectionDoc(colPath, savedDoc);
+        broadcastLocalCollectionChange(uid, collectionName, docData.id);
       }
     }
   } catch (error) {
     if (error instanceof Error && error.message === 'VERSION_CONFLICT') {
       throw error;
+    }
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      saveLocally();
+      return;
     }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -740,9 +1299,37 @@ export async function saveDocumentAuto<T extends { id: string; version: number }
   docData: T,
   isNew: boolean
 ): Promise<T> {
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const colPath = getColPath(collectionName);
   const path = `${colPath}/${docData.id}`;
   const docRef = doc(db, path);
+
+  const saveLocally = (): T => {
+    const existing = getLocalDocSnapshot<Record<string, any>>(collectionName, docData.id);
+    const localVersion = typeof existing?.version === 'number' ? existing.version : docData.version || 0;
+    const saved = stripUndefined({
+      ...docData,
+      createdAt:
+        existing?.createdAt ||
+        (docData as { createdAt?: string }).createdAt ||
+        new Date().toISOString(),
+      ...(isNew && !existing ? createMetadata(0) : updateMetadata(localVersion)),
+    }) as T;
+    upsertLocalDocSnapshot(collectionName, docData.id, saved, false);
+    enqueueLocalOp({
+      kind: 'upsert',
+      collection: collectionName,
+      docId: docData.id,
+      data: saved,
+      merge: false,
+    });
+    broadcastLocalCollectionChange(uid, collectionName, docData.id);
+    return saved;
+  };
+
+  if (isQuotaModeActive()) {
+    return saveLocally();
+  }
 
   try {
     if (isNew) {
@@ -751,9 +1338,11 @@ export async function saveDocumentAuto<T extends { id: string; version: number }
         ...createMetadata(0),
       }) as T;
       await withWriteTimeout(setDoc(docRef, newDoc));
+      upsertLocalDocSnapshot(collectionName, docData.id, newDoc, false);
       if (isCachedStaticCollection(collectionName)) {
         upsertCachedCollectionDoc(colPath, newDoc);
       }
+      broadcastLocalCollectionChange(uid, collectionName, docData.id);
       return newDoc;
     }
 
@@ -785,25 +1374,58 @@ export async function saveDocumentAuto<T extends { id: string; version: number }
         return updatedDoc;
       })
     );
+    upsertLocalDocSnapshot(collectionName, docData.id, result, false);
     if (isCachedStaticCollection(collectionName)) {
       upsertCachedCollectionDoc(colPath, result);
     }
+    broadcastLocalCollectionChange(uid, collectionName, docData.id);
     return result;
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return saveLocally();
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function deleteDocument(collectionName: string, docId: string): Promise<void> {
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const colPath = getColPath(collectionName);
   const path = `${colPath}/${docId}`;
   const docRef = doc(db, path);
-  try {
-    await deleteDoc(docRef);
+
+  const deleteLocally = () => {
+    deleteLocalDocSnapshot(collectionName, docId);
+    enqueueLocalOp({
+      kind: 'delete',
+      collection: collectionName,
+      docId,
+    });
     if (isCachedStaticCollection(collectionName)) {
       removeCachedCollectionDoc(colPath, docId);
     }
+    broadcastLocalCollectionChange(uid, collectionName, docId);
+  };
+
+  if (isQuotaModeActive()) {
+    deleteLocally();
+    return;
+  }
+
+  try {
+    await withWriteTimeout(deleteDoc(docRef));
+    deleteLocalDocSnapshot(collectionName, docId);
+    if (isCachedStaticCollection(collectionName)) {
+      removeCachedCollectionDoc(colPath, docId);
+    }
+    broadcastLocalCollectionChange(uid, collectionName, docId);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      deleteLocally();
+      return;
+    }
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
@@ -818,40 +1440,79 @@ export async function saveTableLayoutAuto(
   tableData: TableDoc,
   isNew: boolean = false
 ): Promise<TableDoc> {
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const path = `${getColPath('tables')}/${tableData.id}`;
   const docRef = doc(db, path);
 
-  try {
-    return await runTransaction(db, async (txn) => {
-      const snap = await txn.get(docRef);
-      if (isNew && !snap.exists()) {
-        const created = stripUndefined({
-          ...tableData,
-          ...createMetadata(0),
-        }) as TableDoc;
-        txn.set(docRef, created);
-        return created;
-      }
-
-      const existing = snap.exists() ? (snap.data() as TableDoc) : null;
-      const latestVersion = existing?.version || tableData.version || 0;
-      const preservedBillId =
-        existing && existing.currentBillId !== undefined
-          ? existing.currentBillId
-          : tableData.currentBillId;
-
-      const merged = stripUndefined({
-        ...(existing || {}),
-        ...tableData,
-        currentBillId: preservedBillId ?? null,
-        createdAt: existing?.createdAt || tableData.createdAt || new Date().toISOString(),
-        ...updateMetadata(latestVersion),
-      }) as TableDoc;
-
-      txn.set(docRef, merged);
-      return merged;
+  const saveLocally = (): TableDoc => {
+    const existing = getLocalDocSnapshot<TableDoc>('tables', tableData.id);
+    const latestVersion = existing?.version || tableData.version || 0;
+    const preservedBillId =
+      existing && existing.currentBillId !== undefined
+        ? existing.currentBillId
+        : tableData.currentBillId;
+    const merged = stripUndefined({
+      ...(existing || {}),
+      ...tableData,
+      currentBillId: preservedBillId ?? null,
+      createdAt: existing?.createdAt || tableData.createdAt || new Date().toISOString(),
+      ...updateMetadata(latestVersion),
+    }) as TableDoc;
+    upsertLocalDocSnapshot('tables', tableData.id, merged, false);
+    enqueueLocalOp({
+      kind: 'upsert',
+      collection: 'tables',
+      docId: tableData.id,
+      data: merged,
+      merge: false,
     });
+    broadcastLocalCollectionChange(uid, 'tables', tableData.id);
+    return merged;
+  };
+
+  if (isQuotaModeActive()) {
+    return saveLocally();
+  }
+
+  try {
+    const saved = await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        const snap = await txn.get(docRef);
+        if (isNew && !snap.exists()) {
+          const created = stripUndefined({
+            ...tableData,
+            ...createMetadata(0),
+          }) as TableDoc;
+          txn.set(docRef, created);
+          return created;
+        }
+
+        const existing = snap.exists() ? (snap.data() as TableDoc) : null;
+        const latestVersion = existing?.version || tableData.version || 0;
+        const preservedBillId =
+          existing && existing.currentBillId !== undefined
+            ? existing.currentBillId
+            : tableData.currentBillId;
+
+        const merged = stripUndefined({
+          ...(existing || {}),
+          ...tableData,
+          currentBillId: preservedBillId ?? null,
+          createdAt: existing?.createdAt || tableData.createdAt || new Date().toISOString(),
+          ...updateMetadata(latestVersion),
+        }) as TableDoc;
+
+        txn.set(docRef, merged);
+        return merged;
+      })
+    );
+    upsertLocalDocSnapshot('tables', tableData.id, saved, false);
+    return saved;
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return saveLocally();
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -866,21 +1527,37 @@ export function subscribeTables(
   if (!auth?.currentUser || !db) {
     return () => {};
   }
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const path = getColPath('tables');
+  const readLocal = () =>
+    applyPendingOpsToCollection<TableDoc>('tables', loadLocalCollectionSnapshot<TableDoc>('tables'));
+
   return subscribeSharedLive<TableDoc[]>(
     `live:${path}`,
-    (onNext, onErr) =>
-      onSnapshot(
+    (onNext, onErr) => {
+      if (isQuotaModeActive()) {
+        const local = readLocal();
+        if (local.length > 0) onNext(local);
+      }
+      return onSnapshot(
         collection(db, path),
         (snap) => {
-          onNext(snap.docs.map((d) => d.data() as TableDoc));
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as TableDoc);
+          saveLocalCollectionSnapshot('tables', items);
+          onNext(applyPendingOpsToCollection<TableDoc>('tables', items));
         },
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onNext(readLocal());
+            return;
+          }
           console.error('Tables listener error:', err);
           onErr(err);
           handleFirestoreError(err, OperationType.LIST, path);
         }
-      ),
+      );
+    },
     onData,
     onError
   );
@@ -893,17 +1570,40 @@ export function subscribeOpenBills(
   if (!auth?.currentUser || !db) {
     return () => {};
   }
+  ensureLocalSyncScopeForCurrentUser();
   const path = getColPath('bills');
+  const readLocalOpen = () =>
+    applyPendingOpsToCollection<BillDoc>(
+      'bills',
+      loadLocalCollectionSnapshot<BillDoc>('bills')
+    ).filter((b) => b.status === 'saved');
+
   return subscribeSharedLive<BillDoc[]>(
     `live:${path}:status=saved`,
     (onNext, onErr) => {
+      if (isQuotaModeActive()) {
+        onNext(readLocalOpen());
+      }
       const q = query(collection(db, path), where('status', '==', 'saved'));
       return onSnapshot(
         q,
         (snap) => {
-          onNext(snap.docs.map((d) => d.data() as BillDoc));
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as BillDoc);
+          // Merge open server bills into local snapshot without erasing paid/voided history
+          for (const b of items) {
+            if (b?.id) upsertLocalDocSnapshot('bills', b.id, b, false);
+          }
+          const merged = applyPendingOpsToCollection<BillDoc>('bills', items).filter(
+            (b) => b.status === 'saved'
+          );
+          onNext(merged);
         },
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onNext(readLocalOpen());
+            return;
+          }
           console.error('Open bills listener error:', err);
           onErr(err);
           handleFirestoreError(err, OperationType.LIST, path);
@@ -926,7 +1626,13 @@ export function subscribeCollection<T>(
   if (!auth?.currentUser || !db) {
     return () => {};
   }
+  ensureLocalSyncScopeForCurrentUser();
   const path = getColPath(collectionName);
+  const readLocal = () =>
+    applyPendingOpsToCollection<any>(
+      collectionName,
+      loadLocalCollectionSnapshot<any>(collectionName)
+    ) as T[];
 
   // Rarely changing reference collections: load once via getDocs, cache in memory,
   // and receive instant updates on local writes with zero extra Firestore reads.
@@ -934,10 +1640,19 @@ export function subscribeCollection<T>(
     return subscribeCachedCollection<T>(
       path,
       async () => {
+        if (isQuotaModeActive()) {
+          return readLocal();
+        }
         try {
           const snap = await getDocs(collection(db, path));
-          return snap.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+          saveLocalCollectionSnapshot(collectionName, items as any[]);
+          return applyPendingOpsToCollection<any>(collectionName, items as any[]) as T[];
         } catch (err) {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            return readLocal();
+          }
           console.error(`Cached collection fetch error (${collectionName}):`, err);
           handleFirestoreError(err, OperationType.LIST, path);
         }
@@ -950,18 +1665,29 @@ export function subscribeCollection<T>(
   // Live collections: share ONE underlying onSnapshot across all mounted components.
   return subscribeSharedLive<T[]>(
     `live:${path}`,
-    (onNext, onErr) =>
-      onSnapshot(
+    (onNext, onErr) => {
+      if (isQuotaModeActive()) {
+        onNext(readLocal());
+      }
+      return onSnapshot(
         collection(db, path),
         (snap) => {
-          onNext(snap.docs.map((d) => ({ ...d.data(), id: d.id }) as T));
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+          saveLocalCollectionSnapshot(collectionName, items as any[]);
+          onNext(applyPendingOpsToCollection<any>(collectionName, items as any[]) as T[]);
         },
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onNext(readLocal());
+            return;
+          }
           console.error(`Realtime listener error (${collectionName}):`, err);
           onErr(err);
           handleFirestoreError(err, OperationType.LIST, path);
         }
-      ),
+      );
+    },
     onData,
     onError
   );
@@ -976,16 +1702,32 @@ export function subscribeDocument<T>(
   if (!auth?.currentUser || !db || !docId) {
     return () => {};
   }
+  ensureLocalSyncScopeForCurrentUser();
   const path = `${getColPath(collectionName)}/${docId}`;
+  const readLocal = () =>
+    applyPendingOpsToDoc<any>(
+      collectionName,
+      docId,
+      getLocalDocSnapshot<any>(collectionName, docId)
+    ) as T | null;
 
   if (isCachedStaticDocCollection(collectionName)) {
     return subscribeCachedDoc<T>(
       path,
       async () => {
+        if (isQuotaModeActive()) {
+          return readLocal();
+        }
         try {
           const snap = await getDoc(doc(db, path));
-          return snap.exists() ? ({ ...snap.data(), id: snap.id } as T) : null;
+          const data = snap.exists() ? ({ ...snap.data(), id: snap.id } as T) : null;
+          if (data) upsertLocalDocSnapshot(collectionName, docId, data as any, false);
+          return applyPendingOpsToDoc<any>(collectionName, docId, data as any) as T | null;
         } catch (err) {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            return readLocal();
+          }
           console.error(`Cached doc fetch error (${path}):`, err);
           handleFirestoreError(err, OperationType.GET, path);
         }
@@ -997,18 +1739,29 @@ export function subscribeDocument<T>(
 
   return subscribeSharedLive<T | null>(
     `live:doc:${path}`,
-    (onNext, onErr) =>
-      onSnapshot(
+    (onNext, onErr) => {
+      if (isQuotaModeActive()) {
+        onNext(readLocal());
+      }
+      return onSnapshot(
         doc(db, path),
         (snap) => {
-          onNext(snap.exists() ? ({ ...snap.data(), id: snap.id } as T) : null);
+          const data = snap.exists() ? ({ ...snap.data(), id: snap.id } as T) : null;
+          if (data) upsertLocalDocSnapshot(collectionName, docId, data as any, false);
+          onNext(applyPendingOpsToDoc<any>(collectionName, docId, data as any) as T | null);
         },
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onNext(readLocal());
+            return;
+          }
           console.error(`Realtime doc listener error (${path}):`, err);
           onErr(err);
           handleFirestoreError(err, OperationType.GET, path);
         }
-      ),
+      );
+    },
     onData,
     onError
   );
@@ -1021,33 +1774,60 @@ export function subscribeSettings(
   if (!auth?.currentUser || !db) {
     return () => {};
   }
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const path = `users/${uid}/settings/main`;
   let initializing = false;
+  const readLocal = () =>
+    applyPendingOpsToDoc<SettingsDoc>(
+      'settings',
+      'main',
+      getLocalDocSnapshot<SettingsDoc>('settings', 'main')
+    );
 
   return subscribeSharedLive<SettingsDoc>(
     `live:doc:${path}`,
-    (onNext, onErr) =>
-      onSnapshot(
+    (onNext, onErr) => {
+      if (isQuotaModeActive()) {
+        const local = readLocal();
+        if (local) onNext(local);
+      }
+      return onSnapshot(
         doc(db, path),
         async (snap) => {
           if (snap.exists()) {
-            onNext(snap.data() as SettingsDoc);
-          } else if (!initializing) {
+            const data = snap.data() as SettingsDoc;
+            upsertLocalDocSnapshot('settings', 'main', data, false);
+            onNext(applyPendingOpsToDoc<SettingsDoc>('settings', 'main', data) || data);
+          } else if (!initializing && !isQuotaModeActive()) {
             initializing = true;
             try {
               await initializeDefaultsIfEmpty();
             } catch (err) {
+              if (isFirestoreQuotaExceededError(err)) {
+                markQuotaExceeded(err);
+                const local = readLocal();
+                if (local) onNext(local);
+                return;
+              }
               onErr(err instanceof Error ? err : new Error(String(err)));
             }
           }
         },
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            const local = readLocal();
+            if (local) {
+              onNext(local);
+              return;
+            }
+          }
           console.error('Settings listener error:', err);
           onErr(err);
           handleFirestoreError(err, OperationType.GET, path);
         }
-      ),
+      );
+    },
     onData,
     onError
   );
@@ -1057,6 +1837,7 @@ export function subscribeSettings(
 // Images Store (LRU In-Memory Cache + Dedup)
 // ==========================================
 export async function saveImageDoc(imageId: string, dataUrl: string, sizeBytes: number): Promise<string> {
+  ensureLocalSyncScopeForCurrentUser();
   const path = `${getColPath('images')}/${imageId}`;
   const ref = doc(db, path);
   const imageDoc: ImageDoc = {
@@ -1065,25 +1846,55 @@ export async function saveImageDoc(imageId: string, dataUrl: string, sizeBytes: 
     sizeBytes,
     ...createMetadata(0),
   };
+
+  const saveLocally = () => {
+    setCachedImage(path, imageDoc);
+    upsertLocalDocSnapshot('images', imageId, imageDoc, false);
+    enqueueLocalOp({
+      kind: 'upsert',
+      collection: 'images',
+      docId: imageId,
+      data: imageDoc,
+      merge: false,
+    });
+    return imageId;
+  };
+
+  if (isQuotaModeActive()) {
+    return saveLocally();
+  }
+
   try {
-    await setDoc(ref, stripUndefined(imageDoc));
+    await withWriteTimeout(setDoc(ref, stripUndefined(imageDoc)));
     setCachedImage(path, imageDoc);
     return imageId;
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return saveLocally();
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function getImageDoc(imageId: string): Promise<ImageDoc | null> {
   if (!imageId) return null;
+  ensureLocalSyncScopeForCurrentUser();
   const path = `${getColPath('images')}/${imageId}`;
   return fetchImageCached<ImageDoc>(path, async () => {
+    const localImg = getLocalDocSnapshot<ImageDoc>('images', imageId);
+    if (localImg) return localImg;
+    if (isQuotaModeActive()) return null;
     const ref = doc(db, path);
     try {
       const snap = await getDoc(ref);
       if (!snap.exists()) return null;
       return snap.data() as ImageDoc;
     } catch (error) {
+      if (isFirestoreQuotaExceededError(error)) {
+        markQuotaExceeded(error);
+        return null;
+      }
       handleFirestoreError(error, OperationType.GET, path);
     }
   });
@@ -1096,10 +1907,26 @@ export async function saveCategoriesOrder(
   orderedCategories: Pick<CategoryDoc, 'id' | 'order' | 'version'>[]
 ): Promise<void> {
   if (orderedCategories.length === 0) return;
-  const uid = getCurrentUid();
-  const batch = writeBatch(db);
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const now = new Date().toISOString();
 
+  const applyLocally = () => {
+    const patches = orderedCategories.map((cat) => {
+      const patch = { order: cat.order, updatedAt: now, version: (cat.version || 0) + 1 };
+      patchLocalDocSnapshot('categories', cat.id, patch);
+      enqueueLocalOp({ kind: 'patch', collection: 'categories', docId: cat.id, patch });
+      return { id: cat.id, ...patch };
+    });
+    patchCachedCollectionDocs(`users/${uid}/categories`, patches);
+    broadcastLocalCollectionChange(uid, 'categories');
+  };
+
+  if (isQuotaModeActive()) {
+    applyLocally();
+    return;
+  }
+
+  const batch = writeBatch(db);
   for (const cat of orderedCategories) {
     const ref = doc(db, `users/${uid}/categories/${cat.id}`);
     batch.update(
@@ -1113,17 +1940,19 @@ export async function saveCategoriesOrder(
   }
 
   try {
-    await batch.commit();
-    patchCachedCollectionDocs(
-      `users/${uid}/categories`,
-      orderedCategories.map((cat) => ({
-        id: cat.id,
-        order: cat.order,
-        updatedAt: now,
-        version: (cat.version || 0) + 1,
-      }))
-    );
+    await withWriteTimeout(batch.commit());
+    const patches = orderedCategories.map((cat) => {
+      const patch = { order: cat.order, updatedAt: now, version: (cat.version || 0) + 1 };
+      patchLocalDocSnapshot('categories', cat.id, patch);
+      return { id: cat.id, ...patch };
+    });
+    patchCachedCollectionDocs(`users/${uid}/categories`, patches);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocally();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/categories`);
   }
 }
@@ -1132,10 +1961,24 @@ export async function saveBillsOrder(
   orderedBills: Pick<BillDoc, 'id' | 'order' | 'version'>[]
 ): Promise<void> {
   if (orderedBills.length === 0) return;
-  const uid = getCurrentUid();
-  const batch = writeBatch(db);
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const now = new Date().toISOString();
 
+  const applyLocally = () => {
+    for (const bill of orderedBills) {
+      const patch = { order: bill.order, updatedAt: now, version: (bill.version || 0) + 1 };
+      patchLocalDocSnapshot('bills', bill.id, patch);
+      enqueueLocalOp({ kind: 'patch', collection: 'bills', docId: bill.id, patch });
+    }
+    broadcastLocalCollectionChange(uid, 'bills');
+  };
+
+  if (isQuotaModeActive()) {
+    applyLocally();
+    return;
+  }
+
+  const batch = writeBatch(db);
   for (const bill of orderedBills) {
     const ref = doc(db, `users/${uid}/bills/${bill.id}`);
     batch.update(
@@ -1149,8 +1992,20 @@ export async function saveBillsOrder(
   }
 
   try {
-    await batch.commit();
+    await withWriteTimeout(batch.commit());
+    for (const bill of orderedBills) {
+      patchLocalDocSnapshot('bills', bill.id, {
+        order: bill.order,
+        updatedAt: now,
+        version: (bill.version || 0) + 1,
+      });
+    }
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocally();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/bills`);
   }
 }
@@ -1159,9 +2014,25 @@ export async function saveDishesOrder(
   orderedDishes: Pick<DishDoc, 'id' | 'order' | 'version'>[]
 ): Promise<void> {
   if (orderedDishes.length === 0) return;
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const now = new Date().toISOString();
   const CHUNK_SIZE = 450;
+
+  const applyLocally = () => {
+    const patches = orderedDishes.map((dish) => {
+      const patch = { order: dish.order, updatedAt: now, version: (dish.version || 0) + 1 };
+      patchLocalDocSnapshot('dishes', dish.id, patch);
+      enqueueLocalOp({ kind: 'patch', collection: 'dishes', docId: dish.id, patch });
+      return { id: dish.id, ...patch };
+    });
+    patchCachedCollectionDocs(`users/${uid}/dishes`, patches);
+    broadcastLocalCollectionChange(uid, 'dishes');
+  };
+
+  if (isQuotaModeActive()) {
+    applyLocally();
+    return;
+  }
 
   try {
     for (let i = 0; i < orderedDishes.length; i += CHUNK_SIZE) {
@@ -1178,18 +2049,20 @@ export async function saveDishesOrder(
           })
         );
       }
-      await batch.commit();
+      await withWriteTimeout(batch.commit());
     }
-    patchCachedCollectionDocs(
-      `users/${uid}/dishes`,
-      orderedDishes.map((dish) => ({
-        id: dish.id,
-        order: dish.order,
-        updatedAt: now,
-        version: (dish.version || 0) + 1,
-      }))
-    );
+    const patches = orderedDishes.map((dish) => {
+      const patch = { order: dish.order, updatedAt: now, version: (dish.version || 0) + 1 };
+      patchLocalDocSnapshot('dishes', dish.id, patch);
+      return { id: dish.id, ...patch };
+    });
+    patchCachedCollectionDocs(`users/${uid}/dishes`, patches);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocally();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/dishes`);
   }
 }
@@ -1198,10 +2071,26 @@ export async function saveOptionGroupsOrder(
   orderedGroups: Pick<OptionGroupDoc, 'id' | 'order' | 'version'>[]
 ): Promise<void> {
   if (orderedGroups.length === 0) return;
-  const uid = getCurrentUid();
-  const batch = writeBatch(db);
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const now = new Date().toISOString();
 
+  const applyLocally = () => {
+    const patches = orderedGroups.map((grp) => {
+      const patch = { order: grp.order, updatedAt: now, version: (grp.version || 0) + 1 };
+      patchLocalDocSnapshot('optionGroups', grp.id, patch);
+      enqueueLocalOp({ kind: 'patch', collection: 'optionGroups', docId: grp.id, patch });
+      return { id: grp.id, ...patch };
+    });
+    patchCachedCollectionDocs(`users/${uid}/optionGroups`, patches);
+    broadcastLocalCollectionChange(uid, 'optionGroups');
+  };
+
+  if (isQuotaModeActive()) {
+    applyLocally();
+    return;
+  }
+
+  const batch = writeBatch(db);
   for (const grp of orderedGroups) {
     const ref = doc(db, `users/${uid}/optionGroups/${grp.id}`);
     batch.update(
@@ -1215,17 +2104,19 @@ export async function saveOptionGroupsOrder(
   }
 
   try {
-    await batch.commit();
-    patchCachedCollectionDocs(
-      `users/${uid}/optionGroups`,
-      orderedGroups.map((grp) => ({
-        id: grp.id,
-        order: grp.order,
-        updatedAt: now,
-        version: (grp.version || 0) + 1,
-      }))
-    );
+    await withWriteTimeout(batch.commit());
+    const patches = orderedGroups.map((grp) => {
+      const patch = { order: grp.order, updatedAt: now, version: (grp.version || 0) + 1 };
+      patchLocalDocSnapshot('optionGroups', grp.id, patch);
+      return { id: grp.id, ...patch };
+    });
+    patchCachedCollectionDocs(`users/${uid}/optionGroups`, patches);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocally();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/optionGroups`);
   }
 }
@@ -1256,44 +2147,58 @@ export function formatBillDateBE6(workDate: string): string {
 }
 
 export async function generateNextBillNumber(workDate: string, tableName?: string): Promise<string> {
+  ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    return getLocalBillCounterFallback(workDate, tableName);
+  }
   const uid = getCurrentUid();
   const counterRef = doc(db, `users/${uid}/counters/bills`);
   const tableCode = formatBillTableCode(tableName);
   const dateCode = formatBillDateBE6(workDate);
 
   try {
-    return await runTransaction(db, async (txn) => {
-      const snap = await txn.get(counterRef);
-      let nextGlobalCount = 1;
-      let tableCounts: Record<string, number> = {};
+    const result = await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        const snap = await txn.get(counterRef);
+        let nextGlobalCount = 1;
+        let tableCounts: Record<string, number> = {};
 
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data.workDate === workDate) {
-          nextGlobalCount = (data.count || 0) + 1;
-          tableCounts = { ...(data.tableCounts || {}) };
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.workDate === workDate) {
+            nextGlobalCount = (data.count || 0) + 1;
+            tableCounts = { ...(data.tableCounts || {}) };
+          }
         }
-      }
 
-      const nextTableSeq = (tableCounts[tableCode] || 0) + 1;
-      tableCounts[tableCode] = nextTableSeq;
+        const nextTableSeq = (tableCounts[tableCode] || 0) + 1;
+        tableCounts[tableCode] = nextTableSeq;
 
-      txn.set(
-        counterRef,
-        stripUndefined({
+        const counterDoc = stripUndefined({
           id: 'bills',
           workDate,
           count: nextGlobalCount,
           tableCounts,
           ...updateMetadata(snap.exists() ? snap.data().version || 0 : 0),
-        })
-      );
+        });
+        txn.set(counterRef, counterDoc);
 
-      return nextTableSeq === 1
-        ? `${tableCode}-${dateCode}`
-        : `${tableCode}-${dateCode}-${nextTableSeq}`;
-    });
+        return {
+          counterDoc,
+          billNumber:
+            nextTableSeq === 1
+              ? `${tableCode}-${dateCode}`
+              : `${tableCode}-${dateCode}-${nextTableSeq}`,
+        };
+      })
+    );
+    upsertLocalDocSnapshot('counters', 'bills', result.counterDoc, false);
+    return result.billNumber;
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return getLocalBillCounterFallback(workDate, tableName);
+    }
     handleFirestoreError(error, OperationType.WRITE, counterRef.path);
   }
 }
@@ -1305,79 +2210,99 @@ export async function saveOrderToTableAtomic(
   billData: BillDoc,
   tableId: string | null
 ): Promise<BillDoc> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    return applyLocalSaveOrderFallback(uid, billData, tableId);
+  }
   const isNew = !billData.billNumber;
   let resolvedTableName = billData.tableName;
-  if (isNew && !resolvedTableName && tableId) {
-    const tSnap = await getDoc(doc(db, `users/${uid}/tables/${tableId}`));
-    if (tSnap.exists()) {
-      resolvedTableName = (tSnap.data() as TableDoc).name;
-    }
-  }
-  const billNumber = isNew
-    ? await generateNextBillNumber(billData.workDate, resolvedTableName)
-    : billData.billNumber;
-  const billId = billData.id || `bill_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const billRef = doc(db, `users/${uid}/bills/${billId}`);
-
-  let writtenVersion = 1;
   try {
-    await runTransaction(db, async (txn) => {
-      // 1. Check existing bill version if updating
-      let existingVersion = 0;
-      if (!isNew) {
-        const billSnap = await txn.get(billRef);
-        if (billSnap.exists()) {
-          existingVersion = billSnap.data().version || 0;
-          if (billData.version && existingVersion !== billData.version) {
-            throw new Error('VERSION_CONFLICT');
+    if (isNew && !resolvedTableName && tableId) {
+      const tSnap = await getDoc(doc(db, `users/${uid}/tables/${tableId}`));
+      if (tSnap.exists()) {
+        resolvedTableName = (tSnap.data() as TableDoc).name;
+      }
+    }
+    const billNumber = isNew
+      ? await generateNextBillNumber(billData.workDate, resolvedTableName)
+      : billData.billNumber;
+    const billId = billData.id || `bill_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const billRef = doc(db, `users/${uid}/bills/${billId}`);
+
+    let writtenVersion = 1;
+    let completeBillWritten: BillDoc | null = null;
+    await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        // 1. Check existing bill version if updating
+        let existingVersion = 0;
+        if (!isNew) {
+          const billSnap = await txn.get(billRef);
+          if (billSnap.exists()) {
+            existingVersion = billSnap.data().version || 0;
+            if (billData.version && existingVersion !== billData.version) {
+              throw new Error('VERSION_CONFLICT');
+            }
           }
         }
-      }
 
-      // 2. If table is specified, update table.currentBillId
-      if (tableId) {
-        const tableRef = doc(db, `users/${uid}/tables/${tableId}`);
-        const tableSnap = await txn.get(tableRef);
-        if (tableSnap.exists()) {
-          txn.update(
-            tableRef,
-            stripUndefined({
-              currentBillId: billId,
-              updatedAt: new Date().toISOString(),
-              version: (tableSnap.data().version || 0) + 1,
-            })
-          );
+        // 2. If table is specified, update table.currentBillId
+        if (tableId) {
+          const tableRef = doc(db, `users/${uid}/tables/${tableId}`);
+          const tableSnap = await txn.get(tableRef);
+          if (tableSnap.exists()) {
+            txn.update(
+              tableRef,
+              stripUndefined({
+                currentBillId: billId,
+                updatedAt: new Date().toISOString(),
+                version: (tableSnap.data().version || 0) + 1,
+              })
+            );
+          }
         }
-      }
 
-      // 3. Write bill document
-      const metadata = isNew ? createMetadata(0) : updateMetadata(existingVersion);
-      writtenVersion = metadata.version;
-      const completeBill: BillDoc = stripUndefined({
-        ...billData,
-        id: billId,
-        billNumber,
-        status: 'saved',
-        tableId: tableId || null,
-        ...metadata,
-      });
-      txn.set(billRef, completeBill);
-    });
+        // 3. Write bill document
+        const metadata = isNew ? createMetadata(0) : updateMetadata(existingVersion);
+        writtenVersion = metadata.version;
+        const completeBill: BillDoc = stripUndefined({
+          ...billData,
+          id: billId,
+          billNumber,
+          status: 'saved',
+          tableId: tableId || null,
+          ...metadata,
+        });
+        txn.set(billRef, completeBill);
+        completeBillWritten = completeBill;
+      })
+    );
 
-    return {
+    const savedResult = completeBillWritten || {
       ...billData,
       id: billId,
       billNumber,
-      status: 'saved',
+      status: 'saved' as const,
       tableId: tableId || null,
       version: writtenVersion,
     };
+    upsertLocalDocSnapshot('bills', billId, savedResult, false);
+    if (tableId) {
+      patchLocalDocSnapshot('tables', tableId, {
+        currentBillId: billId,
+        updatedAt: savedResult.updatedAt || new Date().toISOString(),
+      });
+    }
+    return savedResult;
   } catch (error) {
     if (error instanceof Error && error.message === 'VERSION_CONFLICT') {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, billRef.path);
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return applyLocalSaveOrderFallback(uid, billData, tableId);
+    }
+    const fallbackPath = `users/${uid}/bills/${billData.id || 'new'}`;
+    handleFirestoreError(error, OperationType.WRITE, fallbackPath);
   }
 }
 
@@ -1560,88 +2485,104 @@ export async function payBillAtomic(
   bill: BillDoc,
   payments: BillDoc['payments']
 ): Promise<void> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    applyLocalPayBillFallback(uid, bill, payments);
+    return;
+  }
   const billRef = doc(db, `users/${uid}/bills/${bill.id}`);
   const summaryRef = doc(db, `users/${uid}/dailySummaries/${bill.workDate}`);
   const tableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
   const memberRef = bill.memberId ? doc(db, `users/${uid}/members/${bill.memberId}`) : null;
 
   try {
-    await runTransaction(db, async (txn) => {
-      // Phase 1: Execute ALL reads before ANY writes (required by Firestore)
-      const billSnap = await txn.get(billRef);
-      if (!billSnap.exists()) {
-        throw new Error('Bill does not exist');
-      }
-      const currentBillData = billSnap.data() as BillDoc;
-      if (currentBillData.status === 'paid') {
-        throw new Error('Bill is already paid');
-      }
-      if (bill.version && currentBillData.version !== bill.version) {
-        throw new Error('VERSION_CONFLICT');
-      }
+    let writtenSummary: DailySummaryDoc | null = null;
+    await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        // Phase 1: Execute ALL reads before ANY writes (required by Firestore)
+        const billSnap = await txn.get(billRef);
+        if (!billSnap.exists()) {
+          throw new Error('Bill does not exist');
+        }
+        const currentBillData = billSnap.data() as BillDoc;
+        if (currentBillData.status === 'paid') {
+          throw new Error('Bill is already paid');
+        }
+        if (bill.version && currentBillData.version !== bill.version) {
+          throw new Error('VERSION_CONFLICT');
+        }
 
-      const summarySnap = await txn.get(summaryRef);
-      const tableSnap = tableRef ? await txn.get(tableRef) : null;
-      const memberSnap = memberRef ? await txn.get(memberRef) : null;
+        const summarySnap = await txn.get(summaryRef);
+        const tableSnap = tableRef ? await txn.get(tableRef) : null;
+        const memberSnap = memberRef ? await txn.get(memberRef) : null;
 
-      // Phase 2: Compute state updates
-      const nowIso = new Date().toISOString();
-      const baseSummary: DailySummaryDoc = summarySnap.exists()
-        ? (summarySnap.data() as DailySummaryDoc)
-        : createEmptyDailySummary(bill.workDate, nowIso);
-      const summary = applyBillToDailySummary(baseSummary, bill, payments, nowIso);
+        // Phase 2: Compute state updates
+        const nowIso = new Date().toISOString();
+        const baseSummary: DailySummaryDoc = summarySnap.exists()
+          ? (summarySnap.data() as DailySummaryDoc)
+          : createEmptyDailySummary(bill.workDate, nowIso);
+        const summary = applyBillToDailySummary(baseSummary, bill, payments, nowIso);
+        writtenSummary = summary;
 
-      // Phase 3: Execute ALL writes
-      txn.update(
-        billRef,
-        stripUndefined({
-          status: 'paid',
-          payments,
-          paidAt: nowIso,
-          updatedAt: nowIso,
-          version: (currentBillData.version || 0) + 1,
-          channelId: bill.channelId,
-          channelName: bill.channelName,
-          orderType: bill.orderType,
-          customerId: bill.customerId ?? null,
-          ...(bill.customerName ? { customerName: bill.customerName } : {}),
-          ...(bill.customerPhone ? { customerPhone: bill.customerPhone } : {}),
-          ...(bill.deliveryAddress ? { deliveryAddress: bill.deliveryAddress } : {}),
-        })
-      );
-
-      txn.set(summaryRef, stripUndefined(summary));
-
-      if (tableRef && tableSnap?.exists()) {
+        // Phase 3: Execute ALL writes
         txn.update(
-          tableRef,
+          billRef,
           stripUndefined({
-            currentBillId: null,
+            status: 'paid',
+            payments,
+            paidAt: nowIso,
             updatedAt: nowIso,
-            version: (tableSnap.data().version || 0) + 1,
+            version: (currentBillData.version || 0) + 1,
+            channelId: bill.channelId,
+            channelName: bill.channelName,
+            orderType: bill.orderType,
+            customerId: bill.customerId ?? null,
+            ...(bill.customerName ? { customerName: bill.customerName } : {}),
+            ...(bill.customerPhone ? { customerPhone: bill.customerPhone } : {}),
+            ...(bill.deliveryAddress ? { deliveryAddress: bill.deliveryAddress } : {}),
           })
         );
-      }
 
-      if (memberRef && memberSnap?.exists()) {
-        const mem = memberSnap.data() as MemberDoc;
-        const newPoints = Math.max(0, mem.points - (bill.pointsRedeemed || 0) + (bill.pointsEarned || 0));
-        txn.update(
-          memberRef,
-          stripUndefined({
-            points: newPoints,
-            totalSpent: roundTo2((mem.totalSpent || 0) + bill.netSales),
-            visitCount: (mem.visitCount || 0) + 1,
-            updatedAt: nowIso,
-            version: (mem.version || 0) + 1,
-          })
-        );
-      }
-    });
+        txn.set(summaryRef, stripUndefined(summary));
+
+        if (tableRef && tableSnap?.exists()) {
+          txn.update(
+            tableRef,
+            stripUndefined({
+              currentBillId: null,
+              updatedAt: nowIso,
+              version: (tableSnap.data().version || 0) + 1,
+            })
+          );
+        }
+
+        if (memberRef && memberSnap?.exists()) {
+          const mem = memberSnap.data() as MemberDoc;
+          const newPoints = Math.max(0, mem.points - (bill.pointsRedeemed || 0) + (bill.pointsEarned || 0));
+          txn.update(
+            memberRef,
+            stripUndefined({
+              points: newPoints,
+              totalSpent: roundTo2((mem.totalSpent || 0) + bill.netSales),
+              visitCount: (mem.visitCount || 0) + 1,
+              updatedAt: nowIso,
+              version: (mem.version || 0) + 1,
+            })
+          );
+        }
+      })
+    );
+    upsertLocalDocSnapshot('bills', bill.id, { ...bill, status: 'paid', payments }, true);
+    if (writtenSummary) upsertLocalDocSnapshot('dailySummaries', bill.workDate, writtenSummary, false);
+    if (bill.tableId) patchLocalDocSnapshot('tables', bill.tableId, { currentBillId: null });
   } catch (error) {
     if (error instanceof Error && error.message === 'VERSION_CONFLICT') {
       throw error;
+    }
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocalPayBillFallback(uid, bill, payments);
+      return;
     }
     handleFirestoreError(error, OperationType.WRITE, billRef.path);
   }
@@ -1654,63 +2595,75 @@ export async function voidBillAtomic(
   billId: string,
   voidReason: string
 ): Promise<void> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    applyLocalVoidBillFallback(uid, billId, voidReason);
+    return;
+  }
   const billRef = doc(db, `users/${uid}/bills/${billId}`);
 
   try {
-    await runTransaction(db, async (txn) => {
-      // Phase 1: Execute ALL reads before ANY writes (required by Firestore)
-      const billSnap = await txn.get(billRef);
-      if (!billSnap.exists()) {
-        throw new Error('Bill not found');
-      }
-      const bill = billSnap.data() as BillDoc;
-      if (bill.status === 'voided') {
-        throw new Error('Bill is already voided');
-      }
+    await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        // Phase 1: Execute ALL reads before ANY writes (required by Firestore)
+        const billSnap = await txn.get(billRef);
+        if (!billSnap.exists()) {
+          throw new Error('Bill not found');
+        }
+        const bill = billSnap.data() as BillDoc;
+        if (bill.status === 'voided') {
+          throw new Error('Bill is already voided');
+        }
 
-      const summaryRef =
-        bill.status === 'paid' ? doc(db, `users/${uid}/dailySummaries/${bill.workDate}`) : null;
-      const summarySnap = summaryRef ? await txn.get(summaryRef) : null;
+        const summaryRef =
+          bill.status === 'paid' ? doc(db, `users/${uid}/dailySummaries/${bill.workDate}`) : null;
+        const summarySnap = summaryRef ? await txn.get(summaryRef) : null;
 
-      const tableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
-      const tableSnap = tableRef ? await txn.get(tableRef) : null;
+        const tableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
+        const tableSnap = tableRef ? await txn.get(tableRef) : null;
 
-      // Phase 2: Execute ALL writes
-      const nowIso = new Date().toISOString();
+        // Phase 2: Execute ALL writes
+        const nowIso = new Date().toISOString();
 
-      if (summaryRef && summarySnap?.exists()) {
-        const updatedSummary = revertBillFromDailySummary(
-          summarySnap.data() as DailySummaryDoc,
-          bill,
-          nowIso
-        );
-        txn.set(summaryRef, stripUndefined(updatedSummary));
-      }
+        if (summaryRef && summarySnap?.exists()) {
+          const updatedSummary = revertBillFromDailySummary(
+            summarySnap.data() as DailySummaryDoc,
+            bill,
+            nowIso
+          );
+          txn.set(summaryRef, stripUndefined(updatedSummary));
+        }
 
-      if (tableRef && tableSnap?.exists() && tableSnap.data().currentBillId === billId) {
+        if (tableRef && tableSnap?.exists() && tableSnap.data().currentBillId === billId) {
+          txn.update(
+            tableRef,
+            stripUndefined({
+              currentBillId: null,
+              updatedAt: nowIso,
+              version: (tableSnap.data().version || 0) + 1,
+            })
+          );
+        }
+
         txn.update(
-          tableRef,
+          billRef,
           stripUndefined({
-            currentBillId: null,
+            status: 'voided',
+            voidReason,
+            voidedAt: nowIso,
             updatedAt: nowIso,
-            version: (tableSnap.data().version || 0) + 1,
+            version: (bill.version || 0) + 1,
           })
         );
-      }
-
-      txn.update(
-        billRef,
-        stripUndefined({
-          status: 'voided',
-          voidReason,
-          voidedAt: nowIso,
-          updatedAt: nowIso,
-          version: (bill.version || 0) + 1,
-        })
-      );
-    });
+      })
+    );
+    patchLocalDocSnapshot('bills', billId, { status: 'voided', voidReason });
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocalVoidBillFallback(uid, billId, voidReason);
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, billRef.path);
   }
 }
@@ -1722,74 +2675,88 @@ export async function moveBillToTableAtomic(
   billId: string,
   targetTableId: string
 ): Promise<{ tableId: string; tableName: string }> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    return applyLocalMoveBillFallback(uid, billId, targetTableId);
+  }
   const billRef = doc(db, `users/${uid}/bills/${billId}`);
   const targetTableRef = doc(db, `users/${uid}/tables/${targetTableId}`);
 
   try {
-    return await runTransaction(db, async (txn) => {
-      // Phase 1: ALL reads first
-      const billSnap = await txn.get(billRef);
-      if (!billSnap.exists()) {
-        throw new Error('Bill not found');
-      }
-      const bill = billSnap.data() as BillDoc;
-      if (bill.status !== 'saved') {
-        throw new Error('Only saved unpaid bills can be moved');
-      }
-      if (bill.tableId === targetTableId) {
-        return { tableId: targetTableId, tableName: bill.tableName || '' };
-      }
+    const moved = await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        // Phase 1: ALL reads first
+        const billSnap = await txn.get(billRef);
+        if (!billSnap.exists()) {
+          throw new Error('Bill not found');
+        }
+        const bill = billSnap.data() as BillDoc;
+        if (bill.status !== 'saved') {
+          throw new Error('Only saved unpaid bills can be moved');
+        }
+        if (bill.tableId === targetTableId) {
+          return { tableId: targetTableId, tableName: bill.tableName || '' };
+        }
 
-      const targetTableSnap = await txn.get(targetTableRef);
-      if (!targetTableSnap.exists()) {
-        throw new Error('Destination table not found');
-      }
-      const targetTable = targetTableSnap.data() as TableDoc;
-      if (targetTable.currentBillId && targetTable.currentBillId !== billId) {
-        throw new Error('TABLE_OCCUPIED');
-      }
+        const targetTableSnap = await txn.get(targetTableRef);
+        if (!targetTableSnap.exists()) {
+          throw new Error('Destination table not found');
+        }
+        const targetTable = targetTableSnap.data() as TableDoc;
+        if (targetTable.currentBillId && targetTable.currentBillId !== billId) {
+          throw new Error('TABLE_OCCUPIED');
+        }
 
-      const oldTableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
-      const oldTableSnap = oldTableRef ? await txn.get(oldTableRef) : null;
+        const oldTableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
+        const oldTableSnap = oldTableRef ? await txn.get(oldTableRef) : null;
 
-      // Phase 2: ALL writes
-      const nowIso = new Date().toISOString();
-      if (oldTableRef && oldTableSnap?.exists() && oldTableSnap.data().currentBillId === billId) {
+        // Phase 2: ALL writes
+        const nowIso = new Date().toISOString();
+        if (oldTableRef && oldTableSnap?.exists() && oldTableSnap.data().currentBillId === billId) {
+          txn.update(
+            oldTableRef,
+            stripUndefined({
+              currentBillId: null,
+              updatedAt: nowIso,
+              version: (oldTableSnap.data().version || 0) + 1,
+            })
+          );
+        }
+
         txn.update(
-          oldTableRef,
+          targetTableRef,
           stripUndefined({
-            currentBillId: null,
+            currentBillId: billId,
             updatedAt: nowIso,
-            version: (oldTableSnap.data().version || 0) + 1,
+            version: (targetTable.version || 0) + 1,
           })
         );
-      }
 
-      txn.update(
-        targetTableRef,
-        stripUndefined({
-          currentBillId: billId,
-          updatedAt: nowIso,
-          version: (targetTable.version || 0) + 1,
-        })
-      );
+        txn.update(
+          billRef,
+          stripUndefined({
+            tableId: targetTableId,
+            tableName: targetTable.name,
+            updatedAt: nowIso,
+            version: (bill.version || 0) + 1,
+          })
+        );
 
-      txn.update(
-        billRef,
-        stripUndefined({
-          tableId: targetTableId,
-          tableName: targetTable.name,
-          updatedAt: nowIso,
-          version: (bill.version || 0) + 1,
-        })
-      );
-
-      return { tableId: targetTableId, tableName: targetTable.name };
+        return { tableId: targetTableId, tableName: targetTable.name };
+      })
+    );
+    patchLocalDocSnapshot('bills', billId, {
+      tableId: moved.tableId,
+      tableName: moved.tableName,
     });
+    return moved;
   } catch (error) {
     if (error instanceof Error && error.message === 'TABLE_OCCUPIED') {
       throw error;
+    }
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return applyLocalMoveBillFallback(uid, billId, targetTableId);
     }
     handleFirestoreError(error, OperationType.WRITE, billRef.path);
   }
@@ -1816,100 +2783,143 @@ export async function mergeBillsAtomic(
     | 'notes'
   >
 ): Promise<void> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    applyLocalMergeBillsFallback(uid, targetBillId, sourceBillId, mergedTotals);
+    return;
+  }
   const targetRef = doc(db, `users/${uid}/bills/${targetBillId}`);
   const sourceRef = doc(db, `users/${uid}/bills/${sourceBillId}`);
 
   try {
-    await runTransaction(db, async (txn) => {
-      // Phase 1: ALL reads first
-      const targetSnap = await txn.get(targetRef);
-      const sourceSnap = await txn.get(sourceRef);
-      if (!targetSnap.exists() || !sourceSnap.exists()) {
-        throw new Error('Bill not found');
-      }
-      const targetBill = targetSnap.data() as BillDoc;
-      const sourceBill = sourceSnap.data() as BillDoc;
-      if (targetBill.status !== 'saved' || sourceBill.status !== 'saved') {
-        throw new Error('Only saved unpaid bills can be merged');
-      }
+    await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        // Phase 1: ALL reads first
+        const targetSnap = await txn.get(targetRef);
+        const sourceSnap = await txn.get(sourceRef);
+        if (!targetSnap.exists() || !sourceSnap.exists()) {
+          throw new Error('Bill not found');
+        }
+        const targetBill = targetSnap.data() as BillDoc;
+        const sourceBill = sourceSnap.data() as BillDoc;
+        if (targetBill.status !== 'saved' || sourceBill.status !== 'saved') {
+          throw new Error('Only saved unpaid bills can be merged');
+        }
 
-      const sourceTableRef =
-        sourceBill.tableId && sourceBill.tableId !== targetBill.tableId
-          ? doc(db, `users/${uid}/tables/${sourceBill.tableId}`)
-          : null;
-      const sourceTableSnap = sourceTableRef ? await txn.get(sourceTableRef) : null;
+        const sourceTableRef =
+          sourceBill.tableId && sourceBill.tableId !== targetBill.tableId
+            ? doc(db, `users/${uid}/tables/${sourceBill.tableId}`)
+            : null;
+        const sourceTableSnap = sourceTableRef ? await txn.get(sourceTableRef) : null;
 
-      // Phase 2: ALL writes
-      const nowIso = new Date().toISOString();
-      txn.update(
-        targetRef,
-        stripUndefined({
-          items: mergedTotals.items,
-          subtotal: mergedTotals.subtotal,
-          discountAmount: mergedTotals.discountAmount,
-          serviceChargeAmount: mergedTotals.serviceChargeAmount,
-          vatAmount: mergedTotals.vatAmount,
-          grandTotal: mergedTotals.grandTotal,
-          netSales: mergedTotals.netSales,
-          totalFoodCost: mergedTotals.totalFoodCost,
-          packagingCost: mergedTotals.packagingCost,
-          platformFee: mergedTotals.platformFee,
-          notes: mergedTotals.notes,
-          updatedAt: nowIso,
-          version: (targetBill.version || 0) + 1,
-        })
-      );
-
-      txn.update(
-        sourceRef,
-        stripUndefined({
-          status: 'voided',
-          voidReason: `Merged into ${targetBill.billNumber || targetBillId}`,
-          voidedAt: nowIso,
-          updatedAt: nowIso,
-          version: (sourceBill.version || 0) + 1,
-        })
-      );
-
-      if (
-        sourceTableRef &&
-        sourceTableSnap?.exists() &&
-        sourceTableSnap.data().currentBillId === sourceBillId
-      ) {
+        // Phase 2: ALL writes
+        const nowIso = new Date().toISOString();
         txn.update(
-          sourceTableRef,
+          targetRef,
           stripUndefined({
-            currentBillId: null,
+            items: mergedTotals.items,
+            subtotal: mergedTotals.subtotal,
+            discountAmount: mergedTotals.discountAmount,
+            serviceChargeAmount: mergedTotals.serviceChargeAmount,
+            vatAmount: mergedTotals.vatAmount,
+            grandTotal: mergedTotals.grandTotal,
+            netSales: mergedTotals.netSales,
+            totalFoodCost: mergedTotals.totalFoodCost,
+            packagingCost: mergedTotals.packagingCost,
+            platformFee: mergedTotals.platformFee,
+            notes: mergedTotals.notes,
             updatedAt: nowIso,
-            version: (sourceTableSnap.data().version || 0) + 1,
+            version: (targetBill.version || 0) + 1,
           })
         );
-      }
-    });
+
+        txn.update(
+          sourceRef,
+          stripUndefined({
+            status: 'voided',
+            voidReason: `Merged into ${targetBill.billNumber || targetBillId}`,
+            voidedAt: nowIso,
+            updatedAt: nowIso,
+            version: (sourceBill.version || 0) + 1,
+          })
+        );
+
+        if (
+          sourceTableRef &&
+          sourceTableSnap?.exists() &&
+          sourceTableSnap.data().currentBillId === sourceBillId
+        ) {
+          txn.update(
+            sourceTableRef,
+            stripUndefined({
+              currentBillId: null,
+              updatedAt: nowIso,
+              version: (sourceTableSnap.data().version || 0) + 1,
+            })
+          );
+        }
+      })
+    );
+    patchLocalDocSnapshot('bills', targetBillId, stripUndefined(mergedTotals));
+    patchLocalDocSnapshot('bills', sourceBillId, { status: 'voided' });
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocalMergeBillsFallback(uid, targetBillId, sourceBillId, mergedTotals);
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, targetRef.path);
   }
 }
 
 export async function updateBillNotes(billId: string, notes: string): Promise<void> {
-  const uid = getCurrentUid();
+  const uid = ensureLocalSyncScopeForCurrentUser();
   const billRef = doc(db, `users/${uid}/bills/${billId}`);
-  try {
-    await runTransaction(db, async (txn) => {
-      const snap = await txn.get(billRef);
-      if (!snap.exists()) return;
-      const current = snap.data() as BillDoc;
-      txn.update(
-        billRef,
-        stripUndefined({
-          notes: notes.trim() || undefined,
-          updatedAt: new Date().toISOString(),
-          version: (current.version || 0) + 1,
-        })
-      );
+  const applyLocally = () => {
+    const existing = getLocalDocSnapshot<BillDoc>('bills', billId);
+    const patch = stripUndefined({
+      notes: notes.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+      version: (existing?.version || 0) + 1,
     });
+    patchLocalDocSnapshot('bills', billId, patch);
+    enqueueLocalOp({
+      kind: 'patch',
+      collection: 'bills',
+      docId: billId,
+      patch,
+    });
+    broadcastLocalCollectionChange(uid, 'bills', billId);
+  };
+
+  if (isQuotaModeActive()) {
+    applyLocally();
+    return;
+  }
+
+  try {
+    await withWriteTimeout(
+      runTransaction(db, async (txn) => {
+        const snap = await txn.get(billRef);
+        if (!snap.exists()) return;
+        const current = snap.data() as BillDoc;
+        txn.update(
+          billRef,
+          stripUndefined({
+            notes: notes.trim() || undefined,
+            updatedAt: new Date().toISOString(),
+            version: (current.version || 0) + 1,
+          })
+        );
+      })
+    );
+    patchLocalDocSnapshot('bills', billId, stripUndefined({ notes: notes.trim() || undefined }));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      applyLocally();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, billRef.path);
   }
 }
@@ -1917,12 +2927,39 @@ export async function updateBillNotes(billId: string, notes: string): Promise<vo
 // ==========================================
 // Cheap Read Paged Queries for Bills & History
 // ==========================================
+function filterLocalBills(options: {
+  status?: BillStatus | 'all';
+  startDate?: string;
+  endDate?: string;
+  limitCount?: number;
+}): BillDoc[] {
+  let list = applyPendingOpsToCollection<BillDoc>(
+    'bills',
+    loadLocalCollectionSnapshot<BillDoc>('bills')
+  );
+  if (options.status && options.status !== 'all') {
+    list = list.filter((b) => b.status === options.status);
+  }
+  if (options.startDate) {
+    list = list.filter((b) => (b.workDate || '') >= options.startDate!);
+  }
+  if (options.endDate) {
+    list = list.filter((b) => (b.workDate || '') <= options.endDate!);
+  }
+  list.sort((a, b) => String(b.workDate || '').localeCompare(String(a.workDate || '')));
+  return list.slice(0, options.limitCount || 50);
+}
+
 export async function fetchBillsWithFilter(options: {
   status?: BillStatus | 'all';
   startDate?: string; // YYYY-MM-DD
   endDate?: string; // YYYY-MM-DD
   limitCount?: number;
 }): Promise<BillDoc[]> {
+  ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    return filterLocalBills(options);
+  }
   const path = getColPath('bills');
   const constraints = [];
 
@@ -1946,8 +2983,18 @@ export async function fetchBillsWithFilter(options: {
   const q = query(collection(db, path), ...constraints);
   try {
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as BillDoc);
+    const bills = snap.docs.map((d) => d.data() as BillDoc);
+    for (const b of bills) {
+      if (b?.id) upsertLocalDocSnapshot('bills', b.id, b, false);
+    }
+    return applyPendingOpsToCollection<BillDoc>('bills', bills)
+      .filter((b) => !options.status || options.status === 'all' || b.status === options.status)
+      .slice(0, options.limitCount || 50);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return filterLocalBills(options);
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -1955,10 +3002,23 @@ export async function fetchBillsWithFilter(options: {
 // ==========================================
 // Reports & P&L Queries (Read ONLY Daily Summaries + Expenses + Employees)
 // ==========================================
+function filterLocalSummaries(startDate: string, endDate: string): DailySummaryDoc[] {
+  return applyPendingOpsToCollection<DailySummaryDoc>(
+    'dailySummaries',
+    loadLocalCollectionSnapshot<DailySummaryDoc>('dailySummaries')
+  )
+    .filter((s) => s.date >= startDate && s.date <= endDate)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export async function fetchDailySummariesInRange(
   startDate: string,
   endDate: string
 ): Promise<DailySummaryDoc[]> {
+  ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    return filterLocalSummaries(startDate, endDate);
+  }
   const path = getColPath('dailySummaries');
   const q = query(
     collection(db, path),
@@ -1968,20 +3028,47 @@ export async function fetchDailySummariesInRange(
   );
   try {
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as DailySummaryDoc);
+    const items = snap.docs.map((d) => d.data() as DailySummaryDoc);
+    for (const s of items) {
+      if (s?.id || s?.date) upsertLocalDocSnapshot('dailySummaries', s.id || s.date, s, false);
+    }
+    return applyPendingOpsToCollection<DailySummaryDoc>('dailySummaries', items)
+      .filter((s) => s.date >= startDate && s.date <= endDate)
+      .sort((a, b) => a.date.localeCompare(b.date));
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return filterLocalSummaries(startDate, endDate);
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export async function fetchSingleDailySummary(date: string): Promise<DailySummaryDoc | null> {
+  ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    return applyPendingOpsToDoc<DailySummaryDoc>(
+      'dailySummaries',
+      date,
+      getLocalDocSnapshot<DailySummaryDoc>('dailySummaries', date)
+    );
+  }
   const path = `${getColPath('dailySummaries')}/${date}`;
   const ref = doc(db, path);
   try {
     const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    return snap.data() as DailySummaryDoc;
+    const data = snap.exists() ? (snap.data() as DailySummaryDoc) : null;
+    if (data) upsertLocalDocSnapshot('dailySummaries', date, data, false);
+    return applyPendingOpsToDoc<DailySummaryDoc>('dailySummaries', date, data);
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markQuotaExceeded(error);
+      return applyPendingOpsToDoc<DailySummaryDoc>(
+        'dailySummaries',
+        date,
+        getLocalDocSnapshot<DailySummaryDoc>('dailySummaries', date)
+      );
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -1998,6 +3085,10 @@ export function subscribeBillsWithFilter(
 ): Unsubscribe {
   if (!auth?.currentUser || !db) {
     return () => {};
+  }
+  ensureLocalSyncScopeForCurrentUser();
+  if (isQuotaModeActive()) {
+    onData(filterLocalBills(options));
   }
   const path = getColPath('bills');
   const constraints = [];
@@ -2022,9 +3113,22 @@ export function subscribeBillsWithFilter(
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as BillDoc));
+      const bills = snap.docs.map((d) => d.data() as BillDoc);
+      for (const b of bills) {
+        if (b?.id) upsertLocalDocSnapshot('bills', b.id, b, false);
+      }
+      onData(
+        applyPendingOpsToCollection<BillDoc>('bills', bills)
+          .filter((b) => !options.status || options.status === 'all' || b.status === options.status)
+          .slice(0, options.limitCount || 50)
+      );
     },
     (err) => {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        onData(filterLocalBills(options));
+        return;
+      }
       console.error('Bills filter listener error:', err);
       onError?.(err);
       handleFirestoreError(err, OperationType.LIST, path);
@@ -2041,10 +3145,14 @@ export function subscribeDailySummariesInRange(
   if (!auth?.currentUser || !db) {
     return () => {};
   }
+  ensureLocalSyncScopeForCurrentUser();
   const path = getColPath('dailySummaries');
   return subscribeSharedLive<DailySummaryDoc[]>(
     `live:${path}:range:${startDate}..${endDate}`,
     (onNext, onErr) => {
+      if (isQuotaModeActive()) {
+        onNext(filterLocalSummaries(startDate, endDate));
+      }
       const q = query(
         collection(db, path),
         where('date', '>=', startDate),
@@ -2054,9 +3162,22 @@ export function subscribeDailySummariesInRange(
       return onSnapshot(
         q,
         (snap) => {
-          onNext(snap.docs.map((d) => d.data() as DailySummaryDoc));
+          const items = snap.docs.map((d) => d.data() as DailySummaryDoc);
+          for (const s of items) {
+            if (s?.id || s?.date) upsertLocalDocSnapshot('dailySummaries', s.id || s.date, s, false);
+          }
+          onNext(
+            applyPendingOpsToCollection<DailySummaryDoc>('dailySummaries', items)
+              .filter((s) => s.date >= startDate && s.date <= endDate)
+              .sort((a, b) => a.date.localeCompare(b.date))
+          );
         },
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onNext(filterLocalSummaries(startDate, endDate));
+            return;
+          }
           console.error('Daily summaries range listener error:', err);
           onErr(err);
           handleFirestoreError(err, OperationType.LIST, path);
@@ -2076,21 +3197,45 @@ export function subscribeSingleDailySummary(
   if (!auth?.currentUser || !db || !date) {
     return () => {};
   }
+  ensureLocalSyncScopeForCurrentUser();
   const path = `${getColPath('dailySummaries')}/${date}`;
   return subscribeSharedLive<DailySummaryDoc | null>(
     `live:doc:${path}`,
-    (onNext, onErr) =>
-      onSnapshot(
+    (onNext, onErr) => {
+      if (isQuotaModeActive()) {
+        onNext(
+          applyPendingOpsToDoc<DailySummaryDoc>(
+            'dailySummaries',
+            date,
+            getLocalDocSnapshot<DailySummaryDoc>('dailySummaries', date)
+          )
+        );
+      }
+      return onSnapshot(
         doc(db, path),
         (snap) => {
-          onNext(snap.exists() ? (snap.data() as DailySummaryDoc) : null);
+          const data = snap.exists() ? (snap.data() as DailySummaryDoc) : null;
+          if (data) upsertLocalDocSnapshot('dailySummaries', date, data, false);
+          onNext(applyPendingOpsToDoc<DailySummaryDoc>('dailySummaries', date, data));
         },
         (err) => {
+          if (isFirestoreQuotaExceededError(err)) {
+            markQuotaExceeded(err);
+            onNext(
+              applyPendingOpsToDoc<DailySummaryDoc>(
+                'dailySummaries',
+                date,
+                getLocalDocSnapshot<DailySummaryDoc>('dailySummaries', date)
+              )
+            );
+            return;
+          }
           console.error('Single daily summary listener error:', err);
           onErr(err);
           handleFirestoreError(err, OperationType.GET, path);
         }
-      ),
+      );
+    },
     onData,
     onError
   );
@@ -2294,9 +3439,33 @@ export async function saveTranslationGlossaryToCloud(
     version: 1,
   };
 
+  if (isQuotaModeActive()) {
+    upsertLocalDocSnapshot('settings', 'translationGlossary', payload, false);
+    enqueueLocalOp({
+      kind: 'upsert',
+      collection: 'settings',
+      docId: 'translationGlossary',
+      data: payload,
+      merge: false,
+    });
+    return;
+  }
+
   try {
-    await setDoc(ref, stripUndefined(payload));
+    await withWriteTimeout(setDoc(ref, stripUndefined(payload)));
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+      upsertLocalDocSnapshot('settings', 'translationGlossary', payload, false);
+      enqueueLocalOp({
+        kind: 'upsert',
+        collection: 'settings',
+        docId: 'translationGlossary',
+        data: payload,
+        merge: false,
+      });
+      return;
+    }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -2328,10 +3497,339 @@ export function subscribeTranslationGlossary(
       onData(entries);
     },
     (err) => {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        const local = getLocalDocSnapshot<TranslationGlossaryDoc>('settings', 'translationGlossary');
+        onData(local?.entries || null);
+        return;
+      }
       console.error('Translation glossary listener error:', err);
       onError?.(err);
       handleFirestoreError(err, OperationType.GET, path);
     }
   );
 }
+
+// ==========================================
+// Register Idempotent FIFO Local Sync Replay Handlers
+// ==========================================
+async function executeQueuedOpOnFirestore(op: LocalSyncOp, uid: string): Promise<LocalSyncOpResult> {
+  if (!db) return 'retry_later';
+  try {
+    if (op.kind === 'upsert') {
+      const ref = doc(db, `users/${uid}/${op.collection}/${op.docId}`);
+      if (op.collection === 'counters' && op.docId === 'bills') {
+        // Merge counters monotonically so offline bill numbers never regress the server sequence
+        await withWriteTimeout(
+          runTransaction(db, async (txn) => {
+            const snap = await txn.get(ref);
+            const localData = op.data;
+            if (!snap.exists() || snap.data().workDate !== localData.workDate) {
+              txn.set(ref, stripUndefined(localData));
+              return;
+            }
+            const serverData = snap.data();
+            const mergedTableCounts: Record<string, number> = { ...(serverData.tableCounts || {}) };
+            for (const [k, v] of Object.entries((localData.tableCounts || {}) as Record<string, number>)) {
+              mergedTableCounts[k] = Math.max(mergedTableCounts[k] || 0, Number(v) || 0);
+            }
+            txn.set(
+              ref,
+              stripUndefined({
+                id: 'bills',
+                workDate: localData.workDate,
+                count: Math.max(serverData.count || 0, localData.count || 0),
+                tableCounts: mergedTableCounts,
+                updatedAt: new Date().toISOString(),
+                version: Math.max(serverData.version || 0, localData.version || 0) + 1,
+              })
+            );
+          })
+        );
+        return 'synced';
+      }
+      await withWriteTimeout(
+        setDoc(ref, stripUndefined(op.data), op.merge ? { merge: true } : {})
+      );
+      return 'synced';
+    }
+
+    if (op.kind === 'patch') {
+      const ref = doc(db, `users/${uid}/${op.collection}/${op.docId}`);
+      await withWriteTimeout(setDoc(ref, stripUndefined(op.patch), { merge: true }));
+      return 'synced';
+    }
+
+    if (op.kind === 'delete') {
+      const ref = doc(db, `users/${uid}/${op.collection}/${op.docId}`);
+      await withWriteTimeout(deleteDoc(ref));
+      return 'synced';
+    }
+
+    if (op.kind === 'pay_bill') {
+      const bill = op.bill as BillDoc;
+      const billRef = doc(db, `users/${uid}/bills/${op.billId}`);
+      const summaryRef = doc(db, `users/${uid}/dailySummaries/${bill.workDate}`);
+      const tableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
+      const memberRef = bill.memberId ? doc(db, `users/${uid}/members/${bill.memberId}`) : null;
+
+      await withWriteTimeout(
+        runTransaction(db, async (txn) => {
+          const billSnap = await txn.get(billRef);
+          if (billSnap.exists() && (billSnap.data() as BillDoc).status === 'paid') {
+            return; // Idempotent skip
+          }
+          const summarySnap = await txn.get(summaryRef);
+          const tableSnap = tableRef ? await txn.get(tableRef) : null;
+          const memberSnap = memberRef ? await txn.get(memberRef) : null;
+
+          const nowIso = op.updatedAt || new Date().toISOString();
+          const baseSummary: DailySummaryDoc = summarySnap.exists()
+            ? (summarySnap.data() as DailySummaryDoc)
+            : createEmptyDailySummary(bill.workDate, nowIso);
+          const nextSummary = applyBillToDailySummary(baseSummary, bill, op.payments, nowIso);
+
+          const serverVersion = billSnap.exists() ? billSnap.data().version || 0 : 0;
+          txn.set(
+            billRef,
+            stripUndefined({
+              ...(billSnap.exists() ? billSnap.data() : {}),
+              ...bill,
+              id: op.billId,
+              status: 'paid',
+              payments: op.payments,
+              paidAt: bill.paidAt || nowIso,
+              updatedAt: nowIso,
+              version: Math.max(serverVersion, bill.version || 0) + 1,
+            })
+          );
+          txn.set(summaryRef, stripUndefined(nextSummary));
+
+          if (tableRef && tableSnap?.exists() && tableSnap.data().currentBillId === op.billId) {
+            txn.update(
+              tableRef,
+              stripUndefined({
+                currentBillId: null,
+                updatedAt: nowIso,
+                version: (tableSnap.data().version || 0) + 1,
+              })
+            );
+          }
+
+          if (memberRef && memberSnap?.exists()) {
+            const mem = memberSnap.data() as MemberDoc;
+            const newPoints = Math.max(
+              0,
+              (mem.points || 0) - (bill.pointsRedeemed || 0) + (bill.pointsEarned || 0)
+            );
+            txn.update(
+              memberRef,
+              stripUndefined({
+                points: newPoints,
+                totalSpent: roundTo2((mem.totalSpent || 0) + (bill.netSales || 0)),
+                visitCount: (mem.visitCount || 0) + 1,
+                updatedAt: nowIso,
+                version: (mem.version || 0) + 1,
+              })
+            );
+          }
+        })
+      );
+      return 'synced';
+    }
+
+    if (op.kind === 'void_bill') {
+      const billRef = doc(db, `users/${uid}/bills/${op.billId}`);
+      await withWriteTimeout(
+        runTransaction(db, async (txn) => {
+          const billSnap = await txn.get(billRef);
+          if (!billSnap.exists()) return;
+          const bill = billSnap.data() as BillDoc;
+          if (bill.status === 'voided') return;
+
+          const summaryRef =
+            bill.status === 'paid' ? doc(db, `users/${uid}/dailySummaries/${bill.workDate}`) : null;
+          const summarySnap = summaryRef ? await txn.get(summaryRef) : null;
+          const tableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
+          const tableSnap = tableRef ? await txn.get(tableRef) : null;
+          const nowIso = op.updatedAt || new Date().toISOString();
+
+          if (summaryRef && summarySnap?.exists()) {
+            txn.set(
+              summaryRef,
+              stripUndefined(
+                revertBillFromDailySummary(summarySnap.data() as DailySummaryDoc, bill, nowIso)
+              )
+            );
+          }
+          if (tableRef && tableSnap?.exists() && tableSnap.data().currentBillId === op.billId) {
+            txn.update(
+              tableRef,
+              stripUndefined({
+                currentBillId: null,
+                updatedAt: nowIso,
+                version: (tableSnap.data().version || 0) + 1,
+              })
+            );
+          }
+          txn.update(
+            billRef,
+            stripUndefined({
+              status: 'voided',
+              voidReason: op.voidReason,
+              voidedAt: nowIso,
+              updatedAt: nowIso,
+              version: (bill.version || 0) + 1,
+            })
+          );
+        })
+      );
+      return 'synced';
+    }
+
+    if (op.kind === 'move_bill') {
+      const billRef = doc(db, `users/${uid}/bills/${op.billId}`);
+      const targetTableRef = doc(db, `users/${uid}/tables/${op.targetTableId}`);
+      await withWriteTimeout(
+        runTransaction(db, async (txn) => {
+          const billSnap = await txn.get(billRef);
+          if (!billSnap.exists()) return;
+          const bill = billSnap.data() as BillDoc;
+          if (bill.status !== 'saved' || bill.tableId === op.targetTableId) return;
+
+          const targetSnap = await txn.get(targetTableRef);
+          if (!targetSnap.exists()) return;
+          const targetTable = targetSnap.data() as TableDoc;
+          const oldTableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
+          const oldSnap = oldTableRef ? await txn.get(oldTableRef) : null;
+          const nowIso = op.updatedAt || new Date().toISOString();
+
+          if (oldTableRef && oldSnap?.exists() && oldSnap.data().currentBillId === op.billId) {
+            txn.update(
+              oldTableRef,
+              stripUndefined({
+                currentBillId: null,
+                updatedAt: nowIso,
+                version: (oldSnap.data().version || 0) + 1,
+              })
+            );
+          }
+          txn.update(
+            targetTableRef,
+            stripUndefined({
+              currentBillId: op.billId,
+              updatedAt: nowIso,
+              version: (targetTable.version || 0) + 1,
+            })
+          );
+          txn.update(
+            billRef,
+            stripUndefined({
+              tableId: op.targetTableId,
+              tableName: targetTable.name || op.targetTableName,
+              updatedAt: nowIso,
+              version: (bill.version || 0) + 1,
+            })
+          );
+        })
+      );
+      return 'synced';
+    }
+
+    if (op.kind === 'merge_bills') {
+      const targetRef = doc(db, `users/${uid}/bills/${op.targetBillId}`);
+      const sourceRef = doc(db, `users/${uid}/bills/${op.sourceBillId}`);
+      await withWriteTimeout(
+        runTransaction(db, async (txn) => {
+          const targetSnap = await txn.get(targetRef);
+          const sourceSnap = await txn.get(sourceRef);
+          if (!targetSnap.exists() || !sourceSnap.exists()) return;
+          const targetBill = targetSnap.data() as BillDoc;
+          const sourceBill = sourceSnap.data() as BillDoc;
+          if (sourceBill.status === 'voided') return;
+
+          const sourceTableRef =
+            sourceBill.tableId && sourceBill.tableId !== targetBill.tableId
+              ? doc(db, `users/${uid}/tables/${sourceBill.tableId}`)
+              : null;
+          const sourceTableSnap = sourceTableRef ? await txn.get(sourceTableRef) : null;
+          const nowIso = op.updatedAt || new Date().toISOString();
+
+          txn.update(
+            targetRef,
+            stripUndefined({
+              ...op.mergedTotals,
+              updatedAt: nowIso,
+              version: (targetBill.version || 0) + 1,
+            })
+          );
+          txn.update(
+            sourceRef,
+            stripUndefined({
+              status: 'voided',
+              voidReason: `Merged into ${targetBill.billNumber || op.targetBillId}`,
+              voidedAt: nowIso,
+              updatedAt: nowIso,
+              version: (sourceBill.version || 0) + 1,
+            })
+          );
+          if (
+            sourceTableRef &&
+            sourceTableSnap?.exists() &&
+            sourceTableSnap.data().currentBillId === op.sourceBillId
+          ) {
+            txn.update(
+              sourceTableRef,
+              stripUndefined({
+                currentBillId: null,
+                updatedAt: nowIso,
+                version: (sourceTableSnap.data().version || 0) + 1,
+              })
+            );
+          }
+        })
+      );
+      return 'synced';
+    }
+
+    return 'skipped';
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      return 'quota_exceeded';
+    }
+    if (isOfflineOrTransientNetworkError(err)) {
+      return 'retry_later';
+    }
+    console.warn('Queued sync op permanently skipped to prevent queue stall:', op, err);
+    return 'skipped';
+  }
+}
+
+async function probeFirestoreQuotaRecovered(
+  uid: string
+): Promise<'ok' | 'quota_exceeded' | 'error'> {
+  if (!db) return 'error';
+  try {
+    await withWriteTimeout(getDocFromServer(doc(db, `users/${uid}/settings/main`)), 6000);
+    return 'ok';
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) return 'quota_exceeded';
+    return 'error';
+  }
+}
+
+registerLocalSyncHandlers({
+  executeOp: executeQueuedOpOnFirestore,
+  probeQuota: probeFirestoreQuotaRecovered,
+  onSyncComplete: (uid, syncedCount) => {
+    clearQuotaExceeded();
+    if (syncedCount > 0) {
+      broadcastLocalCollectionChange(uid, 'tables');
+      broadcastLocalCollectionChange(uid, 'bills');
+    }
+  },
+});
+
+// Keep unused reference silenced safely
+void getSharedLiveValue;
 

@@ -514,6 +514,36 @@ export function subscribeSharedLive<T>(
   };
 }
 
+export function getSharedLiveValue<T>(key: string): { hasValue: boolean; value: T | undefined } {
+  const entry = sharedLiveListeners.get(key);
+  if (!entry || !entry.hasValue) {
+    return { hasValue: false, value: undefined };
+  }
+  return { hasValue: true, value: entry.lastValue as T };
+}
+
+export function pushSharedLiveValue<T>(key: string, nextValue: T): void {
+  const entry = sharedLiveListeners.get(key);
+  if (!entry) return;
+  entry.hasValue = true;
+  entry.lastValue = nextValue;
+  entry.subscribers.forEach((sub) => {
+    try {
+      sub.onData(nextValue);
+    } catch (err) {
+      console.error(`Shared live local push error (${key}):`, err);
+    }
+  });
+}
+
+export function getActiveSharedLiveKeys(prefix: string): string[] {
+  const out: string[] = [];
+  sharedLiveListeners.forEach((_v, k) => {
+    if (k.startsWith(prefix)) out.push(k);
+  });
+  return out;
+}
+
 // ==========================================
 // 4. LRU Image Document Cache + In-Flight Dedup
 // ==========================================

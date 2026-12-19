@@ -26,6 +26,12 @@ import {
   subscribeLocalCustomers,
 } from './data/localCustomersStore';
 import {
+  isQuotaModeActive,
+  setLocalSyncScope,
+  startLocalSyncScheduler,
+  stopLocalSyncScheduler,
+} from './data/localSyncQueue';
+import {
   getShopTranslationGlossary,
   mergeShopTranslationGlossary,
   subscribeShopTranslationGlossary,
@@ -55,6 +61,7 @@ import { OnlineOrderCancelledAlert } from './components/OnlineOrderCancelledAler
 import { OnlineOrderReceiptModal } from './components/OnlineOrderModals';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { QuotaSyncBanner } from './components/QuotaSyncBanner';
 import { LanguageToggle } from './components/LanguageToggle';
 import { ShiftModal } from './components/ShiftModal';
 import { CustomerManagerModal } from './components/CustomerManagerModal';
@@ -219,6 +226,7 @@ const OwnerPublicMenuAutoSync: React.FC<{ user: User; settings: SettingsDoc }> =
     const delayMs = logoChanged ? 0 : 800;
 
     const timer = setTimeout(async () => {
+      if (isQuotaModeActive()) return;
       try {
         await publishMenuToPublicStore({
           storeId: user.uid,
@@ -453,6 +461,8 @@ export default function App() {
       setUser(ownerUser);
 
       if (ownerUser) {
+        setLocalSyncScope(ownerUser.uid);
+        startLocalSyncScheduler();
         setLocalCustomersScope(ownerUser.uid);
         unsubSettings = subscribeSettings(
           (loadedSettings) => {
@@ -612,6 +622,8 @@ export default function App() {
           }
         );
       } else {
+        stopLocalSyncScheduler();
+        setLocalSyncScope(null);
         setSettings(null);
         setActiveShift(null);
         setOnlineOrders([]);
@@ -624,6 +636,7 @@ export default function App() {
     return () => {
       isMounted = false;
       clearTimeout(timer);
+      stopLocalSyncScheduler();
       cleanupDataSubs();
       unsubscribe();
     };
@@ -911,6 +924,9 @@ export default function App() {
         onOpenOrderSoundPicker={() => setIsOrderSoundPickerOpen(true)}
         onOpenBluetoothPrinter={() => setIsBluetoothPrinterOpen(true)}
       />
+
+      {/* Slim Quota Fallback / Pending Sync Banner (hidden when healthy & synced) */}
+      <QuotaSyncBanner lang={lang} />
 
       {/* Main Active Page Content */}
       <main

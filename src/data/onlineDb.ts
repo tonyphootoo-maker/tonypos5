@@ -24,6 +24,11 @@ import {
   stripUndefined,
 } from './db';
 import {
+  isFirestoreQuotaExceededError,
+  isQuotaModeActive,
+  markQuotaExceeded,
+} from './localSyncQueue';
+import {
   CategoryDoc,
   DishDoc,
   IngredientDoc,
@@ -829,6 +834,10 @@ export async function publishMenuToPublicStore(params: {
   const { storeId, settings, categories, dishes, optionGroups, costMenus, skipImageIds } = params;
   const publishedAt = new Date().toISOString();
 
+  if (isQuotaModeActive()) {
+    return { dishCount: 0, imageCount: 0, publishedAt };
+  }
+
   const { publicStore, referencedImageIds } = sanitizeMenuForPublicStore({
     storeId,
     settings,
@@ -854,6 +863,10 @@ export async function publishMenuToPublicStore(params: {
         copiedImages += 1;
       }
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        return { dishCount: 0, imageCount: copiedImages, publishedAt };
+      }
       console.warn(`Skipped copying public image ${imageId}:`, err);
     }
   }
@@ -862,6 +875,10 @@ export async function publishMenuToPublicStore(params: {
   try {
     await setDoc(doc(db, 'publicStores', storeId), stripUndefined(publicStore));
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+      return { dishCount: 0, imageCount: copiedImages, publishedAt };
+    }
     handleFirestoreError(err, OperationType.WRITE, storePath);
   }
 
@@ -875,6 +892,10 @@ export async function publishMenuToPublicStore(params: {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        return { dishCount: publicStore.dishes.length, imageCount: copiedImages, publishedAt };
+      }
       handleFirestoreError(err, OperationType.WRITE, indexPath);
     }
   }
@@ -1132,6 +1153,9 @@ export async function updateOnlineOrderByOwner(
   try {
     await updateDoc(doc(db, 'onlineOrders', orderId), stripUndefined(updatePayload));
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -1142,6 +1166,9 @@ export async function deleteOnlineOrderByOwner(orderId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'onlineOrders', orderId));
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+    }
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
@@ -1164,6 +1191,7 @@ export async function syncCompletedOnlineOrdersToPnl(params: {
   packaging: PackagingDoc[];
 }): Promise<{ syncedRecords: number; removedRecords: number }> {
   if (!db || !params.uid) return { syncedRecords: 0, removedRecords: 0 };
+  if (isQuotaModeActive()) return { syncedRecords: 0, removedRecords: 0 };
   const { uid, orders, settings, dishes, optionGroups, ingredients, subRecipes, packaging } = params;
 
   const targetRecords = buildWebSyncDailySalesRecords(orders, {
@@ -1178,7 +1206,16 @@ export async function syncCompletedOnlineOrdersToPnl(params: {
   });
 
   const colRef = collection(db, 'users', uid, COST_DAILY_SALES_COLLECTION);
-  const existingSnap = await getDocs(colRef);
+  let existingSnap;
+  try {
+    existingSnap = await getDocs(colRef);
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+      return { syncedRecords: 0, removedRecords: 0 };
+    }
+    throw err;
+  }
   const existingWebDocs = existingSnap.docs.filter((d) => d.id.startsWith('web_sync_'));
 
   const batch = writeBatch(db);
@@ -1209,6 +1246,10 @@ export async function syncCompletedOnlineOrdersToPnl(params: {
   try {
     await batch.commit();
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+      return { syncedRecords: 0, removedRecords: 0 };
+    }
     handleFirestoreError(err, OperationType.WRITE, `users/${uid}/${COST_DAILY_SALES_COLLECTION}`);
   }
 
