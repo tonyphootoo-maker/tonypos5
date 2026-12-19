@@ -418,9 +418,9 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
         name: name || house || village,
         phone,
         address: addressCombined,
-        ...(house ? { houseNumber: house } : {}),
-        ...(village ? { villageName: village } : {}),
-        ...(notes ? { notes } : {}),
+        houseNumber: house || undefined,
+        villageName: village || undefined,
+        notes: notes || undefined,
         printCount: editingCustomer?.printCount ?? 0,
         lastPrintedAt: editingCustomer?.lastPrintedAt ?? null,
         createdAt: editingCustomer?.createdAt || nowIso,
@@ -453,9 +453,14 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     const village = formVillageName.trim();
 
     if (!house && !village) {
-      setFormError(
-        isTh ? 'กรุณากรอกบ้านเลขที่ หรือรายละเอียดหมู่บ้าน' : 'Please enter house number or village details.'
-      );
+      const msg = isTh
+        ? 'กรุณากรอกบ้านเลขที่ หรือรายละเอียดหมู่บ้าน'
+        : 'Please enter house number or village details.';
+      setFormError(msg);
+      showToast('err', msg);
+      window.setTimeout(() => {
+        formModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 0);
       return;
     }
 
@@ -480,9 +485,18 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     const target = deleteTargetCustomer;
     setDeleteTargetCustomer(null);
     try {
-      deleteLocalCustomer(target.id);
+      const removed = deleteLocalCustomer(target.id);
       if (selectedCustomerId === target.id) setSelectedCustomerId(null);
-      showToast('ok', isTh ? 'ลบข้อมูลลูกค้าแล้ว' : 'Customer deleted.');
+      if (removed) {
+        showToast('ok', isTh ? 'ลบข้อมูลลูกค้าแล้ว' : 'Customer deleted.');
+      } else {
+        showToast(
+          'err',
+          isTh
+            ? 'ไม่พบข้อมูลลูกค้ารายนี้ในเครื่อง (รายการอาจถูกลบไปแล้ว)'
+            : 'Customer record was not found on this device.'
+        );
+      }
     } catch (err) {
       showToast('err', formatLocalCustomerError(err, lang));
     }
@@ -1153,7 +1167,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
       {/* Add / Edit Customer Modal */}
       {isFormOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/60 backdrop-blur-xs"
+          className="fixed inset-0 z-[55] flex items-center justify-center p-3 bg-slate-950/60 backdrop-blur-xs"
           onClick={() => setIsFormOpen(false)}
         >
           <div

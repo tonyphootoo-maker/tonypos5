@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   FileText,
 } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
 
 interface Props {
   customers: CustomerDoc[];
@@ -81,7 +82,8 @@ export const CustomerManagerModal: React.FC<Props> = ({
     null
   );
   const [isSaving, setIsSaving] = useState(false);
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [pendingDeleteCustomer, setPendingDeleteCustomer] = useState<CustomerDoc | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const filteredCustomers = useMemo(
@@ -134,9 +136,9 @@ export const CustomerManagerModal: React.FC<Props> = ({
         name: trimmedName || trimmedHouseNo || trimmedVillage,
         phone: trimmedPhone,
         address: combinedAddress,
-        ...(trimmedHouseNo ? { houseNumber: trimmedHouseNo } : {}),
-        ...(trimmedVillage ? { villageName: trimmedVillage } : {}),
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
+        houseNumber: trimmedHouseNo || undefined,
+        villageName: trimmedVillage || undefined,
+        notes: notes.trim() || undefined,
         printCount: editingCustomer?.printCount ?? 0,
         lastPrintedAt: editingCustomer?.lastPrintedAt ?? null,
         createdAt: editingCustomer?.createdAt || nowIso,
@@ -158,8 +160,8 @@ export const CustomerManagerModal: React.FC<Props> = ({
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const trimmedHouseNo = houseNumber.trim();
     const trimmedVillage = villageName.trim();
     const trimmedName = name.trim();
@@ -185,13 +187,22 @@ export const CustomerManagerModal: React.FC<Props> = ({
   };
 
   const handleDelete = async (id: string) => {
+    setListError(null);
     setIsDeleting(true);
     try {
-      deleteLocalCustomer(id);
-      setPendingDeleteId(null);
+      const removed = deleteLocalCustomer(id);
+      setPendingDeleteCustomer(null);
+      if (!removed) {
+        setListError(
+          lang === 'th'
+            ? 'ไม่พบข้อมูลลูกค้ารายนี้ในเครื่อง (อาจถูกลบไปแล้ว)'
+            : 'Customer record was not found on this device.'
+        );
+      }
     } catch (err) {
       console.error('Delete customer error:', err);
-      setFormError(formatLocalCustomerError(err, lang));
+      setListError(formatLocalCustomerError(err, lang));
+      setPendingDeleteCustomer(null);
     } finally {
       setIsDeleting(false);
     }
@@ -381,8 +392,9 @@ export const CustomerManagerModal: React.FC<Props> = ({
                 {lang === 'th' ? 'ค้นหา / ดูรายการ' : 'Search List'}
               </button>
               <button
-                type="submit"
+                type="button"
                 disabled={isSaving}
+                onClick={() => void handleSave()}
                 className="px-5 py-2.5 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-orange-500/20 cursor-pointer disabled:opacity-50"
               >
                 <Check className="w-4 h-4" />
@@ -441,6 +453,12 @@ export const CustomerManagerModal: React.FC<Props> = ({
 
             {/* Customer List */}
             <div className="modal-body space-y-2 bg-neutral-50/40">
+              {listError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{listError}</span>
+                </div>
+              )}
               {filteredCustomers.length === 0 ? (
                 <div className="py-10 text-center space-y-2">
                   <Users className="w-10 h-10 text-neutral-300 mx-auto" />
@@ -467,7 +485,6 @@ export const CustomerManagerModal: React.FC<Props> = ({
                   const split = splitCustomerAddress(cust);
                   const displayHouseNo = split.houseNumber || extractHouseNumber(cust.address);
                   const displayVillage = split.villageName || cust.address;
-                  const isConfirmingDelete = pendingDeleteId === cust.id;
 
                   return (
                     <div
@@ -533,9 +550,10 @@ export const CustomerManagerModal: React.FC<Props> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              setPendingDeleteId(isConfirmingDelete ? null : cust.id)
-                            }
+                            onClick={() => {
+                              setListError(null);
+                              setPendingDeleteCustomer(cust);
+                            }}
                             className="p-1.5 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
                             title={lang === 'th' ? 'ลบ' : 'Delete'}
                           >
@@ -543,33 +561,6 @@ export const CustomerManagerModal: React.FC<Props> = ({
                           </button>
                         </div>
                       </div>
-
-                      {isConfirmingDelete && (
-                        <div className="pt-2 border-t border-rose-100 flex items-center justify-between gap-2 text-xs">
-                          <span className="text-rose-700 font-bold">
-                            {lang === 'th'
-                              ? `ยืนยันลบข้อมูล "${cust.name}"?`
-                              : `Delete "${cust.name}"?`}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteId(null)}
-                              className="px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-700 font-bold cursor-pointer"
-                            >
-                              {lang === 'th' ? 'ยกเลิก' : 'Cancel'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => handleDelete(cust.id)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50"
-                            >
-                              {lang === 'th' ? 'ลบเลย' : 'Delete'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
                     </div>
                   );
                 })
@@ -588,6 +579,28 @@ export const CustomerManagerModal: React.FC<Props> = ({
           </>
         )}
       </div>
+      {pendingDeleteCustomer && (
+        <ConfirmModal
+          isOpen={true}
+          title={lang === 'th' ? 'ลบข้อมูลลูกค้า' : 'Delete Customer'}
+          message={
+            lang === 'th'
+              ? `ยืนยันลบข้อมูล "${
+                  splitCustomerAddress(pendingDeleteCustomer).houseNumber ||
+                  pendingDeleteCustomer.name
+                }" ออกจากเครื่องนี้?`
+              : `Delete "${pendingDeleteCustomer.name}" from this device?`
+          }
+          confirmLabel={lang === 'th' ? 'ลบถาวร' : 'Delete'}
+          cancelLabel={lang === 'th' ? 'ยกเลิก' : 'Cancel'}
+          variant="danger"
+          isLoading={isDeleting}
+          onConfirm={() => void handleDelete(pendingDeleteCustomer.id)}
+          onCancel={() => {
+            if (!isDeleting) setPendingDeleteCustomer(null);
+          }}
+        />
+      )}
     </div>
   );
 };

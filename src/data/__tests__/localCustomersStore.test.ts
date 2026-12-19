@@ -54,11 +54,33 @@ describe('localCustomersStore', () => {
     ]);
     expect(loadLocalCustomers().map((c) => c.id)).toEqual(['cust_1', 'cust_2', 'cust_3']);
 
-    deleteLocalCustomer('cust_2');
+    expect(deleteLocalCustomer('cust_2')).toBe(true);
+    expect(deleteLocalCustomer('missing_id')).toBe(false);
     expect(loadLocalCustomers().map((c) => c.id)).toEqual(['cust_1', 'cust_3']);
 
     unsub();
     expect(events.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('adds extra info and clears omitted optional fields when editing an existing customer', () => {
+    saveLocalCustomer(makeCustomer({ id: 'edit_1', notes: 'ฝากป้อมยาม', villageName: 'เฟส 1' }));
+
+    const edited = saveLocalCustomer(
+      makeCustomer({
+        id: 'edit_1',
+        villageName: 'เฟส 1 หลังสีครีม',
+        phone: '0899999999',
+        notes: undefined,
+      })
+    );
+    expect(edited.villageName).toBe('เฟส 1 หลังสีครีม');
+    expect(edited.phone).toBe('0899999999');
+    expect(edited.notes).toBeUndefined();
+
+    const reloaded = loadLocalCustomers().find((c) => c.id === 'edit_1');
+    expect(reloaded?.villageName).toBe('เฟส 1 หลังสีครีม');
+    expect(reloaded?.phone).toBe('0899999999');
+    expect(reloaded?.notes).toBeUndefined();
   });
 
   it('isolates customers per device scope', () => {
@@ -81,7 +103,7 @@ describe('localCustomersStore', () => {
     expect(formatLocalCustomerError(err, 'en')).toContain('Device storage is full');
   });
 
-  it('ensures no app screen or modal reads/writes customers from Firestore', () => {
+  it('ensures no app screen or modal reads/writes customers from Firestore and delete/save feedback is wired', () => {
     const files = [
       'src/App.tsx',
       'src/pages/TablesPosPage.tsx',
@@ -94,6 +116,20 @@ describe('localCustomersStore', () => {
       expect(content).not.toContain("saveDocumentAuto('customers'");
       expect(content).not.toContain("deleteDocument('customers'");
     }
+    const customerModalContent = readFileSync(
+      resolve(process.cwd(), 'src/components/CustomerManagerModal.tsx'),
+      'utf8'
+    );
+    expect(customerModalContent).toContain('<ConfirmModal');
+    expect(customerModalContent).toContain('listError');
+    expect(customerModalContent).toContain('onClick={() => void handleSave()}');
+
+    const deliveryPrinterContent = readFileSync(
+      resolve(process.cwd(), 'src/components/DeliveryAddressPrinterView.tsx'),
+      'utf8'
+    );
+    expect(deliveryPrinterContent).toContain('z-[55]');
+
     const appContent = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
     expect(appContent).toContain('subscribeLocalCustomers');
     const spy = vi.fn();
