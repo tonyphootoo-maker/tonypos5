@@ -150,18 +150,18 @@ export const ReceiptModal: React.FC<Props> = ({
                     {hasCustomerAddressInfo ? (
                       <>
                         {deliveryHouseLabel && (
-                          <div className="text-base font-black leading-tight break-words">
+                          <div className="text-[50px] font-black leading-[1.15] break-words">
                             {deliveryHouseLabel}
                           </div>
                         )}
                         {deliveryAddressSplit.villageName ? (
-                          <div className="text-xs font-bold whitespace-pre-line break-words leading-snug">
+                          <div className="text-[50px] font-black whitespace-pre-line break-words leading-[1.15]">
                             {deliveryAddressSplit.villageName}
                           </div>
                         ) : (
                           !deliveryHouseLabel &&
                           bill.deliveryAddress && (
-                            <div className="text-sm font-black whitespace-pre-line break-words leading-snug">
+                            <div className="text-[50px] font-black whitespace-pre-line break-words leading-[1.15]">
                               {bill.deliveryAddress}
                             </div>
                           )

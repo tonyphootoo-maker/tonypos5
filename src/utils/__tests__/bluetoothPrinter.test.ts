@@ -289,7 +289,17 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
       false
     );
     expect(deliveryBillLines.some((l) => l.type === 'logo')).toBe(false);
-    expect(deliveryBillLines[0]).toEqual({ type: 'title', text: 'บ้าน - 128/45 ซอย 7' });
+    expect(deliveryBillLines[0]).toEqual({
+      type: 'title',
+      text: 'บ้าน - 128/45 ซอย 7',
+      fontSizePx: 50,
+    });
+    expect(deliveryBillLines[1]).toEqual({
+      type: 'center',
+      text: 'เฟส 2 (หลังสีครีม)',
+      bold: true,
+      fontSizePx: 50,
+    });
     const deliveryBillText = deliveryBillLines
       .map((l) => (l.type === 'kv' ? `${l.left} ${l.right}` : 'text' in l ? l.text : ''))
       .join('\n');

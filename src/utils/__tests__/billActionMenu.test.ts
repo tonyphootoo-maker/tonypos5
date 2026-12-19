@@ -83,10 +83,28 @@ describe('buildKitchenTicketLines', () => {
     version: 1,
   };
 
-  it('prints kitchen items, options, item notes, bill note, and total qty without prices', () => {
-    const lines = buildKitchenTicketLines(sampleBill, 'th');
+  it('prints kitchen items with boxed qty, x separator, item divider, options, item notes, bill note, and total qty without prices', () => {
+    const multiItemBill: BillDoc = {
+      ...sampleBill,
+      items: [
+        ...sampleBill.items,
+        {
+          ...sampleBill.items[0],
+          dishId: 'dish_2',
+          dishName: 'ต้มยำกุ้ง',
+          variantName: 'Regular',
+          quantity: 1,
+          options: [],
+          notes: undefined,
+        },
+      ],
+    };
+    const lines = buildKitchenTicketLines(multiItemBill, 'th');
     const serialized = lines
       .map((line) => {
+        if (line.type === 'kitchen_item') {
+          return `[${line.qty}]x ${line.text}`;
+        }
         if (
           line.type === 'title' ||
           line.type === 'center' ||
@@ -96,15 +114,19 @@ describe('buildKitchenTicketLines', () => {
           return line.text;
         }
         if (line.type === 'kv') return `${line.left} ${line.right}`;
+        if (line.type === 'item_divider') return '---';
         return '';
       })
       .join('\n');
 
-    expect(serialized).toContain('2x ผัดไทย (กุ้งสด)');
+    expect(lines.some((line) => line.type === 'kitchen_item' && line.qty === 2)).toBe(true);
+    expect(lines.some((line) => line.type === 'item_divider')).toBe(true);
+    expect(serialized).toContain('[2]x ผัดไทย (กุ้งสด)');
+    expect(serialized).toContain('[1]x ต้มยำกุ้ง');
     expect(serialized).toContain('+ ไม่ถั่วงอก');
     expect(serialized).toContain('* ไม่เผ็ด');
     expect(serialized).toContain('หมายเหตุบิล: เสิร์ฟพร้อมน้ำแข็ง');
-    expect(serialized).toContain('รวมจำนวน 2');
+    expect(serialized).toContain('รวมจำนวน 3');
     expect(serialized).not.toContain('139');
     expect(serialized).not.toContain('278');
   });

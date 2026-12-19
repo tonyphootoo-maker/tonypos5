@@ -75,11 +75,12 @@ export type ReceiptLine =
   | { type: 'spacer'; height?: number }
   | { type: 'divider' }
   | { type: 'item_divider' }
-  | { type: 'title'; text: string }
-  | { type: 'center'; text: string; bold?: boolean; small?: boolean }
-  | { type: 'text'; text: string; bold?: boolean; small?: boolean }
+  | { type: 'title'; text: string; fontSizePx?: number }
+  | { type: 'center'; text: string; bold?: boolean; small?: boolean; fontSizePx?: number }
+  | { type: 'text'; text: string; bold?: boolean; small?: boolean; fontSizePx?: number }
   | { type: 'kv'; left: string; right: string; bold?: boolean; large?: boolean }
-  | { type: 'subitem'; text: string; italic?: boolean };
+  | { type: 'subitem'; text: string; italic?: boolean }
+  | { type: 'kitchen_item'; qty: number; text: string };
 
 interface BleCharacteristicLike {
   properties?: {
@@ -794,15 +795,16 @@ export function buildPosBillReceiptLines(
         lines.push({
           type: 'title',
           text: formatHouseNumberLabel(split.houseNumber),
+          fontSizePx: 50,
         });
       }
       if (split.villageName) {
         for (const vLine of split.villageName.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
-          lines.push({ type: 'center', text: vLine, bold: true });
+          lines.push({ type: 'center', text: vLine, bold: true, fontSizePx: 50 });
         }
       } else if (!split.houseNumber && bill.deliveryAddress) {
         for (const aLine of bill.deliveryAddress.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
-          lines.push({ type: 'center', text: aLine, bold: true });
+          lines.push({ type: 'center', text: aLine, bold: true, fontSizePx: 50 });
         }
       }
       if (bill.customerName && bill.customerName.trim() !== split.houseNumber) {
@@ -1542,8 +1544,11 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'title') {
-      const font = makeFont(sizes.titlePx);
-      const lineHeight = sizes.titlePx + Math.round((isFast ? 18 : 22) * sizes.multiplier * scale);
+      const px = line.fontSizePx ?? sizes.titlePx;
+      const font = makeFont(px);
+      const lineHeight = line.fontSizePx
+        ? Math.round(px * 1.38)
+        : sizes.titlePx + Math.round((isFast ? 18 : 22) * sizes.multiplier * scale);
       const baselineOffset = Math.round(lineHeight * 0.25);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth);
@@ -1564,9 +1569,9 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'center') {
-      const px = line.small ? sizes.smallPx : sizes.centerPx;
+      const px = line.fontSizePx ?? (line.small ? sizes.smallPx : sizes.centerPx);
       const font = makeFont(px);
-      const lineHeight = px + lineGapAdd;
+      const lineHeight = line.fontSizePx ? Math.round(px * 1.38) : px + lineGapAdd;
       const baselineOffset = Math.round(lineHeight * 0.25);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth);
@@ -1586,14 +1591,79 @@ export function renderReceiptLinesToEscPos(
       continue;
     }
 
+    if (line.type === 'kitchen_item') {
+      const px = sizes.bodyPx;
+      const font = makeFont(px);
+      const lineHeight = px + lineGapAdd;
+      const baselineOffset = Math.round(lineHeight * 0.25);
+      const qtyStr = String(line.qty);
+      const boxStroke = Math.max(2, Math.round(2 * scale));
+      const boxPadX = Math.round(10 * scale);
+      const boxH = Math.round(px * 1.18);
+      const gapAfterBox = Math.round(7 * scale);
+      const gapAfterX = Math.round(7 * scale);
+
+      mctx.font = font;
+      const qtyW = mctx.measureText(qtyStr).width;
+      const xW = mctx.measureText('x').width;
+      const boxW = Math.max(boxH, Math.ceil(qtyW) + boxPadX * 2);
+      const prefixW = boxW + gapAfterBox + xW + gapAfterX;
+      const maxTextWidth = Math.max(80, contentWidth - prefixW);
+      const wrapped = wrapCanvasText(mctx, line.text, maxTextWidth);
+
+      const itemTopY = cursorY;
+      const boxTopY = itemTopY + Math.max(2, Math.round((lineHeight - boxH) / 2));
+      const firstBaselineY = itemTopY + lineHeight - baselineOffset;
+      const qtyBaselineY = boxTopY + Math.round(boxH / 2 + px * 0.34);
+
+      ops.push({
+        y: firstBaselineY,
+        draw: (ctx) => {
+          ctx.save();
+          ctx.strokeStyle = '#000000';
+          ctx.fillStyle = '#000000';
+          ctx.lineWidth = boxStroke;
+          ctx.strokeRect(padX, boxTopY, boxW, boxH);
+          ctx.font = font;
+          ctx.textAlign = 'center';
+          ctx.fillText(qtyStr, padX + boxW / 2, qtyBaselineY);
+          ctx.textAlign = 'left';
+          ctx.fillText('x', padX + boxW + gapAfterBox, firstBaselineY);
+          ctx.restore();
+        },
+      });
+
+      wrapped.forEach((wline, idx) => {
+        const y = itemTopY + idx * lineHeight + lineHeight - baselineOffset;
+        ops.push({
+          y,
+          draw: (ctx) => {
+            ctx.font = font;
+            ctx.fillStyle = '#000000';
+            ctx.textAlign = 'left';
+            ctx.fillText(wline, padX + prefixW, y);
+          },
+        });
+      });
+
+      cursorY = Math.max(boxTopY + boxH + Math.round(6 * scale), itemTopY + wrapped.length * lineHeight);
+      continue;
+    }
+
     if (line.type === 'text' || line.type === 'subitem') {
       const indent = line.type === 'subitem' ? Math.round(12 * scale) : 0;
-      const px = line.type === 'subitem' || line.small ? sizes.smallPx : sizes.bodyPx;
+      const px =
+        line.type === 'subitem'
+          ? sizes.smallPx
+          : line.fontSizePx ?? (line.small ? sizes.smallPx : sizes.bodyPx);
       const font = makeFont(
         px,
         line.type === 'subitem' ? Boolean(line.italic) : false
       );
-      const lineHeight = px + lineGapAdd;
+      const lineHeight =
+        line.type === 'text' && line.fontSizePx
+          ? Math.round(px * 1.38)
+          : px + lineGapAdd;
       const baselineOffset = Math.round(lineHeight * 0.25);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth - indent);
@@ -2692,16 +2762,17 @@ export function buildKitchenTicketLines(
 
   lines.push({ type: 'divider' });
 
-  for (const item of bill.items || []) {
-    const qtyLabel = `${item.quantity}x`;
+  const kitchenItems = bill.items || [];
+  for (let i = 0; i < kitchenItems.length; i++) {
+    const item = kitchenItems[i];
     const dishTitle =
       item.variantName && item.variantName !== 'Regular'
         ? `${item.dishName} (${item.variantName})`
         : item.dishName;
     lines.push({
-      type: 'text',
-      text: `${qtyLabel} ${dishTitle}`,
-      bold: true,
+      type: 'kitchen_item',
+      qty: item.quantity,
+      text: dishTitle,
     });
     if (item.options && item.options.length > 0) {
       lines.push({
@@ -2715,6 +2786,9 @@ export function buildKitchenTicketLines(
         text: `* ${item.notes}`,
         italic: true,
       });
+    }
+    if (i < kitchenItems.length - 1) {
+      lines.push({ type: 'item_divider' });
     }
   }
 
