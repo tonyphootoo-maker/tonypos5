@@ -2642,6 +2642,114 @@ export async function printPosBillBluetooth(
   await printReceiptLinesBluetooth(lines, overridePaperWidth, settings);
 }
 
+export function buildKitchenTicketLines(
+  bill: BillDoc,
+  lang: Language
+): ReceiptLine[] {
+  const isTh = lang === 'th';
+  const lines: ReceiptLine[] = [
+    {
+      type: 'title',
+      text: isTh ? 'ใบสั่งครัว' : 'KITCHEN ORDER',
+    },
+    { type: 'divider' },
+  ];
+
+  const targetLabel =
+    bill.tableName ||
+    bill.channelName ||
+    (bill.orderType === 'delivery' ? 'Delivery' : bill.orderType === 'takeaway' ? (isTh ? 'รับที่ร้าน' : 'Takeaway') : (isTh ? 'ทานที่ร้าน' : 'Dine-In'));
+  lines.push({
+    type: 'center',
+    text: `${targetLabel}${bill.channelName && bill.tableName ? ` (${bill.channelName})` : ''}`,
+    bold: true,
+  });
+
+  if (bill.billNumber) {
+    lines.push({
+      type: 'kv',
+      left: isTh ? 'เลขที่บิล' : 'Bill No.',
+      right: bill.billNumber,
+    });
+  }
+
+  const timeDate = new Date();
+  const hh = String(timeDate.getHours()).padStart(2, '0');
+  const mm = String(timeDate.getMinutes()).padStart(2, '0');
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'เวลาส่งครัว' : 'Sent At',
+    right: `${hh}:${mm}`,
+  });
+
+  if (bill.customerName && bill.orderType === 'delivery') {
+    lines.push({
+      type: 'text',
+      text: `${isTh ? 'ลูกค้า' : 'Customer'}: ${bill.customerName}`,
+      bold: true,
+    });
+  }
+
+  lines.push({ type: 'divider' });
+
+  for (const item of bill.items || []) {
+    const qtyLabel = `${item.quantity}x`;
+    const dishTitle =
+      item.variantName && item.variantName !== 'Regular'
+        ? `${item.dishName} (${item.variantName})`
+        : item.dishName;
+    lines.push({
+      type: 'text',
+      text: `${qtyLabel} ${dishTitle}`,
+      bold: true,
+    });
+    if (item.options && item.options.length > 0) {
+      lines.push({
+        type: 'subitem',
+        text: `+ ${item.options.map((o) => o.choiceName).join(', ')}`,
+      });
+    }
+    if (item.notes) {
+      lines.push({
+        type: 'subitem',
+        text: `* ${item.notes}`,
+        italic: true,
+      });
+    }
+  }
+
+  if (bill.notes && bill.notes.trim()) {
+    lines.push({ type: 'divider' });
+    lines.push({
+      type: 'text',
+      text: `${isTh ? 'หมายเหตุบิล' : 'Bill Note'}: ${bill.notes.trim()}`,
+      bold: true,
+    });
+  }
+
+  lines.push({ type: 'divider' });
+  const totalQty = (bill.items || []).reduce((sum, item) => sum + (item.quantity || 0), 0);
+  lines.push({
+    type: 'kv',
+    left: isTh ? 'รวมจำนวน' : 'Total Items',
+    right: `${totalQty}`,
+    bold: true,
+    large: true,
+  });
+
+  return lines;
+}
+
+export async function printKitchenTicketBluetooth(
+  bill: BillDoc,
+  settings: SettingsDoc,
+  lang: Language,
+  overridePaperWidth?: ThermalPaperWidth
+): Promise<void> {
+  const lines = buildKitchenTicketLines(bill, lang);
+  await printReceiptLinesBluetooth(lines, overridePaperWidth, settings);
+}
+
 export async function printBluetoothTestSlip(
   settings: SettingsDoc,
   lang: Language,

@@ -22,6 +22,10 @@ import {
   firebaseInitError,
 } from './data/db';
 import {
+  setLocalCustomersScope,
+  subscribeLocalCustomers,
+} from './data/localCustomersStore';
+import {
   getShopTranslationGlossary,
   mergeShopTranslationGlossary,
   subscribeShopTranslationGlossary,
@@ -449,6 +453,7 @@ export default function App() {
       setUser(ownerUser);
 
       if (ownerUser) {
+        setLocalCustomersScope(ownerUser.uid);
         unsubSettings = subscribeSettings(
           (loadedSettings) => {
             if (!isMounted) return;
@@ -497,16 +502,10 @@ export default function App() {
           }
         );
 
-        unsubCustomers = subscribeCollection<CustomerDoc>(
-          'customers',
-          (loadedCustomers) => {
-            if (!isMounted) return;
-            setCustomers(loadedCustomers);
-          },
-          (err) => {
-            console.warn('Error subscribing customers:', err);
-          }
-        );
+        unsubCustomers = subscribeLocalCustomers((loadedCustomers) => {
+          if (!isMounted) return;
+          setCustomers(loadedCustomers);
+        });
 
         unsubOnlineOrders = subscribeOwnerOnlineOrders(
           ownerUser.uid,

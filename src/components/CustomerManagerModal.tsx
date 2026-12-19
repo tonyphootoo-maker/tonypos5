@@ -1,6 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { CustomerDoc, Language } from '../types';
-import { saveDocumentAuto, deleteDocument, formatFirestoreUserMessage } from '../data/db';
+import {
+  deleteLocalCustomer,
+  formatLocalCustomerError,
+  saveLocalCustomer,
+} from '../data/localCustomersStore';
 import { extractHouseNumber, searchCustomers } from '../engine/customers';
 import {
   combineCustomerAddress,
@@ -123,7 +127,6 @@ export const CustomerManagerModal: React.FC<Props> = ({
     setIsSaving(true);
     try {
       const nowIso = new Date().toISOString();
-      const isNew = !editingCustomer;
       const docToSave: CustomerDoc = {
         id:
           editingCustomer?.id ||
@@ -140,7 +143,7 @@ export const CustomerManagerModal: React.FC<Props> = ({
         updatedAt: nowIso,
         version: editingCustomer?.version || 1,
       };
-      const saved = await saveDocumentAuto('customers', docToSave, isNew);
+      const saved = saveLocalCustomer(docToSave);
       setIsFormOpen(false);
       setEditingCustomer(null);
       if (onSelectCustomer) {
@@ -149,7 +152,7 @@ export const CustomerManagerModal: React.FC<Props> = ({
       }
     } catch (err) {
       console.error('Save customer error:', err);
-      setFormError(formatFirestoreUserMessage(err, lang));
+      setFormError(formatLocalCustomerError(err, lang));
     } finally {
       setIsSaving(false);
     }
@@ -184,11 +187,11 @@ export const CustomerManagerModal: React.FC<Props> = ({
   const handleDelete = async (id: string) => {
     setIsDeleting(true);
     try {
-      await deleteDocument('customers', id);
+      deleteLocalCustomer(id);
       setPendingDeleteId(null);
     } catch (err) {
       console.error('Delete customer error:', err);
-      setFormError(formatFirestoreUserMessage(err, lang));
+      setFormError(formatLocalCustomerError(err, lang));
     } finally {
       setIsDeleting(false);
     }

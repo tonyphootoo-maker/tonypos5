@@ -1,0 +1,124 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { BillDoc } from '../../types';
+import {
+  formatBillElapsedDuration,
+  formatBillStartDateTime,
+} from '../billActionMenu';
+import { buildKitchenTicketLines } from '../bluetoothPrinter';
+
+describe('billActionMenu helpers', () => {
+  it('formats bill start time in Thai BE and English CE formats', () => {
+    const dt = new Date(2026, 11, 19, 12, 55, 0);
+    expect(formatBillStartDateTime(dt, 'th')).toBe('19-12-2569 12:55');
+    expect(formatBillStartDateTime(dt, 'en')).toBe('19-12-2026 12:55');
+  });
+
+  it('formats elapsed duration for minutes and hours', () => {
+    const start = new Date(2026, 11, 19, 12, 0, 0).toISOString();
+    const nineMinLater = new Date(2026, 11, 19, 12, 9, 25).getTime();
+    const sixtyFiveMinLater = new Date(2026, 11, 19, 13, 5, 0).getTime();
+    const beforeStart = new Date(2026, 11, 19, 11, 50, 0).getTime();
+
+    expect(formatBillElapsedDuration(start, nineMinLater, 'th')).toBe('09 นาที');
+    expect(formatBillElapsedDuration(start, nineMinLater, 'en')).toBe('09 min');
+    expect(formatBillElapsedDuration(start, sixtyFiveMinLater, 'th')).toBe('1 ชม. 05 นาที');
+    expect(formatBillElapsedDuration(start, sixtyFiveMinLater, 'en')).toBe('1h 05m');
+    expect(formatBillElapsedDuration(start, beforeStart, 'th')).toBe('00 นาที');
+  });
+});
+
+describe('buildKitchenTicketLines', () => {
+  const sampleBill: BillDoc = {
+    id: 'bill_1',
+    billNumber: 'INV-001',
+    status: 'saved',
+    workDate: '2026-12-19',
+    tableId: 'tbl_1',
+    tableName: 'D2',
+    channelId: 'dine_in',
+    channelName: 'ทานที่ร้าน',
+    orderType: 'dine_in',
+    items: [
+      {
+        dishId: 'dish_1',
+        dishName: 'ผัดไทย',
+        variantId: 'var_1',
+        variantName: 'กุ้งสด',
+        unitPrice: 139,
+        dishCostSnapshot: 45,
+        optionsCostSnapshot: 0,
+        totalUnitCostSnapshot: 45,
+        quantity: 2,
+        options: [
+          {
+            groupId: 'g1',
+            groupName: 'ท็อปปิ้ง',
+            choiceId: 'c1',
+            choiceName: 'ไม่ถั่วงอก',
+            price: 0,
+            cost: 0,
+          },
+        ],
+        notes: 'ไม่เผ็ด',
+        hasRecipe: true,
+      },
+    ],
+    subtotal: 278,
+    discountAmount: 0,
+    serviceChargeRate: 0,
+    serviceChargeAmount: 0,
+    vatRate: 0,
+    vatAmount: 0,
+    grandTotal: 278,
+    netSales: 278,
+    totalFoodCost: 90,
+    packagingCost: 0,
+    platformFee: 0,
+    payments: [],
+    notes: 'เสิร์ฟพร้อมน้ำแข็ง',
+    createdAt: '2026-12-19T12:55:00.000Z',
+    updatedAt: '2026-12-19T12:55:00.000Z',
+    version: 1,
+  };
+
+  it('prints kitchen items, options, item notes, bill note, and total qty without prices', () => {
+    const lines = buildKitchenTicketLines(sampleBill, 'th');
+    const serialized = lines
+      .map((line) => {
+        if (
+          line.type === 'title' ||
+          line.type === 'center' ||
+          line.type === 'text' ||
+          line.type === 'subitem'
+        ) {
+          return line.text;
+        }
+        if (line.type === 'kv') return `${line.left} ${line.right}`;
+        return '';
+      })
+      .join('\n');
+
+    expect(serialized).toContain('2x ผัดไทย (กุ้งสด)');
+    expect(serialized).toContain('+ ไม่ถั่วงอก');
+    expect(serialized).toContain('* ไม่เผ็ด');
+    expect(serialized).toContain('หมายเหตุบิล: เสิร์ฟพร้อมน้ำแข็ง');
+    expect(serialized).toContain('รวมจำนวน 2');
+    expect(serialized).not.toContain('139');
+    expect(serialized).not.toContain('278');
+  });
+});
+
+describe('TablesPosPage integration checks', () => {
+  it('renders BillActionsMenu and defaults non-Delivery zones to dine_in', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/pages/TablesPosPage.tsx'),
+      'utf8'
+    );
+    expect(source).toContain('<BillActionsMenu');
+    expect(source).toContain(
+      "zoneChannels.find((c) => c.type === 'dine_in' || c.id === 'dine_in') || zoneChannels[0]"
+    );
+  });
+});

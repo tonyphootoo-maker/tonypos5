@@ -25,7 +25,12 @@ import {
   X,
 } from 'lucide-react';
 import { CustomerDoc, Language, SettingsDoc } from '../types';
-import { deleteDocument, formatFirestoreUserMessage, saveDocumentAuto } from '../data/db';
+import {
+  deleteLocalCustomer,
+  formatLocalCustomerError,
+  saveLocalCustomer,
+  saveLocalCustomersBatch,
+} from '../data/localCustomersStore';
 import { searchCustomers } from '../engine/customers';
 import {
   buildDeliveryCustomersCsvBackup,
@@ -197,7 +202,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
         printCount: (Number(cust.printCount) || 0) + 1,
         lastPrintedAt: new Date().toISOString(),
       };
-      await saveDocumentAuto('customers', updated, false);
+      saveLocalCustomer(updated);
     } catch {
       // Best-effort stat update; never block receipt printing
     }
@@ -407,7 +412,6 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     setIsSavingCustomer(true);
     try {
       const nowIso = new Date().toISOString();
-      const isNew = !editingCustomer;
       const addressCombined = combineCustomerAddress(house, village) || house || village;
       const docToSave: CustomerDoc = {
         id: editingCustomer?.id || `cust_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -423,17 +427,17 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
         updatedAt: nowIso,
         version: editingCustomer?.version || 1,
       };
-      const saved = await saveDocumentAuto('customers', docToSave, isNew);
+      const saved = saveLocalCustomer(docToSave);
       setIsFormOpen(false);
       setEditingCustomer(null);
       setSelectedCustomerId(saved.id);
       if (house) setSearchQuery(house);
-      showToast('ok', isTh ? 'บันทึกข้อมูลลูกค้าแล้ว' : 'Customer saved.');
+      showToast('ok', isTh ? 'บันทึกข้อมูลลูกค้าในเครื่องแล้ว' : 'Customer saved on this device.');
       if (andPrint) {
         await handlePrintCustomerAddress(saved);
       }
     } catch (err) {
-      const msg = formatFirestoreUserMessage(err, lang);
+      const msg = formatLocalCustomerError(err, lang);
       setFormError(msg);
       showToast('err', msg);
       window.setTimeout(() => {
@@ -476,11 +480,11 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     const target = deleteTargetCustomer;
     setDeleteTargetCustomer(null);
     try {
-      await deleteDocument('customers', target.id);
+      deleteLocalCustomer(target.id);
       if (selectedCustomerId === target.id) setSelectedCustomerId(null);
       showToast('ok', isTh ? 'ลบข้อมูลลูกค้าแล้ว' : 'Customer deleted.');
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : String(err));
+      showToast('err', formatLocalCustomerError(err, lang));
     }
   };
 
@@ -488,12 +492,10 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     setIsImportingSample(true);
     try {
       const samples = buildSampleDeliveryCustomers();
-      for (const s of samples) {
-        await saveDocumentAuto('customers', s, true);
-      }
+      saveLocalCustomersBatch(samples);
       showToast('ok', isTh ? 'เพิ่มลูกค้าตัวอย่าง 5 รายเรียบร้อย' : 'Loaded 5 sample delivery customers.');
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : String(err));
+      showToast('err', formatLocalCustomerError(err, lang));
     } finally {
       setIsImportingSample(false);
     }
@@ -553,18 +555,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     if (!importCandidate) return;
     setIsApplyingImport(true);
     try {
-      const existingById = new Map(customers.map((c) => [c.id, c]));
-      for (const item of importCandidate.customers) {
-        const prev = existingById.get(item.id);
-        const docToSave: CustomerDoc = prev
-          ? {
-              ...prev,
-              ...item,
-              version: prev.version || 1,
-            }
-          : item;
-        await saveDocumentAuto('customers', docToSave, !prev);
-      }
+      saveLocalCustomersBatch(importCandidate.customers);
       showToast(
         'ok',
         isTh
@@ -573,7 +564,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
       );
       setImportCandidate(null);
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : String(err));
+      showToast('err', formatLocalCustomerError(err, lang));
     } finally {
       setIsApplyingImport(false);
     }

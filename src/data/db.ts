@@ -73,6 +73,10 @@ import {
   subscribeSharedLive,
   upsertCachedCollectionDoc,
 } from './firestoreReadCache';
+import {
+  loadLocalCustomers,
+  saveLocalCustomersBatch,
+} from './localCustomersStore';
 
 // Guard against harmless IndexedDB multi-tab lease contention & clock-skew diagnostics
 // from @firebase/firestore without suppressing any real Firestore, Auth, or app errors.
@@ -1712,6 +1716,205 @@ export async function voidBillAtomic(
 }
 
 // ==========================================
+// Atomic Move Bill to Another Table / Chair
+// ==========================================
+export async function moveBillToTableAtomic(
+  billId: string,
+  targetTableId: string
+): Promise<{ tableId: string; tableName: string }> {
+  const uid = getCurrentUid();
+  const billRef = doc(db, `users/${uid}/bills/${billId}`);
+  const targetTableRef = doc(db, `users/${uid}/tables/${targetTableId}`);
+
+  try {
+    return await runTransaction(db, async (txn) => {
+      // Phase 1: ALL reads first
+      const billSnap = await txn.get(billRef);
+      if (!billSnap.exists()) {
+        throw new Error('Bill not found');
+      }
+      const bill = billSnap.data() as BillDoc;
+      if (bill.status !== 'saved') {
+        throw new Error('Only saved unpaid bills can be moved');
+      }
+      if (bill.tableId === targetTableId) {
+        return { tableId: targetTableId, tableName: bill.tableName || '' };
+      }
+
+      const targetTableSnap = await txn.get(targetTableRef);
+      if (!targetTableSnap.exists()) {
+        throw new Error('Destination table not found');
+      }
+      const targetTable = targetTableSnap.data() as TableDoc;
+      if (targetTable.currentBillId && targetTable.currentBillId !== billId) {
+        throw new Error('TABLE_OCCUPIED');
+      }
+
+      const oldTableRef = bill.tableId ? doc(db, `users/${uid}/tables/${bill.tableId}`) : null;
+      const oldTableSnap = oldTableRef ? await txn.get(oldTableRef) : null;
+
+      // Phase 2: ALL writes
+      const nowIso = new Date().toISOString();
+      if (oldTableRef && oldTableSnap?.exists() && oldTableSnap.data().currentBillId === billId) {
+        txn.update(
+          oldTableRef,
+          stripUndefined({
+            currentBillId: null,
+            updatedAt: nowIso,
+            version: (oldTableSnap.data().version || 0) + 1,
+          })
+        );
+      }
+
+      txn.update(
+        targetTableRef,
+        stripUndefined({
+          currentBillId: billId,
+          updatedAt: nowIso,
+          version: (targetTable.version || 0) + 1,
+        })
+      );
+
+      txn.update(
+        billRef,
+        stripUndefined({
+          tableId: targetTableId,
+          tableName: targetTable.name,
+          updatedAt: nowIso,
+          version: (bill.version || 0) + 1,
+        })
+      );
+
+      return { tableId: targetTableId, tableName: targetTable.name };
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'TABLE_OCCUPIED') {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, billRef.path);
+  }
+}
+
+// ==========================================
+// Atomic Merge Bills (folds source bill into target bill and releases source table)
+// ==========================================
+export async function mergeBillsAtomic(
+  targetBillId: string,
+  sourceBillId: string,
+  mergedTotals: Pick<
+    BillDoc,
+    | 'items'
+    | 'subtotal'
+    | 'discountAmount'
+    | 'serviceChargeAmount'
+    | 'vatAmount'
+    | 'grandTotal'
+    | 'netSales'
+    | 'totalFoodCost'
+    | 'packagingCost'
+    | 'platformFee'
+    | 'notes'
+  >
+): Promise<void> {
+  const uid = getCurrentUid();
+  const targetRef = doc(db, `users/${uid}/bills/${targetBillId}`);
+  const sourceRef = doc(db, `users/${uid}/bills/${sourceBillId}`);
+
+  try {
+    await runTransaction(db, async (txn) => {
+      // Phase 1: ALL reads first
+      const targetSnap = await txn.get(targetRef);
+      const sourceSnap = await txn.get(sourceRef);
+      if (!targetSnap.exists() || !sourceSnap.exists()) {
+        throw new Error('Bill not found');
+      }
+      const targetBill = targetSnap.data() as BillDoc;
+      const sourceBill = sourceSnap.data() as BillDoc;
+      if (targetBill.status !== 'saved' || sourceBill.status !== 'saved') {
+        throw new Error('Only saved unpaid bills can be merged');
+      }
+
+      const sourceTableRef =
+        sourceBill.tableId && sourceBill.tableId !== targetBill.tableId
+          ? doc(db, `users/${uid}/tables/${sourceBill.tableId}`)
+          : null;
+      const sourceTableSnap = sourceTableRef ? await txn.get(sourceTableRef) : null;
+
+      // Phase 2: ALL writes
+      const nowIso = new Date().toISOString();
+      txn.update(
+        targetRef,
+        stripUndefined({
+          items: mergedTotals.items,
+          subtotal: mergedTotals.subtotal,
+          discountAmount: mergedTotals.discountAmount,
+          serviceChargeAmount: mergedTotals.serviceChargeAmount,
+          vatAmount: mergedTotals.vatAmount,
+          grandTotal: mergedTotals.grandTotal,
+          netSales: mergedTotals.netSales,
+          totalFoodCost: mergedTotals.totalFoodCost,
+          packagingCost: mergedTotals.packagingCost,
+          platformFee: mergedTotals.platformFee,
+          notes: mergedTotals.notes,
+          updatedAt: nowIso,
+          version: (targetBill.version || 0) + 1,
+        })
+      );
+
+      txn.update(
+        sourceRef,
+        stripUndefined({
+          status: 'voided',
+          voidReason: `Merged into ${targetBill.billNumber || targetBillId}`,
+          voidedAt: nowIso,
+          updatedAt: nowIso,
+          version: (sourceBill.version || 0) + 1,
+        })
+      );
+
+      if (
+        sourceTableRef &&
+        sourceTableSnap?.exists() &&
+        sourceTableSnap.data().currentBillId === sourceBillId
+      ) {
+        txn.update(
+          sourceTableRef,
+          stripUndefined({
+            currentBillId: null,
+            updatedAt: nowIso,
+            version: (sourceTableSnap.data().version || 0) + 1,
+          })
+        );
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, targetRef.path);
+  }
+}
+
+export async function updateBillNotes(billId: string, notes: string): Promise<void> {
+  const uid = getCurrentUid();
+  const billRef = doc(db, `users/${uid}/bills/${billId}`);
+  try {
+    await runTransaction(db, async (txn) => {
+      const snap = await txn.get(billRef);
+      if (!snap.exists()) return;
+      const current = snap.data() as BillDoc;
+      txn.update(
+        billRef,
+        stripUndefined({
+          notes: notes.trim() || undefined,
+          updatedAt: new Date().toISOString(),
+          version: (current.version || 0) + 1,
+        })
+      );
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, billRef.path);
+  }
+}
+
+// ==========================================
 // Cheap Read Paged Queries for Bills & History
 // ==========================================
 export async function fetchBillsWithFilter(options: {
@@ -1993,7 +2196,6 @@ export async function exportFullDatabase(): Promise<Record<string, unknown>> {
     'employees',
     'shifts',
     'members',
-    'customers',
     'images',
     'dailySummaries',
     'counters',
@@ -2008,6 +2210,7 @@ export async function exportFullDatabase(): Promise<Record<string, unknown>> {
     const docs = await fetchCollection<unknown>(colName);
     backupData[colName] = docs;
   }
+  backupData.customers = loadLocalCustomers();
 
   return backupData;
 }
@@ -2030,11 +2233,14 @@ export async function importFullDatabase(backupData: Record<string, unknown>): P
     'employees',
     'shifts',
     'members',
-    'customers',
     'images',
     'dailySummaries',
     'counters',
   ];
+
+  if (Array.isArray(backupData.customers)) {
+    saveLocalCustomersBatch(backupData.customers as any[]);
+  }
 
   for (const colName of collectionsToImport) {
     const list = backupData[colName];

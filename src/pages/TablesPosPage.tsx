@@ -53,7 +53,13 @@ import {
   getImageDoc,
   getCurrentUid,
   updateSettings,
+  voidBillAtomic,
+  moveBillToTableAtomic,
+  mergeBillsAtomic,
+  updateBillNotes,
+  formatFirestoreUserMessage,
 } from '../data/db';
+import { subscribeLocalCustomers } from '../data/localCustomersStore';
 import {
   publishMenuToPublicStore,
   syncCompletedOnlineOrdersToPnl,
@@ -118,6 +124,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { SaveOrderModal } from '../components/SaveOrderModal';
 import { PaymentModal } from '../components/PaymentModal';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { BillActionsMenu } from '../components/BillActionsMenu';
 import { CustomerManagerModal } from '../components/CustomerManagerModal';
 import { DeliveryAddressModal } from '../components/DeliveryAddressModal';
 import { DeliveryAddressPrinterView } from '../components/DeliveryAddressPrinterView';
@@ -182,6 +189,7 @@ import {
 import { CENTRAL_RECIPE_BUTTON_LABELS } from '../costing/utils/centralRecipeNav';
 import {
   hasPairedBluetoothPrinter,
+  printKitchenTicketBluetooth,
   printOnlineOrderBluetooth,
   printPosBillBluetooth,
   useBluetoothPrinter,
@@ -685,7 +693,7 @@ export const TablesPosPage: React.FC<Props> = ({
         const resolved = resolvePosOrderChannels(ch);
         setSelectedChannelId((prev) => normalizePosChannelId(prev, resolved));
       }),
-      subscribeCollection<CustomerDoc>('customers', (custs) => {
+      subscribeLocalCustomers((custs) => {
         setCustomers(custs);
       }),
       subscribeCollection<DishDoc>('dishes', (d) => {
@@ -848,11 +856,11 @@ export const TablesPosPage: React.FC<Props> = ({
       }
     }
 
-    // Fresh bill for this table (Delivery zone defaults to Delivery channel)
+    // Fresh bill for this table (Delivery zone defaults to Delivery; all other zones default to Dine-In)
     const workDate = getBusinessWorkDate(new Date(), settings.dailyClosingTime);
     const activeCh = inDeliveryZone
       ? zoneChannels[0]
-      : zoneChannels.find((c) => c.id === selectedChannelId) || zoneChannels[0];
+      : zoneChannels.find((c) => c.type === 'dine_in' || c.id === 'dine_in') || zoneChannels[0];
     if (activeCh?.id) {
       setSelectedChannelId(activeCh.id);
     }
@@ -1100,6 +1108,7 @@ export const TablesPosPage: React.FC<Props> = ({
       totalFoodCost: financials.totalFoodCost,
       packagingCost: financials.packagingCost,
       platformFee: financials.platformFee,
+      ...(activeBill?.notes?.trim() ? { notes: activeBill.notes.trim() } : {}),
       payments: [],
       ...(hasCustomerSnapshot && attachedCustomer
         ? {
@@ -1256,6 +1265,276 @@ export const TablesPosPage: React.FC<Props> = ({
     setReceiptBillToView(currentSnapshot);
     setIsCheckReceipt(true);
     setIsReceiptModalOpen(true);
+  };
+
+  const showTransientSavedNotice = (message: string) => {
+    if (savedNoticeTimerRef.current) clearTimeout(savedNoticeTimerRef.current);
+    setOrderSavedNotice(message);
+    savedNoticeTimerRef.current = setTimeout(() => setOrderSavedNotice(null), 3000);
+  };
+
+  const buildCurrentBillSnapshot = (): BillDoc | null => {
+    if (!activeBill) return null;
+    return {
+      ...activeBill,
+      channelId: currentChannel?.id || selectedChannelId,
+      channelName: currentChannel?.name || activeBill.channelName,
+      orderType: currentChannel?.type || activeBill.orderType,
+      ...(attachedCustomer &&
+      (attachedCustomer.customerName ||
+        attachedCustomer.customerPhone ||
+        attachedCustomer.deliveryAddress)
+        ? {
+            customerId: attachedCustomer.customerId || null,
+            customerName: attachedCustomer.customerName,
+            customerPhone: attachedCustomer.customerPhone,
+            deliveryAddress: attachedCustomer.deliveryAddress,
+          }
+        : {}),
+      items: cartItems,
+      subtotal: financials.subtotal,
+      discountAmount: financials.discountAmount,
+      serviceChargeAmount: financials.serviceChargeAmount,
+      vatAmount: financials.vatAmount,
+      grandTotal: financials.grandTotal,
+      netSales: financials.netSales,
+      totalFoodCost: financials.totalFoodCost,
+      packagingCost: financials.packagingCost,
+      platformFee: financials.platformFee,
+    };
+  };
+
+  const handleSendToKitchen = async () => {
+    const snapshot = buildCurrentBillSnapshot();
+    if (!snapshot || snapshot.items.length === 0) return;
+    setReceiptPrintError(null);
+    if (!hasPairedBluetoothPrinter()) {
+      setReceiptPrintError(
+        lang === 'th'
+          ? 'ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ครัว (ตั้งค่าได้ที่เมนูตั้งค่า)'
+          : 'No thermal printer paired (connect in Settings)'
+      );
+      return;
+    }
+    setIsPrintingReceipt(true);
+    try {
+      await printKitchenTicketBluetooth(
+        snapshot,
+        settings,
+        lang,
+        btPrinter.config.paperWidth
+      );
+      showTransientSavedNotice(
+        lang === 'th' ? 'ส่งรายการเข้าครัวเรียบร้อยแล้ว' : 'Sent order to kitchen'
+      );
+    } catch (err) {
+      setReceiptPrintError(formatFirestoreUserMessage(err, lang));
+    } finally {
+      setIsPrintingReceipt(false);
+    }
+  };
+
+  const handleMoveActiveBillToTable = async (targetTableId: string) => {
+    if (!activeBill) return;
+    const targetTable = tables.find((tbl) => tbl.id === targetTableId);
+    if (!targetTable) return;
+
+    if (activeBill.billNumber) {
+      try {
+        const moved = await moveBillToTableAtomic(activeBill.id, targetTableId);
+        setActiveBill((prev) =>
+          prev
+            ? {
+                ...prev,
+                tableId: moved.tableId,
+                tableName: moved.tableName || targetTable.name,
+              }
+            : prev
+        );
+        showTransientSavedNotice(
+          lang === 'th'
+            ? `ย้ายบิลไปที่ ${moved.tableName || targetTable.name} เรียบร้อยแล้ว`
+            : `Moved bill to ${moved.tableName || targetTable.name}`
+        );
+      } catch (err) {
+        if (err instanceof Error && err.message === 'TABLE_OCCUPIED') {
+          throw new Error(
+            lang === 'th'
+              ? 'โต๊ะปลายทางไม่ว่างแล้ว กรุณาเลือกโต๊ะอื่น'
+              : 'Destination table is occupied. Please choose another table.'
+          );
+        }
+        throw new Error(formatFirestoreUserMessage(err, lang));
+      }
+      return;
+    }
+
+    setActiveBill((prev) =>
+      prev ? { ...prev, tableId: targetTable.id, tableName: targetTable.name } : prev
+    );
+    showTransientSavedNotice(
+      lang === 'th'
+        ? `เปลี่ยนโต๊ะเป็น ${targetTable.name} แล้ว`
+        : `Changed table to ${targetTable.name}`
+    );
+  };
+
+  const handleMergeActiveBillWith = async (sourceBillId: string) => {
+    if (!activeBill?.billNumber) {
+      throw new Error(
+        lang === 'th' ? 'กรุณาบันทึกบิลปัจจุบันก่อนรวมบิล' : 'Please save the current bill before merging'
+      );
+    }
+    const sourceBill = openBills.find((b) => b.id === sourceBillId && b.status === 'saved');
+    if (!sourceBill) {
+      throw new Error(lang === 'th' ? 'ไม่พบบิลที่ต้องการรวม' : 'Source bill not found');
+    }
+
+    const mergedItems: OrderItem[] = [...cartItems, ...(sourceBill.items || [])];
+    const mergedDiscount = roundTo2((orderDiscount || 0) + (sourceBill.discountAmount || 0));
+    const mergedNotes = [activeBill.notes?.trim(), sourceBill.notes?.trim()]
+      .filter(Boolean)
+      .join(' / ');
+
+    const mergedCalc = calculateBillFinancials(
+      mergedItems,
+      mergedDiscount,
+      settings.serviceChargePercent,
+      settings.vatPercent,
+      currentChannel,
+      {
+        pricesIncludeVat: settings.pricesIncludeVat,
+        serviceChargeIncludedInPrice: settings.serviceChargeIncludedInPrice,
+        serviceChargeTreatment: settings.serviceChargeTreatment,
+        commissionBase: settings.commissionBase,
+        commissionVatAsCost: settings.commissionVatAsCost,
+      }
+    );
+
+    try {
+      await mergeBillsAtomic(activeBill.id, sourceBillId, {
+        items: mergedItems,
+        subtotal: mergedCalc.subtotal,
+        discountAmount: mergedCalc.discountAmount,
+        serviceChargeAmount: mergedCalc.serviceChargeAmount,
+        vatAmount: mergedCalc.vatAmount,
+        grandTotal: mergedCalc.grandTotal,
+        netSales: mergedCalc.netSales,
+        totalFoodCost: mergedCalc.totalFoodCost,
+        packagingCost: mergedCalc.packagingCost,
+        platformFee: mergedCalc.platformFee,
+        notes: mergedNotes || undefined,
+      });
+
+      setCartItems(mergedItems);
+      setOrderDiscount(mergedCalc.discountAmount);
+      setActiveBill((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: mergedItems,
+              subtotal: mergedCalc.subtotal,
+              discountAmount: mergedCalc.discountAmount,
+              serviceChargeAmount: mergedCalc.serviceChargeAmount,
+              vatAmount: mergedCalc.vatAmount,
+              grandTotal: mergedCalc.grandTotal,
+              netSales: mergedCalc.netSales,
+              totalFoodCost: mergedCalc.totalFoodCost,
+              packagingCost: mergedCalc.packagingCost,
+              platformFee: mergedCalc.platformFee,
+              notes: mergedNotes || undefined,
+            }
+          : prev
+      );
+      showTransientSavedNotice(
+        lang === 'th'
+          ? `รวมบิล ${sourceBill.tableName || sourceBill.billNumber} เรียบร้อยแล้ว`
+          : `Merged bill ${sourceBill.tableName || sourceBill.billNumber}`
+      );
+    } catch (err) {
+      throw new Error(formatFirestoreUserMessage(err, lang));
+    }
+  };
+
+  const handleAddNewBill = () => {
+    setReceiptPrintError(null);
+    if (!activeBill?.billNumber && cartItems.length > 0) {
+      setReceiptPrintError(
+        lang === 'th'
+          ? 'กรุณากดบันทึกบิลปัจจุบันก่อนเพิ่มบิลใหม่'
+          : 'Please save the current bill before adding a new bill'
+      );
+      return;
+    }
+    const workDate = getBusinessWorkDate(new Date(), settings.dailyClosingTime);
+    const nowIso = new Date().toISOString();
+    const activeCh = currentChannel || availableOrderChannels[0];
+    const freshBill: BillDoc = {
+      id: `bill_${Date.now()}`,
+      billNumber: '',
+      status: 'saved',
+      workDate,
+      tableId: activeBill?.tableId ?? null,
+      tableName: activeBill?.tableName,
+      channelId: activeCh?.id || 'dine_in',
+      channelName: activeCh?.name || 'Dine-In',
+      orderType: activeCh?.type || 'dine_in',
+      items: [],
+      subtotal: 0,
+      discountAmount: 0,
+      serviceChargeRate: settings.serviceChargePercent,
+      serviceChargeAmount: 0,
+      vatRate: settings.vatPercent,
+      vatAmount: 0,
+      grandTotal: 0,
+      netSales: 0,
+      totalFoodCost: 0,
+      packagingCost: 0,
+      platformFee: 0,
+      payments: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+    };
+    setActiveBill(freshBill);
+    setCartItems([]);
+    setOrderDiscount(0);
+    applyCustomerFromBill(null);
+    showTransientSavedNotice(lang === 'th' ? 'เปิดบิลใหม่เรียบร้อยแล้ว' : 'Started a new bill');
+  };
+
+  const handleSaveActiveBillNote = async (note: string) => {
+    const trimmed = note.trim();
+    if (activeBill?.billNumber) {
+      try {
+        await updateBillNotes(activeBill.id, trimmed);
+      } catch (err) {
+        throw new Error(formatFirestoreUserMessage(err, lang));
+      }
+    }
+    setActiveBill((prev) =>
+      prev ? { ...prev, notes: trimmed || undefined } : prev
+    );
+    showTransientSavedNotice(lang === 'th' ? 'บันทึกโน้ตบิลแล้ว' : 'Bill note saved');
+  };
+
+  const handleDeleteActiveBill = async (reason: string) => {
+    if (activeBill?.billNumber) {
+      try {
+        await voidBillAtomic(activeBill.id, reason);
+      } catch (err) {
+        throw new Error(formatFirestoreUserMessage(err, lang));
+      }
+    }
+    setActiveBill(null);
+    setCartItems([]);
+    setOrderDiscount(0);
+    setTargetTableIdForSave(null);
+    applyCustomerFromBill(null);
+    setSelectedChannelId('dine_in');
+    setSelectedCategoryId(null);
+    setTopViewMode('bills');
+    showTransientSavedNotice(lang === 'th' ? 'ลบบิลเรียบร้อยแล้ว' : 'Bill deleted');
   };
 
   // Drag-and-drop reorder bottom food category cards & sync to Cloud Firestore
@@ -3943,6 +4222,12 @@ export const TablesPosPage: React.FC<Props> = ({
                 ))}
               </select>
             </div>
+            {activeBill?.notes?.trim() && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold flex items-start gap-1.5">
+                <Edit2 className="w-3 h-3 text-amber-600 shrink-0 mt-0.5" />
+                <span className="break-words min-w-0">{activeBill.notes}</span>
+              </div>
+            )}
           </div>
 
           {/* Delivery Customer Lookup & Address Label Section */}
@@ -4329,23 +4614,26 @@ export const TablesPosPage: React.FC<Props> = ({
                   <span className="truncate">{receiptPrintError}</span>
                 </div>
               )}
-              <div className="flex gap-1.5">
-                {/* Print Receipt directly for unpaid saved bill */}
-                <button
-                  type="button"
-                  disabled={!activeBill?.billNumber || cartItems.length === 0 || isPrintingReceipt}
-                  onClick={() => void handlePrintCheckReceipt()}
-                  className="flex-1 py-2 px-2 bg-neutral-200 hover:bg-neutral-300 text-neutral-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
-                  title={t.pos.printCheckReceipt}
-                >
-                  {isPrintingReceipt ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Printer className="w-3.5 h-3.5" />
-                  )}
-                  <span className="truncate">{t.pos.printCheckReceipt}</span>
-                </button>
+              {/* "..." Bill Actions Menu directly above the Print button */}
+              <div className="flex items-center justify-end">
+                <BillActionsMenu
+                  activeBill={activeBill}
+                  hasItems={cartItems.length > 0}
+                  tables={tables}
+                  zones={zones}
+                  openBills={openBills}
+                  lang={lang}
+                  isBusy={isSavingOrder || isPrintingReceipt}
+                  onSendToKitchen={handleSendToKitchen}
+                  onMoveToTable={handleMoveActiveBillToTable}
+                  onMergeWithBill={handleMergeActiveBillWith}
+                  onAddNewBill={handleAddNewBill}
+                  onSaveBillNote={handleSaveActiveBillNote}
+                  onDeleteBill={handleDeleteActiveBill}
+                />
+              </div>
 
+              <div className="flex gap-1.5">
                 {/* Confirm / Save Order to Table */}
                 <button
                   type="button"
@@ -4361,6 +4649,22 @@ export const TablesPosPage: React.FC<Props> = ({
                         : 'Saving...'
                       : t.pos.confirmOrder}
                   </span>
+                </button>
+
+                {/* Print Receipt directly for unpaid saved bill */}
+                <button
+                  type="button"
+                  disabled={!activeBill?.billNumber || cartItems.length === 0 || isPrintingReceipt}
+                  onClick={() => void handlePrintCheckReceipt()}
+                  className="flex-1 py-2 px-2 bg-neutral-200 hover:bg-neutral-300 text-neutral-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                  title={t.pos.printCheckReceipt}
+                >
+                  {isPrintingReceipt ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Printer className="w-3.5 h-3.5" />
+                  )}
+                  <span className="truncate">{t.pos.printCheckReceipt}</span>
                 </button>
               </div>
 

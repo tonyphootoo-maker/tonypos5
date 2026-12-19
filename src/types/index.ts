@@ -271,6 +271,9 @@ export interface BillDoc extends BaseDoc {
   customerName?: string;
   customerPhone?: string;
   deliveryAddress?: string;
+
+  // Whole-bill kitchen / staff note
+  notes?: string;
 }
 
 export interface ExpenseDoc extends BaseDoc {

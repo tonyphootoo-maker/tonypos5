@@ -566,7 +566,8 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
       path.resolve(__dirname, '../../components/CustomerManagerModal.tsx'),
       'utf-8'
     );
-    expect(customerModalSource).toContain("saveDocumentAuto('customers'");
+    expect(customerModalSource).toContain('saveLocalCustomer(');
+    expect(customerModalSource).not.toContain("saveDocumentAuto('customers'");
     expect(customerModalSource).toContain('findDuplicateCustomersByHouseNumber');
     expect(customerModalSource).toContain('villageName');
     expect(settingsSource).toContain('<BluetoothPrinterModal');
