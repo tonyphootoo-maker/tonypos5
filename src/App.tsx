@@ -278,6 +278,8 @@ export default function App() {
   const [navResetNonce, setNavResetNonce] = useState<number>(0);
   const [openPosOnlineZoneNonce, setOpenPosOnlineZoneNonce] = useState<number>(0);
   const [isPosOnlineZoneVisible, setIsPosOnlineZoneVisible] = useState<boolean>(false);
+  const [openPosAddressPrintNonce, setOpenPosAddressPrintNonce] = useState<number>(0);
+  const [isPosAddressPrintVisible, setIsPosAddressPrintVisible] = useState<boolean>(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [isPosPublishingMenu, setIsPosPublishingMenu] = useState(false);
   const posHeaderActionsRef = useRef<{ publishMenu: () => void } | null>(null);
@@ -923,6 +925,11 @@ export default function App() {
         onToggleOnlineSound={handleToggleOnlineSound}
         onOpenOrderSoundPicker={() => setIsOrderSoundPickerOpen(true)}
         onOpenBluetoothPrinter={() => setIsBluetoothPrinterOpen(true)}
+        onOpenAddressPrint={() => {
+          setCurrentPage('pos');
+          setOpenPosAddressPrintNonce((n) => n + 1);
+        }}
+        isAddressPrintActive={currentPage === 'pos' && isPosAddressPrintVisible}
       />
 
       {/* Slim Quota Fallback / Pending Sync Banner (hidden when healthy & synced) */}
@@ -944,6 +951,8 @@ export default function App() {
             onlineOrders={onlineOrders}
             openOnlineZoneSignal={openPosOnlineZoneNonce}
             onOnlineZoneActiveChange={setIsPosOnlineZoneVisible}
+            openAddressPrintSignal={openPosAddressPrintNonce}
+            onAddressPrintActiveChange={setIsPosAddressPrintVisible}
             onSettingsUpdated={handleSettingsUpdated}
             onOpenFloorPlan={() => setCurrentPage('floor_plan')}
             onRegisterHeaderActions={(actions) => {

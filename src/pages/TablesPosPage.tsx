@@ -204,6 +204,8 @@ interface Props {
   onlineOrders?: OnlineOrderDoc[];
   openOnlineZoneSignal?: number;
   onOnlineZoneActiveChange?: (isActive: boolean) => void;
+  openAddressPrintSignal?: number;
+  onAddressPrintActiveChange?: (isActive: boolean) => void;
   onSettingsUpdated?: (newSettings: SettingsDoc, uploadedLogoDataUrl?: string | null) => void;
   onOpenFloorPlan?: () => void;
   onOpenOnlineOrdersPage?: () => void;
@@ -220,6 +222,8 @@ export const TablesPosPage: React.FC<Props> = ({
   onlineOrders = [],
   openOnlineZoneSignal = 0,
   onOnlineZoneActiveChange,
+  openAddressPrintSignal = 0,
+  onAddressPrintActiveChange,
   onSettingsUpdated,
   onOpenFloorPlan,
   onEditDish,
@@ -290,6 +294,18 @@ export const TablesPosPage: React.FC<Props> = ({
   useEffect(() => {
     onOnlineZoneActiveChange?.(selectedCategoryId === null && topViewMode === 'online');
   }, [selectedCategoryId, topViewMode, onOnlineZoneActiveChange]);
+
+  useEffect(() => {
+    if (openAddressPrintSignal > 0) {
+      clearFloorPickMode();
+      setSelectedCategoryId(null);
+      setTopViewMode('address_print');
+    }
+  }, [openAddressPrintSignal]);
+
+  useEffect(() => {
+    onAddressPrintActiveChange?.(selectedCategoryId === null && topViewMode === 'address_print');
+  }, [selectedCategoryId, topViewMode, onAddressPrintActiveChange]);
 
   // Storefront quick publish button state in POS top bar
   const [isPublishingStorefront, setIsPublishingStorefront] = useState(false);
@@ -3524,27 +3540,6 @@ export const TablesPosPage: React.FC<Props> = ({
                   {activeRiderZoneOrders.length}
                 </span>
               )}
-            </button>
-
-            {/* Customer Address & GrabFood Slip Printer Chip */}
-            <button
-              type="button"
-              onClick={() => {
-                clearFloorPickMode();
-                setTopViewMode('address_print');
-              }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] flex items-center gap-1.5 ${
-                topViewMode === 'address_print'
-                  ? 'bg-emerald-700 text-white border border-emerald-800 shadow-[0_3px_0_#064e3b,0_6px_14px_-4px_rgba(4,120,87,0.35)] ring-2 ring-emerald-300 ring-offset-1'
-                  : 'bg-white text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 border border-slate-200 shadow-[0_2px_0_#e2e8f0]'
-              }`}
-            >
-              <Printer
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  topViewMode === 'address_print' ? 'text-white' : 'text-emerald-600'
-                }`}
-              />
-              <span>{lang === 'th' ? 'ที่อยู่ / GF' : 'Address / GF'}</span>
             </button>
           </div>
         </div>

@@ -27,6 +27,7 @@ import {
   Bluetooth,
   BluetoothConnected,
   Usb,
+  Printer,
 } from 'lucide-react';
 import { useBluetoothPrinter } from '../utils/bluetoothPrinter';
 import { Language, ShiftDoc } from '../types';
@@ -114,6 +115,8 @@ interface Props {
   onToggleOnlineSound?: () => void;
   onOpenOrderSoundPicker?: () => void;
   onOpenBluetoothPrinter?: () => void;
+  onOpenAddressPrint?: () => void;
+  isAddressPrintActive?: boolean;
 }
 
 type NavMenuActionId = AppPage | 'customer_database';
@@ -149,6 +152,8 @@ export const Navigation: React.FC<Props> = ({
   onToggleOnlineSound,
   onOpenOrderSoundPicker,
   onOpenBluetoothPrinter,
+  onOpenAddressPrint,
+  isAddressPrintActive = false,
 }) => {
   const activeStoreLogoSrc = storeLogoDataUrl || DEFAULT_STORE_LOGO_SRC;
   const activeStoreLogoKey = storeLogoDataUrl ? 'custom' : 'default';
@@ -422,24 +427,161 @@ export const Navigation: React.FC<Props> = ({
 
         {/* Drawer Bottom Footer (Extends down to the very bottom) */}
         <div className="p-3.5 border-t border-neutral-200 bg-neutral-50/90 shrink-0 space-y-2.5">
-          {/* Quick Shift & Lang in Drawer */}
+          {/* Quick Utilities: Sound Alert, Printer, Wi-Fi */}
+          <div className="space-y-2">
+            {onToggleOnlineSound && (
+              <div className="flex items-stretch gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleOnlineSound}
+                  aria-label={
+                    !onlineSoundEnabled
+                      ? lang === 'th'
+                        ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
+                        : 'Order sound muted (tap to enable)'
+                      : !onlineAudioUnlocked
+                      ? lang === 'th'
+                        ? 'เปิดเสียง'
+                        : 'Enable Sound'
+                      : lang === 'th'
+                      ? 'ระบบเสียงแจ้งเตือน'
+                      : 'Sound Alert'
+                  }
+                  className={`flex-1 h-9 px-3 rounded-xl text-xs font-bold flex items-center gap-2 border transition-all cursor-pointer active:scale-[0.99] ${
+                    !onlineSoundEnabled
+                      ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                      : !onlineAudioUnlocked
+                      ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                      : hasPendingOnlineOrders
+                      ? 'bg-red-50 text-red-700 border-red-300 animate-pulse'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                  }`}
+                >
+                  {onlineSoundEnabled ? (
+                    <Volume2
+                      className={`w-4 h-4 shrink-0 ${
+                        !onlineAudioUnlocked
+                          ? 'text-amber-600'
+                          : hasPendingOnlineOrders
+                          ? 'text-red-600'
+                          : 'text-emerald-600'
+                      }`}
+                    />
+                  ) : (
+                    <VolumeX className="w-4 h-4 shrink-0 text-slate-400" />
+                  )}
+                  <span className="truncate">
+                    {!onlineSoundEnabled
+                      ? lang === 'th'
+                        ? 'ปิดเสียงแจ้งเตือน'
+                        : 'Sound Muted'
+                      : !onlineAudioUnlocked
+                      ? lang === 'th'
+                        ? 'แตะเพื่อเปิดเสียงแจ้งเตือน'
+                        : 'Tap to Enable Sound'
+                      : lang === 'th'
+                      ? 'ระบบเสียงแจ้งเตือน: เปิด'
+                      : 'Alert Sound: ON'}
+                  </span>
+                </button>
+                {onOpenOrderSoundPicker && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      onOpenOrderSoundPicker();
+                    }}
+                    aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                    title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                    className={`w-9 h-9 rounded-xl border text-xs font-bold flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0 ${
+                      !onlineSoundEnabled
+                        ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                        : !onlineAudioUnlocked
+                        ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                        : hasPendingOnlineOrders
+                        ? 'bg-red-50 text-red-700 border-red-300'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <Music2 className="w-4 h-4 shrink-0" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {onOpenBluetoothPrinter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  onOpenBluetoothPrinter();
+                }}
+                aria-label={
+                  isBtConnected
+                    ? lang === 'th'
+                      ? `เครื่องพิมพ์ ${isUsbActive ? 'USB' : 'Bluetooth'} เชื่อมต่อแล้ว (${printer.config.paperWidth})`
+                      : `${isUsbActive ? 'USB' : 'Bluetooth'} printer connected (${printer.config.paperWidth})`
+                    : lang === 'th'
+                    ? `ตั้งค่าเครื่องพิมพ์ USB / Bluetooth (${printer.config.paperWidth})`
+                    : `Connect USB / Bluetooth Printer (${printer.config.paperWidth})`
+                }
+                className={`w-full h-9 px-3 rounded-xl text-xs font-bold flex items-center justify-between gap-2 border transition-all cursor-pointer active:scale-[0.99] ${
+                  isBtConnected
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  {isUsbActive && isBtConnected ? (
+                    <Usb className="w-4 h-4 shrink-0 text-emerald-600" />
+                  ) : isBtConnected ? (
+                    <BluetoothConnected className="w-4 h-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Usb className="w-4 h-4 shrink-0 text-sky-600" />
+                  )}
+                  <span className="truncate">
+                    {isBtConnected
+                      ? lang === 'th'
+                        ? `เครื่องพิมพ์เชื่อมต่อแล้ว`
+                        : 'Printer Connected'
+                      : lang === 'th'
+                      ? 'การเชื่อมต่อเครื่องพิมพ์'
+                      : 'Printer Connection'}
+                  </span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] leading-none font-black tabular-nums shrink-0">
+                  {printer.config.paperWidth}
+                </span>
+              </button>
+            )}
+
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200/80">
+              <div className="flex items-center gap-2 min-w-0">
+                <OnlineStatusBadge lang={lang} compact />
+                <span className="text-xs font-bold text-slate-700 truncate">
+                  {lang === 'th' ? 'สถานะ Wi-Fi / อินเทอร์เน็ต' : 'Wi-Fi / Network Status'}
+                </span>
+              </div>
+              <LanguageToggle lang={lang} onToggleLang={onToggleLang} compact className="min-h-0 h-8 px-2 shrink-0" />
+            </div>
+          </div>
+
+          {/* Quick Shift in Drawer */}
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
                 setIsOpen(false);
                 onOpenShiftModal();
               }}
-              className={`flex-1 py-1.5 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer shadow-2xs active:scale-95 ${
+              className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer shadow-2xs active:scale-95 ${
                 activeShift
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
                   : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
               }`}
             >
-              <Clock className="w-3.5 h-3.5" />
+              <Clock className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{activeShift ? t.nav.shiftActive : t.nav.openShift}</span>
             </button>
-
-            <LanguageToggle lang={lang} onToggleLang={onToggleLang} />
           </div>
 
           {/* User Email & Sign Out */}
@@ -503,8 +645,29 @@ export const Navigation: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Right: Compact Utility & Action Buttons */}
+        {/* Right: Address/GF, Publish Menu, PWA & Language */}
         <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto scrollbar-none py-0.5">
+          {onOpenAddressPrint && (
+            <button
+              type="button"
+              onClick={onOpenAddressPrint}
+              title={lang === 'th' ? 'ที่อยู่ / GF' : 'Address / GF'}
+              aria-label={lang === 'th' ? 'ที่อยู่ / GF' : 'Address / GF'}
+              className={`h-9 px-2.5 sm:px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 border transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] shrink-0 ${
+                isAddressPrintActive
+                  ? 'bg-emerald-700 text-white border-emerald-800 shadow-[0_2px_0_#064e3b] ring-2 ring-emerald-300'
+                  : 'bg-white text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 border-slate-200 shadow-[0_2px_0_#e2e8f0]'
+              }`}
+            >
+              <Printer
+                className={`w-4 h-4 shrink-0 ${
+                  isAddressPrintActive ? 'text-white' : 'text-emerald-600'
+                }`}
+              />
+              <span>{lang === 'th' ? 'ที่อยู่ / GF' : 'Address / GF'}</span>
+            </button>
+          )}
+
           {currentPage === 'pos' && onPosPublishMenu && (
             <button
               type="button"
@@ -521,146 +684,6 @@ export const Navigation: React.FC<Props> = ({
               )}
             </button>
           )}
-
-          {/* Compact Shift Button */}
-          <button
-            type="button"
-            onClick={onOpenShiftModal}
-            title={activeShift ? t.nav.shiftActive : t.nav.openShift}
-            aria-label={activeShift ? t.nav.shiftActive : t.nav.openShift}
-            className={`w-9 h-9 rounded-xl text-xs font-bold flex items-center justify-center border transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
-              activeShift
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
-                : 'bg-amber-50 text-amber-900 border-amber-200 shadow-[0_2px_0_#fde68a] hover:bg-amber-100'
-            }`}
-          >
-            <Clock className="w-4 h-4 shrink-0" />
-          </button>
-
-          {/* Compact Online Order Sound Alert & Tone Selector */}
-          {onToggleOnlineSound && (
-            <div className="inline-flex items-stretch shrink-0">
-              <button
-                type="button"
-                onClick={onToggleOnlineSound}
-                aria-label={
-                  !onlineSoundEnabled
-                    ? lang === 'th'
-                      ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
-                      : 'Order sound muted (tap to enable)'
-                    : !onlineAudioUnlocked
-                    ? lang === 'th'
-                      ? 'เปิดเสียง'
-                      : 'Enable Sound'
-                    : lang === 'th'
-                    ? 'เสียง'
-                    : 'Sound'
-                }
-                title={
-                  !onlineSoundEnabled
-                    ? lang === 'th'
-                      ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
-                      : 'Order sound muted (tap to enable)'
-                    : !onlineAudioUnlocked
-                    ? lang === 'th'
-                      ? 'แตะเพื่อเปิดใช้งานและทดสอบเสียงแจ้งเตือนออเดอร์'
-                      : 'Tap to enable & test order alert sound'
-                    : lang === 'th'
-                    ? 'เสียงแจ้งเตือนออเดอร์เปิดอยู่ (กดเพื่อปิดเสียง)'
-                    : 'Order alert sound is ON (tap to mute)'
-                }
-                className={`w-9 h-9 text-xs font-bold flex items-center justify-center border transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
-                  onOpenOrderSoundPicker ? 'rounded-l-xl border-r-0' : 'rounded-xl'
-                } ${
-                  !onlineSoundEnabled
-                    ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                    : !onlineAudioUnlocked
-                    ? 'bg-amber-50 text-amber-800 border-amber-300 shadow-[0_2px_0_#fcd34d] hover:bg-amber-100'
-                    : hasPendingOnlineOrders
-                    ? 'bg-red-50 text-red-700 border-red-300 shadow-[0_2px_0_#fca5a5] animate-pulse'
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
-                }`}
-              >
-                {onlineSoundEnabled ? (
-                  <Volume2
-                    className={`w-4 h-4 shrink-0 ${
-                      !onlineAudioUnlocked
-                        ? 'text-amber-600'
-                        : hasPendingOnlineOrders
-                        ? 'text-red-600'
-                        : 'text-emerald-600'
-                    }`}
-                  />
-                ) : (
-                  <VolumeX className="w-4 h-4 shrink-0 text-slate-400" />
-                )}
-              </button>
-              {onOpenOrderSoundPicker && (
-                <button
-                  type="button"
-                  onClick={onOpenOrderSoundPicker}
-                  aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
-                  title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
-                  className={`w-8 h-9 rounded-r-xl border text-xs font-bold flex items-center justify-center transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
-                    !onlineSoundEnabled
-                      ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                      : !onlineAudioUnlocked
-                      ? 'bg-amber-50 text-amber-800 border-amber-300 shadow-[0_2px_0_#fcd34d] hover:bg-amber-100'
-                      : hasPendingOnlineOrders
-                      ? 'bg-red-50 text-red-700 border-red-300 shadow-[0_2px_0_#fca5a5]'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
-                  }`}
-                >
-                  <Music2 className="w-3.5 h-3.5 shrink-0" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Compact USB / Bluetooth Thermal Printer Button (58mm / 80mm) */}
-          {onOpenBluetoothPrinter && (
-            <button
-              type="button"
-              onClick={onOpenBluetoothPrinter}
-              aria-label={
-                isBtConnected
-                  ? lang === 'th'
-                    ? `เครื่องพิมพ์ ${isUsbActive ? 'USB' : 'Bluetooth'} เชื่อมต่อแล้ว (${printer.config.paperWidth})`
-                    : `${isUsbActive ? 'USB' : 'Bluetooth'} printer connected (${printer.config.paperWidth})`
-                  : lang === 'th'
-                  ? `ตั้งค่าเครื่องพิมพ์ USB / Bluetooth (${printer.config.paperWidth})`
-                  : `Connect USB / Bluetooth Printer (${printer.config.paperWidth})`
-              }
-              title={
-                isBtConnected
-                  ? lang === 'th'
-                    ? `เชื่อมต่ออยู่: ${printer.deviceName || (isUsbActive ? 'USB' : 'Bluetooth')} (${printer.config.paperWidth})`
-                    : `Connected: ${printer.deviceName || (isUsbActive ? 'USB' : 'Bluetooth')} (${printer.config.paperWidth})`
-                  : lang === 'th'
-                  ? `เชื่อมต่อเครื่องพิมพ์ USB / Bluetooth (${printer.config.paperWidth})`
-                  : `Connect USB / Bluetooth Printer (${printer.config.paperWidth})`
-              }
-              className={`relative w-9 h-9 rounded-xl text-xs font-bold flex items-center justify-center border transition-all cursor-pointer active:translate-y-[1px] shrink-0 ${
-                isBtConnected
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-[0_2px_0_#a7f3d0] hover:bg-emerald-100'
-                  : 'bg-sky-50 text-sky-700 border-sky-200 shadow-[0_2px_0_#bae6fd] hover:bg-sky-100'
-              }`}
-            >
-              {isUsbActive && isBtConnected ? (
-                <Usb className="w-4 h-4 shrink-0 text-emerald-600" />
-              ) : isBtConnected ? (
-                <BluetoothConnected className="w-4 h-4 shrink-0 text-emerald-600" />
-              ) : (
-                <Usb className="w-4 h-4 shrink-0 text-sky-600" />
-              )}
-              <span className="absolute -bottom-0.5 -right-0.5 px-1 rounded bg-slate-900 text-white text-[8px] leading-[11px] font-black tabular-nums">
-                {printer.config.paperWidth === '58mm' ? '58' : '80'}
-              </span>
-            </button>
-          )}
-
-          {/* Compact Online status indicator */}
-          <OnlineStatusBadge lang={lang} compact />
 
           {/* PWA Install Button (Android POS / Tablet / iPad / iOS) */}
           <PWAInstallButton lang={lang} variant="header" />
