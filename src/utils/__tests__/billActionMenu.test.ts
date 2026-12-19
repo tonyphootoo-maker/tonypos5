@@ -121,4 +121,26 @@ describe('TablesPosPage integration checks', () => {
       "zoneChannels.find((c) => c.type === 'dine_in' || c.id === 'dine_in') || zoneChannels[0]"
     );
   });
+
+  it('delegates Move Table and Merge Bill to floor-plan selection instead of flat grid modals', () => {
+    const menuSource = readFileSync(
+      resolve(process.cwd(), 'src/components/BillActionsMenu.tsx'),
+      'utf8'
+    );
+    expect(menuSource).toContain('onStartMoveTablePick');
+    expect(menuSource).toContain('onStartMergeBillPick');
+    expect(menuSource).not.toContain('availableDestinationTables');
+    expect(menuSource).not.toContain('Move Table Modal');
+    expect(menuSource).not.toContain('Merge Bill Modal');
+
+    const posSource = readFileSync(
+      resolve(process.cwd(), 'src/pages/TablesPosPage.tsx'),
+      'utf8'
+    );
+    expect(posSource).toContain('floorPickMode');
+    expect(posSource).toContain('onStartMoveTablePick={handleStartMoveTablePick}');
+    expect(posSource).toContain('onStartMergeBillPick={handleStartMergeBillPick}');
+    expect(posSource).toContain('handleFloorPickTableTap(tbl)');
+    expect(posSource).toContain('isOpen={pendingFloorPickTarget !== null}');
+  });
 });

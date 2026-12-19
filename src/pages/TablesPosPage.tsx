@@ -185,6 +185,8 @@ import {
   UploadCloud,
   Loader2,
   FolderPlus,
+  ArrowLeftRight,
+  GitMerge,
 } from 'lucide-react';
 import { CENTRAL_RECIPE_BUTTON_LABELS } from '../costing/utils/centralRecipeNav';
 import {
@@ -253,9 +255,24 @@ export const TablesPosPage: React.FC<Props> = ({
   const [printingOnlineOrderError, setPrintingOnlineOrderError] = useState<string | null>(null);
   const [completingOnlineOrderId, setCompletingOnlineOrderId] = useState<string | null>(null);
   const [onlineZoneError, setOnlineZoneError] = useState<string | null>(null);
+  const [floorPickMode, setFloorPickMode] = useState<'move' | 'merge' | null>(null);
+  const [pendingFloorPickTarget, setPendingFloorPickTarget] = useState<
+    | { mode: 'move'; table: TableDoc }
+    | { mode: 'merge'; table: TableDoc; sourceBill: BillDoc }
+    | null
+  >(null);
+  const [isExecutingFloorPick, setIsExecutingFloorPick] = useState(false);
+  const [floorPickError, setFloorPickError] = useState<string | null>(null);
+
+  const clearFloorPickMode = () => {
+    setFloorPickMode(null);
+    setPendingFloorPickTarget(null);
+    setFloorPickError(null);
+  };
 
   useEffect(() => {
     if (openOnlineZoneSignal > 0) {
+      clearFloorPickMode();
       if (cartItems.length === 0 && !activeBill?.billNumber) {
         setActiveBill(null);
         setOrderDiscount(0);
@@ -812,6 +829,7 @@ export const TablesPosPage: React.FC<Props> = ({
 
   // Exit menu ordering view back to zones/bills; clear empty unsaved drafts so empty tables stay vacant
   const exitOrderingToView = (nextView: 'bills' | 'floor' | 'online' | 'rider' | 'address_print') => {
+    clearFloorPickMode();
     const hasNoItems = cartItems.length === 0;
     const hasUnsavedDraft = !activeBill?.billNumber;
     if (hasNoItems && hasUnsavedDraft) {
@@ -1351,6 +1369,9 @@ export const TablesPosPage: React.FC<Props> = ({
               }
             : prev
         );
+        if (targetTable.zoneId) {
+          setActiveZoneId(targetTable.zoneId);
+        }
         showTransientSavedNotice(
           lang === 'th'
             ? `ย้ายบิลไปที่ ${moved.tableName || targetTable.name} เรียบร้อยแล้ว`
@@ -1453,6 +1474,104 @@ export const TablesPosPage: React.FC<Props> = ({
       );
     } catch (err) {
       throw new Error(formatFirestoreUserMessage(err, lang));
+    }
+  };
+
+  const getSavedOpenBillForTable = (tbl: TableDoc): BillDoc | undefined => {
+    if (!tbl.currentBillId) return undefined;
+    return openBills.find(
+      (b) =>
+        b.id === tbl.currentBillId &&
+        b.status === 'saved' &&
+        Array.isArray(b.items) &&
+        b.items.length > 0
+    );
+  };
+
+  const enterFloorPickMode = (mode: 'move' | 'merge') => {
+    const currentTable = activeBill?.tableId
+      ? tables.find((tbl) => tbl.id === activeBill.tableId)
+      : undefined;
+    const nextZoneId = currentTable?.zoneId || activeZoneId || zones[0]?.id || '';
+    if (nextZoneId) {
+      setActiveZoneId(nextZoneId);
+    }
+    setFloorPickError(null);
+    setPendingFloorPickTarget(null);
+    setFloorPickMode(mode);
+    setTopViewMode('floor');
+    setSelectedCategoryId(null);
+  };
+
+  const handleStartMoveTablePick = () => {
+    if (!activeBill) return;
+    enterFloorPickMode('move');
+  };
+
+  const handleStartMergeBillPick = () => {
+    if (!activeBill?.billNumber) return;
+    enterFloorPickMode('merge');
+  };
+
+  const handleCancelFloorPick = () => {
+    clearFloorPickMode();
+    if (activeBill) {
+      setSelectedCategoryId((prev) => prev || categories[0]?.id || 'all');
+    }
+  };
+
+  const handleFloorPickTableTap = (tbl: TableDoc) => {
+    if (!floorPickMode) return;
+    const isSource = Boolean(activeBill?.tableId && activeBill.tableId === tbl.id);
+    if (isSource) {
+      setFloorPickError(
+        lang === 'th' ? 'ไม่สามารถเลือกโต๊ะเดิมได้' : 'Cannot select the current table'
+      );
+      return;
+    }
+
+    if (floorPickMode === 'move') {
+      if (isTableEffectivelyOccupied(tbl)) {
+        setFloorPickError(
+          lang === 'th' ? 'กรุณาเลือกโต๊ะ/เก้าอี้ที่ว่าง' : 'Please select an empty table/chair'
+        );
+        return;
+      }
+      setFloorPickError(null);
+      setPendingFloorPickTarget({ mode: 'move', table: tbl });
+      return;
+    }
+
+    const sourceBill = getSavedOpenBillForTable(tbl);
+    if (!sourceBill || sourceBill.id === activeBill?.id) {
+      setFloorPickError(
+        lang === 'th'
+          ? 'กรุณาเลือกโต๊ะ/เก้าอี้ที่มีบิลเปิดอยู่'
+          : 'Please select a table/chair with an open bill'
+      );
+      return;
+    }
+    setFloorPickError(null);
+    setPendingFloorPickTarget({ mode: 'merge', table: tbl, sourceBill });
+  };
+
+  const handleConfirmFloorPick = async () => {
+    if (!pendingFloorPickTarget || isExecutingFloorPick) return;
+    setIsExecutingFloorPick(true);
+    setFloorPickError(null);
+    try {
+      if (pendingFloorPickTarget.mode === 'move') {
+        await handleMoveActiveBillToTable(pendingFloorPickTarget.table.id);
+      } else {
+        await handleMergeActiveBillWith(pendingFloorPickTarget.sourceBill.id);
+      }
+      clearFloorPickMode();
+      setSelectedCategoryId((prev) => prev || categories[0]?.id || 'all');
+    } catch (err) {
+      setPendingFloorPickTarget(null);
+      setFloorPickError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsExecutingFloorPick(false);
     }
   };
 
@@ -3334,6 +3453,7 @@ export const TablesPosPage: React.FC<Props> = ({
                   onClick={() => {
                     setActiveZoneId(z.id);
                     setTopViewMode('floor');
+                    setFloorPickError(null);
                   }}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] ${
                     isZoneActive
@@ -3350,6 +3470,7 @@ export const TablesPosPage: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => {
+                clearFloorPickMode();
                 setTopViewMode('online');
               }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] flex items-center gap-1.5 ${
@@ -3379,6 +3500,7 @@ export const TablesPosPage: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => {
+                clearFloorPickMode();
                 setTopViewMode('rider');
               }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] flex items-center gap-1.5 ${
@@ -3408,6 +3530,7 @@ export const TablesPosPage: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => {
+                clearFloorPickMode();
                 setTopViewMode('address_print');
               }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] flex items-center gap-1.5 ${
@@ -4073,109 +4196,230 @@ export const TablesPosPage: React.FC<Props> = ({
             </div>
           ) : (
             // Specific Zone Floor Plan (Strictly Read-Only, dynamically sized & auto-fitted to viewport)
-            <div
-              ref={floorViewportRef}
-              className="relative flex-1 min-h-0 overflow-auto bg-slate-100/60 p-1 flex items-start sm:items-center"
-            >
-              {orderSavedNotice && (
-                <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold shadow-lg shadow-emerald-600/25 flex items-center gap-1.5 pointer-events-none">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>{orderSavedNotice}</span>
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-100/60">
+              {floorPickMode && (
+                <div
+                  className={`px-3 py-2 border-b flex items-center justify-between gap-2.5 flex-wrap shrink-0 ${
+                    floorPickMode === 'move'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : 'bg-blue-50 border-blue-200 text-blue-950'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                        floorPickMode === 'move'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-blue-600 text-white'
+                      }`}
+                    >
+                      {floorPickMode === 'move' ? (
+                        <ArrowLeftRight className="w-4 h-4" />
+                      ) : (
+                        <GitMerge className="w-4 h-4" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-black leading-tight">
+                        {floorPickMode === 'move'
+                          ? lang === 'th'
+                            ? `เลือกโต๊ะ/เก้าอี้ว่างเพื่อย้ายบิล${activeBill?.tableName ? ` (จาก ${activeBill.tableName})` : ''}`
+                            : `Select an empty table/chair to move${activeBill?.tableName ? ` (from ${activeBill.tableName})` : ''}`
+                          : lang === 'th'
+                          ? `เลือกโต๊ะ/เก้าอี้ที่มีบิลเปิดอยู่ เพื่อนำมารวมเข้ากับ ${activeBill?.tableName || activeBill?.billNumber || 'บิลนี้'}`
+                          : `Select an occupied table/chair to merge into ${activeBill?.tableName || activeBill?.billNumber || 'this bill'}`}
+                      </div>
+                      <div className="text-[11px] font-medium opacity-80 leading-tight mt-0.5">
+                        {lang === 'th'
+                          ? 'แตะเลือกโซนที่แถบด้านบนเพื่อสลับผังโต๊ะได้'
+                          : 'Use the zone tabs above to switch floor plans'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {floorPickError && (
+                      <div className="px-2.5 py-1 rounded-xl bg-rose-100 border border-rose-300 text-rose-800 text-[11px] font-bold flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{floorPickError}</span>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCancelFloorPick}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-xs"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>{lang === 'th' ? 'ยกเลิก' : 'Cancel'}</span>
+                    </button>
+                  </div>
                 </div>
               )}
               <div
-                className="shrink-0 mx-auto"
-                style={{
-                  width: `${Math.round(posCanvasSize.width * floorScale)}px`,
-                  height: `${Math.round(posCanvasSize.height * floorScale)}px`,
-                }}
+                ref={floorViewportRef}
+                className="relative flex-1 min-h-0 overflow-auto p-1 flex items-start sm:items-center"
               >
+                {orderSavedNotice && (
+                  <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold shadow-lg shadow-emerald-600/25 flex items-center gap-1.5 pointer-events-none">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{orderSavedNotice}</span>
+                  </div>
+                )}
                 <div
+                  className="shrink-0 mx-auto"
                   style={{
-                    width: `${posCanvasSize.width}px`,
-                    height: `${posCanvasSize.height}px`,
-                    transform: `scale(${floorScale})`,
-                    transformOrigin: 'top left',
+                    width: `${Math.round(posCanvasSize.width * floorScale)}px`,
+                    height: `${Math.round(posCanvasSize.height * floorScale)}px`,
                   }}
-                  className="kin-3d-floorplan relative overflow-hidden cursor-default rounded-2xl border border-slate-200/90"
                 >
-                  {zoneFloorItems.map((tbl) => {
-                    const isChair = tbl.itemKind === 'chair';
-                    const isOccupied = isTableEffectivelyOccupied(tbl);
-                    const hasDraftItems = activeBill?.tableId === tbl.id && cartItems.length > 0;
-                    const isSelected = hasDraftItems || (isOccupied && activeBill?.tableId === tbl.id);
+                  <div
+                    style={{
+                      width: `${posCanvasSize.width}px`,
+                      height: `${posCanvasSize.height}px`,
+                      transform: `scale(${floorScale})`,
+                      transformOrigin: 'top left',
+                    }}
+                    className="kin-3d-floorplan relative overflow-hidden cursor-default rounded-2xl border border-slate-200/90"
+                  >
+                    {zoneFloorItems.map((tbl) => {
+                      const isChair = tbl.itemKind === 'chair';
+                      const isOccupied = isTableEffectivelyOccupied(tbl);
+                      const hasDraftItems = activeBill?.tableId === tbl.id && cartItems.length > 0;
+                      const isSelected = hasDraftItems || (isOccupied && activeBill?.tableId === tbl.id);
+                      const isPickSource = Boolean(
+                        floorPickMode && activeBill?.tableId && activeBill.tableId === tbl.id
+                      );
+                      const mergeSourceBill =
+                        floorPickMode === 'merge' ? getSavedOpenBillForTable(tbl) : undefined;
+                      const isPickEligible =
+                        floorPickMode === 'move'
+                          ? !isPickSource && !isOccupied
+                          : floorPickMode === 'merge'
+                          ? !isPickSource &&
+                            Boolean(mergeSourceBill && mergeSourceBill.id !== activeBill?.id)
+                          : false;
+                      const isRoundItem = tbl.shape === 'round' || tbl.chairStyle === 'stool';
+                      const pickRingClass = floorPickMode
+                        ? isPickSource
+                          ? `${isRoundItem ? 'rounded-full' : 'rounded-2xl'} opacity-60 ring-2 ring-amber-400 ring-offset-2`
+                          : isPickEligible
+                          ? floorPickMode === 'move'
+                            ? `${isRoundItem ? 'rounded-full' : 'rounded-2xl'} ring-2 ring-emerald-500 ring-offset-2 shadow-lg shadow-emerald-500/25`
+                            : `${isRoundItem ? 'rounded-full' : 'rounded-2xl'} ring-2 ring-blue-500 ring-offset-2 shadow-lg shadow-blue-500/25`
+                          : 'opacity-35 grayscale-[40%]'
+                        : '';
 
-                    return (
-                      <div
-                        key={tbl.id}
-                        data-pos-table-id={isChair ? undefined : tbl.id}
-                        data-pos-chair-id={isChair ? tbl.id : undefined}
-                        onMouseDown={(e) => {
-                          if (e.button === 0) {
-                            startTableFloorHoldTimer(e.clientX, e.clientY, tbl.id);
-                          }
-                        }}
-                        onMouseMove={(e) => {
-                          const origin = tableFloorHoldOriginRef.current;
-                          if (
-                            origin &&
-                            Math.hypot(e.clientX - origin.startX, e.clientY - origin.startY) > 8
-                          ) {
-                            clearTableFloorHoldTimer();
-                          }
-                        }}
-                        onMouseUp={clearTableFloorHoldTimer}
-                        onMouseLeave={clearTableFloorHoldTimer}
-                        onTouchStart={(e) => {
-                          if (e.touches.length === 1) {
+                      return (
+                        <div
+                          key={tbl.id}
+                          data-pos-table-id={isChair ? undefined : tbl.id}
+                          data-pos-chair-id={isChair ? tbl.id : undefined}
+                          onMouseDown={(e) => {
+                            if (floorPickMode) return;
+                            if (e.button === 0) {
+                              startTableFloorHoldTimer(e.clientX, e.clientY, tbl.id);
+                            }
+                          }}
+                          onMouseMove={(e) => {
+                            if (floorPickMode) return;
+                            const origin = tableFloorHoldOriginRef.current;
+                            if (
+                              origin &&
+                              Math.hypot(e.clientX - origin.startX, e.clientY - origin.startY) > 8
+                            ) {
+                              clearTableFloorHoldTimer();
+                            }
+                          }}
+                          onMouseUp={() => {
+                            if (!floorPickMode) clearTableFloorHoldTimer();
+                          }}
+                          onMouseLeave={() => {
+                            if (!floorPickMode) clearTableFloorHoldTimer();
+                          }}
+                          onTouchStart={(e) => {
+                            if (floorPickMode) return;
+                            if (e.touches.length === 1) {
+                              const touch = e.touches[0];
+                              startTableFloorHoldTimer(touch.clientX, touch.clientY, tbl.id);
+                            } else {
+                              clearTableFloorHoldTimer();
+                            }
+                          }}
+                          onTouchMove={(e) => {
+                            if (floorPickMode) return;
+                            const origin = tableFloorHoldOriginRef.current;
+                            if (!origin || e.touches.length !== 1) return;
                             const touch = e.touches[0];
-                            startTableFloorHoldTimer(touch.clientX, touch.clientY, tbl.id);
-                          } else {
-                            clearTableFloorHoldTimer();
+                            if (
+                              Math.hypot(touch.clientX - origin.startX, touch.clientY - origin.startY) > 8
+                            ) {
+                              clearTableFloorHoldTimer();
+                            }
+                          }}
+                          onTouchEnd={() => {
+                            if (!floorPickMode) clearTableFloorHoldTimer();
+                          }}
+                          onTouchCancel={() => {
+                            if (!floorPickMode) clearTableFloorHoldTimer();
+                          }}
+                          onContextMenu={(e) => {
+                            if (tableFloorHoldTimerRef.current || suppressTableClickRef.current) {
+                              e.preventDefault();
+                            }
+                          }}
+                          onClick={() => {
+                            if (floorPickMode) {
+                              handleFloorPickTableTap(tbl);
+                              return;
+                            }
+                            if (suppressTableClickRef.current) {
+                              suppressTableClickRef.current = false;
+                              return;
+                            }
+                            handleSelectTable(tbl);
+                          }}
+                          title={
+                            floorPickMode === 'move'
+                              ? isPickSource
+                                ? lang === 'th'
+                                  ? `${tbl.name} • โต๊ะปัจจุบัน`
+                                  : `${tbl.name} • Current table`
+                                : isPickEligible
+                                ? lang === 'th'
+                                  ? `${tbl.name} • แตะเพื่อย้ายบิลมาที่นี่`
+                                  : `${tbl.name} • Tap to move bill here`
+                                : lang === 'th'
+                                ? `${tbl.name} • ไม่ว่าง`
+                                : `${tbl.name} • Occupied`
+                              : floorPickMode === 'merge'
+                              ? isPickSource
+                                ? lang === 'th'
+                                  ? `${tbl.name} • บิลปัจจุบัน`
+                                  : `${tbl.name} • Current bill`
+                                : isPickEligible
+                                ? lang === 'th'
+                                  ? `${tbl.name} • แตะเพื่อรวมบิลนี้เข้ามา`
+                                  : `${tbl.name} • Tap to merge this bill`
+                                : lang === 'th'
+                                ? `${tbl.name} • ไม่มีบิลเปิดอยู่`
+                                : `${tbl.name} • No open bill`
+                              : lang === 'th'
+                              ? `${tbl.name} • แตะเพื่อเปิดบิลสั่งอาหาร • กดค้าง 0.5 วินาทีเพื่อเข้าจัดการผังโต๊ะ`
+                              : `${tbl.name} • Tap to order • Hold 0.5s to manage Floor Plan`
                           }
-                        }}
-                        onTouchMove={(e) => {
-                          const origin = tableFloorHoldOriginRef.current;
-                          if (!origin || e.touches.length !== 1) return;
-                          const touch = e.touches[0];
-                          if (
-                            Math.hypot(touch.clientX - origin.startX, touch.clientY - origin.startY) > 8
-                          ) {
-                            clearTableFloorHoldTimer();
-                          }
-                        }}
-                        onTouchEnd={clearTableFloorHoldTimer}
-                        onTouchCancel={clearTableFloorHoldTimer}
-                        onContextMenu={(e) => {
-                          if (tableFloorHoldTimerRef.current || suppressTableClickRef.current) {
-                            e.preventDefault();
-                          }
-                        }}
-                        onClick={() => {
-                          if (suppressTableClickRef.current) {
-                            suppressTableClickRef.current = false;
-                            return;
-                          }
-                          handleSelectTable(tbl);
-                        }}
-                        title={
-                          lang === 'th'
-                            ? `${tbl.name} • แตะเพื่อเปิดบิลสั่งอาหาร • กดค้าง 0.5 วินาทีเพื่อเข้าจัดการผังโต๊ะ`
-                            : `${tbl.name} • Tap to order • Hold 0.5s to manage Floor Plan`
-                        }
-                        style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: 'none' }}
-                        className={`absolute cursor-pointer select-none ${
-                          isSelected ? 'z-20' : isChair ? 'z-[12]' : 'z-10'
-                        }`}
-                      >
-                        <TableVisual
-                          table={tbl}
-                          isSelected={isSelected}
-                          isOccupied={isOccupied}
-                        />
-                      </div>
-                    );
-                  })}
+                          style={{ left: `${tbl.x}px`, top: `${tbl.y}px`, WebkitTouchCallout: 'none' }}
+                          className={`absolute cursor-pointer select-none transition-opacity ${
+                            isSelected || isPickEligible ? 'z-20' : isChair ? 'z-[12]' : 'z-10'
+                          } ${pickRingClass}`}
+                        >
+                          <TableVisual
+                            table={tbl}
+                            isSelected={isSelected}
+                            isOccupied={isOccupied}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -4619,14 +4863,12 @@ export const TablesPosPage: React.FC<Props> = ({
                 <BillActionsMenu
                   activeBill={activeBill}
                   hasItems={cartItems.length > 0}
-                  tables={tables}
-                  zones={zones}
                   openBills={openBills}
                   lang={lang}
                   isBusy={isSavingOrder || isPrintingReceipt}
                   onSendToKitchen={handleSendToKitchen}
-                  onMoveToTable={handleMoveActiveBillToTable}
-                  onMergeWithBill={handleMergeActiveBillWith}
+                  onStartMoveTablePick={handleStartMoveTablePick}
+                  onStartMergeBillPick={handleStartMergeBillPick}
                   onAddNewBill={handleAddNewBill}
                   onSaveBillNote={handleSaveActiveBillNote}
                   onDeleteBill={handleDeleteActiveBill}
@@ -4803,6 +5045,7 @@ export const TablesPosPage: React.FC<Props> = ({
                   suppressCatClickRef.current = false;
                   return;
                 }
+                clearFloorPickMode();
                 setSelectedCategoryId(cat.id);
               }}
               title={
@@ -7100,6 +7343,46 @@ export const TablesPosPage: React.FC<Props> = ({
           }}
         />
       )}
+      {/* Confirm Move Table / Merge Bill selected from Floor Plan */}
+      <ConfirmModal
+        isOpen={pendingFloorPickTarget !== null}
+        lang={lang}
+        variant="primary"
+        isLoading={isExecutingFloorPick}
+        title={
+          pendingFloorPickTarget?.mode === 'move'
+            ? lang === 'th'
+              ? 'ยืนยันการย้ายโต๊ะ'
+              : 'Confirm Move Table'
+            : lang === 'th'
+            ? 'ยืนยันการรวมบิล'
+            : 'Confirm Merge Bill'
+        }
+        message={
+          pendingFloorPickTarget?.mode === 'move'
+            ? lang === 'th'
+              ? `ต้องการย้ายบิล${activeBill?.tableName ? `จาก ${activeBill.tableName}` : ''} ไปที่ ${pendingFloorPickTarget.table.name} ใช่หรือไม่?`
+              : `Move bill${activeBill?.tableName ? ` from ${activeBill.tableName}` : ''} to ${pendingFloorPickTarget.table.name}?`
+            : pendingFloorPickTarget?.mode === 'merge'
+            ? lang === 'th'
+              ? `ต้องการรวมบิลจาก ${pendingFloorPickTarget.table.name} (${pendingFloorPickTarget.sourceBill.billNumber || ''} • ฿${formatMoney(pendingFloorPickTarget.sourceBill.grandTotal)}) เข้ากับ ${activeBill?.tableName || activeBill?.billNumber || 'บิลปัจจุบัน'} ใช่หรือไม่?`
+              : `Merge bill from ${pendingFloorPickTarget.table.name} (${pendingFloorPickTarget.sourceBill.billNumber || ''} • ฿${formatMoney(pendingFloorPickTarget.sourceBill.grandTotal)}) into ${activeBill?.tableName || activeBill?.billNumber || 'current bill'}?`
+            : ''
+        }
+        confirmLabel={
+          pendingFloorPickTarget?.mode === 'move'
+            ? lang === 'th'
+              ? 'ยืนยันย้ายโต๊ะ'
+              : 'Move Table'
+            : lang === 'th'
+            ? 'ยืนยันรวมบิล'
+            : 'Merge Bill'
+        }
+        onConfirm={() => void handleConfirmFloorPick()}
+        onCancel={() => {
+          if (!isExecutingFloorPick) setPendingFloorPickTarget(null);
+        }}
+      />
     </div>
   );
 };
