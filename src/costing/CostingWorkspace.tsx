@@ -34,7 +34,11 @@ import {
   SalesChannel,
 } from './types/domain';
 import { StorageService, migrateSettings } from './services/storageService';
-import { FirebaseSyncService, COST_COLLECTIONS } from './services/firebaseSyncService';
+import {
+  FirebaseSyncService,
+  COST_COLLECTIONS,
+  convertDailySummariesToSalesRecords,
+} from './services/firebaseSyncService';
 import { INITIAL_RICE_NOODLE_PORTIONS } from './data/initialData';
 import {
   subscribeCollection,
@@ -318,15 +322,18 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
           },
           (err) => setCloudError(err.message)
         ),
-        // Auto-sync live POS sales summaries into Costing P&L & Executive Dashboard in real time
+        // Auto-sync live POS sales summaries into Costing P&L & Executive Dashboard in memory (zero extra reads)
         subscribeCollection<DailySummaryDoc>(
           'dailySummaries',
-          async () => {
+          (summaries) => {
+            if (!isMounted) return;
             try {
-              const res = await FirebaseSyncService.pullDailySales(user.uid);
-              if (res.success && isMounted) {
-                setDailySales(res.data);
-              }
+              const merged = convertDailySummariesToSalesRecords(
+                summaries,
+                StorageService.getDailySales()
+              );
+              StorageService.saveDailySales(merged);
+              setDailySales(merged);
             } catch (err) {
               console.warn('Live POS dailySummaries bridge sync warning:', err);
             }

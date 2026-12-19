@@ -59,6 +59,20 @@ import {
 import { getBusinessWorkDate, roundTo2 } from '../engine/calculations';
 import { resolveAppMode } from '../engine/onlineOrdering';
 import { installFirestoreMultiTabLogGuard } from './firestoreLogGuard';
+import {
+  fetchCollectionCached,
+  fetchImageCached,
+  invalidateAllReadCaches,
+  isCachedStaticCollection,
+  isCachedStaticDocCollection,
+  patchCachedCollectionDocs,
+  removeCachedCollectionDoc,
+  setCachedImage,
+  subscribeCachedCollection,
+  subscribeCachedDoc,
+  subscribeSharedLive,
+  upsertCachedCollectionDoc,
+} from './firestoreReadCache';
 
 // Guard against harmless IndexedDB multi-tab lease contention & clock-skew diagnostics
 // from @firebase/firestore without suppressing any real Firestore, Auth, or app errors.
@@ -230,6 +244,7 @@ export async function signInWithGoogle(): Promise<User> {
 }
 
 export async function signOutOwner(): Promise<void> {
+  invalidateAllReadCaches();
   if (auth) {
     await fbSignOut(auth);
   }
@@ -595,13 +610,19 @@ export async function updateSettings(settings: Partial<SettingsDoc>, expectedVer
 // ==========================================
 export async function fetchCollection<T>(collectionName: string): Promise<T[]> {
   const path = getColPath(collectionName);
-  const colRef = collection(db, path);
-  try {
-    const snapshot = await getDocs(colRef);
-    return snapshot.docs.map((d) => d.data() as T);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  const fetcher = async (): Promise<T[]> => {
+    const colRef = collection(db, path);
+    try {
+      const snapshot = await getDocs(colRef);
+      return snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  };
+  if (isCachedStaticCollection(collectionName)) {
+    return fetchCollectionCached<T>(path, fetcher);
   }
+  return fetcher();
 }
 
 export async function saveDocument<T extends { id: string; version: number }>(
@@ -609,7 +630,8 @@ export async function saveDocument<T extends { id: string; version: number }>(
   docData: T,
   isNew: boolean
 ): Promise<void> {
-  const path = `${getColPath(collectionName)}/${docData.id}`;
+  const colPath = getColPath(collectionName);
+  const path = `${colPath}/${docData.id}`;
   const docRef = doc(db, path);
 
   try {
@@ -617,10 +639,14 @@ export async function saveDocument<T extends { id: string; version: number }>(
       const newDoc = stripUndefined({
         ...docData,
         ...createMetadata(0),
-      });
+      }) as T;
       await setDoc(docRef, newDoc);
+      if (isCachedStaticCollection(collectionName)) {
+        upsertCachedCollectionDoc(colPath, newDoc);
+      }
     } else {
       // Optimistic concurrency check
+      let savedDoc: T | null = null;
       await runTransaction(db, async (txn) => {
         const snap = await txn.get(docRef);
         if (snap.exists()) {
@@ -632,9 +658,13 @@ export async function saveDocument<T extends { id: string; version: number }>(
         const updatedDoc = stripUndefined({
           ...docData,
           ...updateMetadata(docData.version),
-        });
+        }) as T;
         txn.set(docRef, updatedDoc);
+        savedDoc = updatedDoc;
       });
+      if (savedDoc && isCachedStaticCollection(collectionName)) {
+        upsertCachedCollectionDoc(colPath, savedDoc);
+      }
     }
   } catch (error) {
     if (error instanceof Error && error.message === 'VERSION_CONFLICT') {
@@ -654,7 +684,8 @@ export async function saveDocumentAuto<T extends { id: string; version: number }
   docData: T,
   isNew: boolean
 ): Promise<T> {
-  const path = `${getColPath(collectionName)}/${docData.id}`;
+  const colPath = getColPath(collectionName);
+  const path = `${colPath}/${docData.id}`;
   const docRef = doc(db, path);
 
   try {
@@ -664,10 +695,13 @@ export async function saveDocumentAuto<T extends { id: string; version: number }
         ...createMetadata(0),
       }) as T;
       await setDoc(docRef, newDoc);
+      if (isCachedStaticCollection(collectionName)) {
+        upsertCachedCollectionDoc(colPath, newDoc);
+      }
       return newDoc;
     }
 
-    return await runTransaction(db, async (txn) => {
+    const result = await runTransaction(db, async (txn) => {
       const snap = await txn.get(docRef);
       if (!snap.exists()) {
         const created = stripUndefined({
@@ -693,16 +727,24 @@ export async function saveDocumentAuto<T extends { id: string; version: number }
       txn.set(docRef, updatedDoc);
       return updatedDoc;
     });
+    if (isCachedStaticCollection(collectionName)) {
+      upsertCachedCollectionDoc(colPath, result);
+    }
+    return result;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function deleteDocument(collectionName: string, docId: string): Promise<void> {
-  const path = `${getColPath(collectionName)}/${docId}`;
+  const colPath = getColPath(collectionName);
+  const path = `${colPath}/${docId}`;
   const docRef = doc(db, path);
   try {
     await deleteDoc(docRef);
+    if (isCachedStaticCollection(collectionName)) {
+      removeCachedCollectionDoc(colPath, docId);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -763,22 +805,26 @@ export function subscribeTables(
   onData: (tables: TableDoc[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  if (!auth.currentUser) {
+  if (!auth?.currentUser || !db) {
     return () => {};
   }
   const path = getColPath('tables');
-  const q = collection(db, path);
-  return onSnapshot(
-    q,
-    (snap) => {
-      const tables = snap.docs.map((d) => d.data() as TableDoc);
-      onData(tables);
-    },
-    (err) => {
-      console.error('Tables listener error:', err);
-      onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
+  return subscribeSharedLive<TableDoc[]>(
+    `live:${path}`,
+    (onNext, onErr) =>
+      onSnapshot(
+        collection(db, path),
+        (snap) => {
+          onNext(snap.docs.map((d) => d.data() as TableDoc));
+        },
+        (err) => {
+          console.error('Tables listener error:', err);
+          onErr(err);
+          handleFirestoreError(err, OperationType.LIST, path);
+        }
+      ),
+    onData,
+    onError
   );
 }
 
@@ -790,23 +836,29 @@ export function subscribeOpenBills(
     return () => {};
   }
   const path = getColPath('bills');
-  const q = query(collection(db, path), where('status', '==', 'saved'));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const bills = snap.docs.map((d) => d.data() as BillDoc);
-      onData(bills);
+  return subscribeSharedLive<BillDoc[]>(
+    `live:${path}:status=saved`,
+    (onNext, onErr) => {
+      const q = query(collection(db, path), where('status', '==', 'saved'));
+      return onSnapshot(
+        q,
+        (snap) => {
+          onNext(snap.docs.map((d) => d.data() as BillDoc));
+        },
+        (err) => {
+          console.error('Open bills listener error:', err);
+          onErr(err);
+          handleFirestoreError(err, OperationType.LIST, path);
+        }
+      );
     },
-    (err) => {
-      console.error('Open bills listener error:', err);
-      onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
+    onData,
+    onError
   );
 }
 
 // ==========================================
-// Universal Realtime Listeners for All Collections & Settings
+// Universal Smart Listeners (Cached Static Collections + Shared Live Listeners)
 // ==========================================
 export function subscribeCollection<T>(
   collectionName: string,
@@ -817,18 +869,43 @@ export function subscribeCollection<T>(
     return () => {};
   }
   const path = getColPath(collectionName);
-  const colRef = collection(db, path);
-  return onSnapshot(
-    colRef,
-    (snap) => {
-      const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
-      onData(items);
-    },
-    (err) => {
-      console.error(`Realtime listener error (${collectionName}):`, err);
-      onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
+
+  // Rarely changing reference collections: load once via getDocs, cache in memory,
+  // and receive instant updates on local writes with zero extra Firestore reads.
+  if (isCachedStaticCollection(collectionName)) {
+    return subscribeCachedCollection<T>(
+      path,
+      async () => {
+        try {
+          const snap = await getDocs(collection(db, path));
+          return snap.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+        } catch (err) {
+          console.error(`Cached collection fetch error (${collectionName}):`, err);
+          handleFirestoreError(err, OperationType.LIST, path);
+        }
+      },
+      onData,
+      onError
+    );
+  }
+
+  // Live collections: share ONE underlying onSnapshot across all mounted components.
+  return subscribeSharedLive<T[]>(
+    `live:${path}`,
+    (onNext, onErr) =>
+      onSnapshot(
+        collection(db, path),
+        (snap) => {
+          onNext(snap.docs.map((d) => ({ ...d.data(), id: d.id }) as T));
+        },
+        (err) => {
+          console.error(`Realtime listener error (${collectionName}):`, err);
+          onErr(err);
+          handleFirestoreError(err, OperationType.LIST, path);
+        }
+      ),
+    onData,
+    onError
   );
 }
 
@@ -842,21 +919,40 @@ export function subscribeDocument<T>(
     return () => {};
   }
   const path = `${getColPath(collectionName)}/${docId}`;
-  const docRef = doc(db, path);
-  return onSnapshot(
-    docRef,
-    (snap) => {
-      if (snap.exists()) {
-        onData({ ...snap.data(), id: snap.id } as T);
-      } else {
-        onData(null);
-      }
-    },
-    (err) => {
-      console.error(`Realtime doc listener error (${path}):`, err);
-      onError?.(err);
-      handleFirestoreError(err, OperationType.GET, path);
-    }
+
+  if (isCachedStaticDocCollection(collectionName)) {
+    return subscribeCachedDoc<T>(
+      path,
+      async () => {
+        try {
+          const snap = await getDoc(doc(db, path));
+          return snap.exists() ? ({ ...snap.data(), id: snap.id } as T) : null;
+        } catch (err) {
+          console.error(`Cached doc fetch error (${path}):`, err);
+          handleFirestoreError(err, OperationType.GET, path);
+        }
+      },
+      onData,
+      onError
+    );
+  }
+
+  return subscribeSharedLive<T | null>(
+    `live:doc:${path}`,
+    (onNext, onErr) =>
+      onSnapshot(
+        doc(db, path),
+        (snap) => {
+          onNext(snap.exists() ? ({ ...snap.data(), id: snap.id } as T) : null);
+        },
+        (err) => {
+          console.error(`Realtime doc listener error (${path}):`, err);
+          onErr(err);
+          handleFirestoreError(err, OperationType.GET, path);
+        }
+      ),
+    onData,
+    onError
   );
 }
 
@@ -869,33 +965,38 @@ export function subscribeSettings(
   }
   const uid = getCurrentUid();
   const path = `users/${uid}/settings/main`;
-  const ref = doc(db, path);
   let initializing = false;
 
-  return onSnapshot(
-    ref,
-    async (snap) => {
-      if (snap.exists()) {
-        onData(snap.data() as SettingsDoc);
-      } else if (!initializing) {
-        initializing = true;
-        try {
-          await initializeDefaultsIfEmpty();
-        } catch (err) {
-          onError?.(err instanceof Error ? err : new Error(String(err)));
+  return subscribeSharedLive<SettingsDoc>(
+    `live:doc:${path}`,
+    (onNext, onErr) =>
+      onSnapshot(
+        doc(db, path),
+        async (snap) => {
+          if (snap.exists()) {
+            onNext(snap.data() as SettingsDoc);
+          } else if (!initializing) {
+            initializing = true;
+            try {
+              await initializeDefaultsIfEmpty();
+            } catch (err) {
+              onErr(err instanceof Error ? err : new Error(String(err)));
+            }
+          }
+        },
+        (err) => {
+          console.error('Settings listener error:', err);
+          onErr(err);
+          handleFirestoreError(err, OperationType.GET, path);
         }
-      }
-    },
-    (err) => {
-      console.error('Settings listener error:', err);
-      onError?.(err);
-      handleFirestoreError(err, OperationType.GET, path);
-    }
+      ),
+    onData,
+    onError
   );
 }
 
 // ==========================================
-// Images Store
+// Images Store (LRU In-Memory Cache + Dedup)
 // ==========================================
 export async function saveImageDoc(imageId: string, dataUrl: string, sizeBytes: number): Promise<string> {
   const path = `${getColPath('images')}/${imageId}`;
@@ -908,6 +1009,7 @@ export async function saveImageDoc(imageId: string, dataUrl: string, sizeBytes: 
   };
   try {
     await setDoc(ref, stripUndefined(imageDoc));
+    setCachedImage(path, imageDoc);
     return imageId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -917,14 +1019,16 @@ export async function saveImageDoc(imageId: string, dataUrl: string, sizeBytes: 
 export async function getImageDoc(imageId: string): Promise<ImageDoc | null> {
   if (!imageId) return null;
   const path = `${getColPath('images')}/${imageId}`;
-  const ref = doc(db, path);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    return snap.data() as ImageDoc;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
+  return fetchImageCached<ImageDoc>(path, async () => {
+    const ref = doc(db, path);
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return null;
+      return snap.data() as ImageDoc;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  });
 }
 
 // ==========================================
@@ -952,6 +1056,15 @@ export async function saveCategoriesOrder(
 
   try {
     await batch.commit();
+    patchCachedCollectionDocs(
+      `users/${uid}/categories`,
+      orderedCategories.map((cat) => ({
+        id: cat.id,
+        order: cat.order,
+        updatedAt: now,
+        version: (cat.version || 0) + 1,
+      }))
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/categories`);
   }
@@ -1009,6 +1122,15 @@ export async function saveDishesOrder(
       }
       await batch.commit();
     }
+    patchCachedCollectionDocs(
+      `users/${uid}/dishes`,
+      orderedDishes.map((dish) => ({
+        id: dish.id,
+        order: dish.order,
+        updatedAt: now,
+        version: (dish.version || 0) + 1,
+      }))
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/dishes`);
   }
@@ -1036,6 +1158,15 @@ export async function saveOptionGroupsOrder(
 
   try {
     await batch.commit();
+    patchCachedCollectionDocs(
+      `users/${uid}/optionGroups`,
+      orderedGroups.map((grp) => ({
+        id: grp.id,
+        order: grp.order,
+        updatedAt: now,
+        version: (grp.version || 0) + 1,
+      }))
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/optionGroups`);
   }
@@ -1654,22 +1785,29 @@ export function subscribeDailySummariesInRange(
     return () => {};
   }
   const path = getColPath('dailySummaries');
-  const q = query(
-    collection(db, path),
-    where('date', '>=', startDate),
-    where('date', '<=', endDate),
-    orderBy('date', 'asc')
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      onData(snap.docs.map((d) => d.data() as DailySummaryDoc));
+  return subscribeSharedLive<DailySummaryDoc[]>(
+    `live:${path}:range:${startDate}..${endDate}`,
+    (onNext, onErr) => {
+      const q = query(
+        collection(db, path),
+        where('date', '>=', startDate),
+        where('date', '<=', endDate),
+        orderBy('date', 'asc')
+      );
+      return onSnapshot(
+        q,
+        (snap) => {
+          onNext(snap.docs.map((d) => d.data() as DailySummaryDoc));
+        },
+        (err) => {
+          console.error('Daily summaries range listener error:', err);
+          onErr(err);
+          handleFirestoreError(err, OperationType.LIST, path);
+        }
+      );
     },
-    (err) => {
-      console.error('Daily summaries range listener error:', err);
-      onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
+    onData,
+    onError
   );
 }
 
@@ -1682,17 +1820,22 @@ export function subscribeSingleDailySummary(
     return () => {};
   }
   const path = `${getColPath('dailySummaries')}/${date}`;
-  const ref = doc(db, path);
-  return onSnapshot(
-    ref,
-    (snap) => {
-      onData(snap.exists() ? (snap.data() as DailySummaryDoc) : null);
-    },
-    (err) => {
-      console.error('Single daily summary listener error:', err);
-      onError?.(err);
-      handleFirestoreError(err, OperationType.GET, path);
-    }
+  return subscribeSharedLive<DailySummaryDoc | null>(
+    `live:doc:${path}`,
+    (onNext, onErr) =>
+      onSnapshot(
+        doc(db, path),
+        (snap) => {
+          onNext(snap.exists() ? (snap.data() as DailySummaryDoc) : null);
+        },
+        (err) => {
+          console.error('Single daily summary listener error:', err);
+          onErr(err);
+          handleFirestoreError(err, OperationType.GET, path);
+        }
+      ),
+    onData,
+    onError
   );
 }
 
@@ -1863,6 +2006,7 @@ export async function importFullDatabase(backupData: Record<string, unknown>): P
       }
     }
   }
+  invalidateAllReadCaches();
 }
 
 // ==========================================

@@ -7,6 +7,8 @@ import {
   getDocs,
   getDoc,
   writeBatch,
+  query,
+  limit,
   serverTimestamp,
 } from 'firebase/firestore';
 import {
@@ -16,6 +18,17 @@ import {
   OperationType,
   stripUndefined,
 } from './firebase';
+import {
+  batchUpsertCachedCollectionDocs,
+  isCachedStaticCollection,
+  isCachedStaticDocCollection,
+  removeCachedCollectionDoc,
+  subscribeCachedCollection,
+  subscribeCachedDoc,
+  subscribeSharedLive,
+  upsertCachedCollectionDoc,
+  upsertCachedDoc,
+} from '../../data/firestoreReadCache';
 import { StorageService } from './storageService';
 import {
   Ingredient,
@@ -66,6 +79,33 @@ export interface CloudSyncState {
   error: string | null;
 }
 
+const verifiedUserDataUids = new Set<string>();
+const USER_DATA_SENTINEL_PREFIX = 'tonys_costing_has_data_';
+
+function hasUserDataSentinel(userId: string): boolean {
+  if (verifiedUserDataUids.has(userId)) return true;
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(`${USER_DATA_SENTINEL_PREFIX}${userId}`) === '1') {
+      verifiedUserDataUids.add(userId);
+      return true;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return false;
+}
+
+function markUserDataSentinel(userId: string): void {
+  verifiedUserDataUids.add(userId);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${USER_DATA_SENTINEL_PREFIX}${userId}`, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const FirebaseSyncService = {
   /**
    * Helper to recursively strip undefined properties before writing to Firestore.
@@ -98,6 +138,17 @@ export const FirebaseSyncService = {
         payload.createdAt = serverTimestamp();
       }
       await setDoc(docRef, stripUndefined(payload), { merge: true });
+      const colPath = `users/${userId}/${collectionName}`;
+      const localCachedDoc = {
+        ...clean,
+        id: docId,
+      };
+      if (isCachedStaticCollection(collectionName)) {
+        upsertCachedCollectionDoc(colPath, localCachedDoc);
+      }
+      if (isCachedStaticDocCollection(collectionName)) {
+        upsertCachedDoc(path, localCachedDoc);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -112,6 +163,12 @@ export const FirebaseSyncService = {
     try {
       const docRef = doc(db, 'users', userId, collectionName, docId);
       await deleteDoc(docRef);
+      if (isCachedStaticCollection(collectionName)) {
+        removeCachedCollectionDoc(`users/${userId}/${collectionName}`, docId);
+      }
+      if (isCachedStaticDocCollection(collectionName)) {
+        upsertCachedDoc(path, null);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -130,6 +187,7 @@ export const FirebaseSyncService = {
     try {
       let batch = writeBatch(db);
       let count = 0;
+      const savedLocalDocs: Array<Record<string, any>> = [];
 
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
@@ -143,6 +201,7 @@ export const FirebaseSyncService = {
           createdAt: clean.createdAt || serverTimestamp(),
         });
         batch.set(docRef, payload, { merge: true });
+        savedLocalDocs.push({ ...clean, id: docId });
         count++;
 
         if (count >= 400) {
@@ -155,13 +214,18 @@ export const FirebaseSyncService = {
       if (count > 0) {
         await batch.commit();
       }
+      if (isCachedStaticCollection(collectionName) && savedLocalDocs.length > 0) {
+        batchUpsertCachedCollectionDocs(basePath, savedLocalDocs);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, basePath);
     }
   },
 
   /**
-   * Real-time Firestore collection subscription scoped to user UID
+   * Smart Firestore collection subscription scoped to user UID.
+   * Uses the shared in-memory cache for static costing collections (one-time getDocs
+   * shared across POS, Costing, and Finance) and ref-counted listeners for live ones.
    */
   subscribeUserCollection<T>(
     userId: string,
@@ -171,25 +235,50 @@ export const FirebaseSyncService = {
   ): () => void {
     if (!userId || !db) return () => {};
     const path = `users/${userId}/${collectionName}`;
-    const colRef = collection(db, 'users', userId, collectionName);
-    return onSnapshot(
-      colRef,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => ({
-          ...d.data(),
-          id: d.id,
-        })) as T[];
-        onData(list);
-      },
-      (err) => {
-        console.error(`Error subscribing to ${path}:`, err);
-        if (onError) onError(err);
-      }
+
+    if (isCachedStaticCollection(collectionName)) {
+      return subscribeCachedCollection<T>(
+        path,
+        async () => {
+          const snapshot = await getDocs(collection(db, 'users', userId, collectionName));
+          return snapshot.docs.map((d) => ({
+            ...d.data(),
+            id: d.id,
+          })) as T[];
+        },
+        onData,
+        (err) => {
+          console.error(`Error fetching cached ${path}:`, err);
+          if (onError) onError(err);
+        }
+      );
+    }
+
+    return subscribeSharedLive<T[]>(
+      `live:${path}`,
+      (onNext, onErr) =>
+        onSnapshot(
+          collection(db, 'users', userId, collectionName),
+          (snapshot) => {
+            const list = snapshot.docs.map((d) => ({
+              ...d.data(),
+              id: d.id,
+            })) as T[];
+            onNext(list);
+          },
+          (err) => {
+            console.error(`Error subscribing to ${path}:`, err);
+            onErr(err);
+          }
+        ),
+      onData,
+      onError
     );
   },
 
   /**
-   * Real-time subscription to a single user document (e.g., costSettings/default)
+   * Smart subscription to a single user document (e.g., costSettings/default).
+   * Static doc collections share one cached `getDoc` read across all views.
    */
   subscribeUserDoc<T>(
     userId: string,
@@ -200,35 +289,64 @@ export const FirebaseSyncService = {
   ): () => void {
     if (!userId || !docId || !db) return () => {};
     const path = `users/${userId}/${collectionName}/${docId}`;
-    const docRef = doc(db, 'users', userId, collectionName, docId);
-    return onSnapshot(
-      docRef,
-      (snapshot) => {
-        if (snapshot.exists()) {
-          onData({ ...snapshot.data(), id: snapshot.id } as T);
-        } else {
-          onData(null);
+
+    if (isCachedStaticDocCollection(collectionName)) {
+      return subscribeCachedDoc<T>(
+        path,
+        async () => {
+          const snapshot = await getDoc(doc(db, 'users', userId, collectionName, docId));
+          return snapshot.exists() ? ({ ...snapshot.data(), id: snapshot.id } as T) : null;
+        },
+        onData,
+        (err) => {
+          console.error(`Error fetching cached ${path}:`, err);
+          if (onError) onError(err);
         }
-      },
-      (err) => {
-        console.error(`Error subscribing to ${path}:`, err);
-        if (onError) onError(err);
-      }
+      );
+    }
+
+    return subscribeSharedLive<T | null>(
+      `live:doc:${path}`,
+      (onNext, onErr) =>
+        onSnapshot(
+          doc(db, 'users', userId, collectionName, docId),
+          (snapshot) => {
+            if (snapshot.exists()) {
+              onNext({ ...snapshot.data(), id: snapshot.id } as T);
+            } else {
+              onNext(null);
+            }
+          },
+          (err) => {
+            console.error(`Error subscribing to ${path}:`, err);
+            onErr(err);
+          }
+        ),
+      onData,
+      onError
     );
   },
 
   /**
-   * Check whether the user already has costing data stored in Firestore
+   * Check whether the user already has costing data stored in Firestore.
+   * Uses a cached sentinel + `limit(1)` queries so it never scans entire collections.
    */
   async hasUserData(userId: string): Promise<boolean> {
     if (!userId || !db) return false;
+    if (hasUserDataSentinel(userId)) return true;
     try {
-      const [settingsSnap, ingSnap, menuSnap] = await Promise.all([
-        getDoc(doc(db, 'users', userId, COST_COLLECTIONS.SETTINGS, 'default')),
-        getDocs(collection(db, 'users', userId, COST_COLLECTIONS.INGREDIENTS)),
-        getDocs(collection(db, 'users', userId, COST_COLLECTIONS.MENUS)),
+      const settingsSnap = await getDoc(doc(db, 'users', userId, COST_COLLECTIONS.SETTINGS, 'default'));
+      if (settingsSnap.exists()) {
+        markUserDataSentinel(userId);
+        return true;
+      }
+      const [ingSnap, menuSnap] = await Promise.all([
+        getDocs(query(collection(db, 'users', userId, COST_COLLECTIONS.INGREDIENTS), limit(1))),
+        getDocs(query(collection(db, 'users', userId, COST_COLLECTIONS.MENUS), limit(1))),
       ]);
-      return settingsSnap.exists() || !ingSnap.empty || !menuSnap.empty;
+      const exists = !ingSnap.empty || !menuSnap.empty;
+      if (exists) markUserDataSentinel(userId);
+      return exists;
     } catch (err) {
       console.warn('Error checking user costing cloud state:', err);
       return false;
@@ -309,7 +427,8 @@ export const FirebaseSyncService = {
    * and convert them into DailySalesRecord[] for ExecutiveDashboard, P&L, and Break-Even.
    */
   async pullDailySales(
-    userId?: string
+    userId?: string,
+    preloadedSummaries?: DailySummaryDoc[]
   ): Promise<{ success: boolean; data: DailySalesRecord[]; error?: string }> {
     try {
       const uid = userId || auth?.currentUser?.uid;
@@ -317,11 +436,12 @@ export const FirebaseSyncService = {
         return { success: true, data: StorageService.getDailySales() };
       }
 
-      const [summariesSnap, cloudSalesSnap] = await Promise.all([
-        getDocs(collection(db, 'users', uid, 'dailySummaries')),
-        getDocs(collection(db, 'users', uid, COST_COLLECTIONS.DAILY_SALES)),
-      ]);
-      const summaries = summariesSnap.docs.map((docSnap) => docSnap.data() as DailySummaryDoc);
+      const summaries = preloadedSummaries
+        ? preloadedSummaries
+        : (await getDocs(collection(db, 'users', uid, 'dailySummaries'))).docs.map(
+            (docSnap) => docSnap.data() as DailySummaryDoc
+          );
+      const cloudSalesSnap = await getDocs(collection(db, 'users', uid, COST_COLLECTIONS.DAILY_SALES));
       const localRecords = StorageService.getDailySales();
       const cloudMap = new Map<string, DailySalesRecord>();
       for (const rec of localRecords) {

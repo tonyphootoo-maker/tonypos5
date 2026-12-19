@@ -91,7 +91,11 @@ import {
   WhatShouldIDoAdvice,
 } from '../costing/types/domain';
 import { StorageService } from '../costing/services/storageService';
-import { FirebaseSyncService, COST_COLLECTIONS } from '../costing/services/firebaseSyncService';
+import {
+  FirebaseSyncService,
+  COST_COLLECTIONS,
+  convertDailySummariesToSalesRecords,
+} from '../costing/services/firebaseSyncService';
 import {
   calculateDetailedBreakEven,
   convertExpenseToMonthly,
@@ -253,13 +257,16 @@ export const UnifiedFinanceHubPage: React.FC<Props> = ({
         subscribeCollection<OptionGroupDoc>('optionGroups', (g) => isMounted && setOptionGroups(g)),
         subscribeOwnerOnlineOrders(user.uid, (orders) => isMounted && setOnlineOrders(orders)),
 
-        // Auto-sync dailySummaries -> costDailySales
-        subscribeCollection<DailySummaryDoc>('dailySummaries', async () => {
+        // Auto-sync dailySummaries -> costDailySales in memory (zero extra Firestore reads)
+        subscribeCollection<DailySummaryDoc>('dailySummaries', (summaries) => {
+          if (!isMounted) return;
           try {
-            const res = await FirebaseSyncService.pullDailySales(user.uid);
-            if (res.success && isMounted) {
-              setCostDailySales(res.data);
-            }
+            const merged = convertDailySummariesToSalesRecords(
+              summaries,
+              StorageService.getDailySales()
+            );
+            StorageService.saveDailySales(merged);
+            setCostDailySales(merged);
           } catch (err) {
             console.warn('POS dailySummaries live bridge warning:', err);
           }
