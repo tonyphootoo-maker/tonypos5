@@ -1622,11 +1622,12 @@ export function renderReceiptLinesToEscPos(
       const lineHeight = line.fontSizePx ? Math.round(px * 1.28) : px + lineGapAdd;
       const baselineOffset = Math.round(lineHeight * 0.25);
       const qtyStr = String(line.qty);
-      const boxStroke = Math.max(2, Math.round(2 * scale));
-      const boxPadX = Math.round(10 * scale);
-      const boxH = Math.round(px * 1.18);
-      const gapAfterBox = Math.round(7 * scale);
-      const gapAfterX = Math.round(7 * scale);
+      const isCompactPx = typeof line.fontSizePx === 'number' && line.fontSizePx < 24;
+      const boxStroke = isCompactPx ? Math.max(1, Math.round(1.5)) : Math.max(2, Math.round(2 * scale));
+      const boxPadX = isCompactPx ? Math.max(4, Math.round(px * 0.28)) : Math.round(10 * scale);
+      const boxH = Math.round(px * (isCompactPx ? 1.28 : 1.18));
+      const gapAfterBox = isCompactPx ? 4 : Math.round(7 * scale);
+      const gapAfterX = isCompactPx ? 4 : Math.round(7 * scale);
 
       mctx.font = font;
       const qtyW = mctx.measureText(qtyStr).width;
@@ -2873,7 +2874,7 @@ export function buildKitchenTicketLines(
       type: 'kitchen_item',
       qty: item.quantity,
       text: dishTitle,
-      fontSizePx: 50,
+      fontSizePx: 15,
     });
     if (item.options && item.options.length > 0) {
       for (const opt of item.options) {
@@ -2886,7 +2887,7 @@ export function buildKitchenTicketLines(
         lines.push({
           type: 'subitem',
           text: `+ ${cleanChoice}${qtyTxt}`,
-          fontSizePx: 50,
+          fontSizePx: 15,
         });
       }
     }
@@ -2895,7 +2896,7 @@ export function buildKitchenTicketLines(
         type: 'subitem',
         text: `* ${item.notes}`,
         italic: true,
-        fontSizePx: 50,
+        fontSizePx: 15,
       });
     }
     if (i < kitchenItems.length - 1) {
