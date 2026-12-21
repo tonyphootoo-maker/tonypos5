@@ -1381,6 +1381,15 @@ export function getThermalTopHeaderMarginRasterPx(
   return getThermalBottomMarginRasterPx(2, paperWidth);
 }
 
+export function getThermalFooterMarginRasterPx(
+  bottomFeedLines: PrintBottomFeedLines = 2,
+  paperWidth: ThermalPaperWidth = '58mm'
+): number {
+  // Always leave at least 2 blank lines after the last text on every bill/slip
+  const effectiveLines: PrintBottomFeedLines = bottomFeedLines === 3 ? 3 : 2;
+  return getThermalBottomMarginRasterPx(effectiveLines, paperWidth);
+}
+
 function loadImageElement(
   primarySrc: string,
   fallbackSrc?: string
@@ -1788,7 +1797,12 @@ export function renderReceiptLinesToEscPos(
     }
   }
 
-  const bottomMarginPx = getThermalBottomMarginRasterPx(bottomFeedLines, paperWidth);
+  const effectiveBottomFeedLines: PrintBottomFeedLines =
+    bottomFeedLines === 3 ? 3 : 2;
+  const bottomMarginPx = getThermalFooterMarginRasterPx(
+    effectiveBottomFeedLines,
+    paperWidth
+  );
   const totalHeight = Math.max(64, cursorY + bottomMarginPx);
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -1808,7 +1822,7 @@ export function renderReceiptLinesToEscPos(
   const imgData = ctx.getImageData(0, 0, width, totalHeight);
   return encodeEscPosRasterBands(imgData.data, width, totalHeight, {
     bandHeight: isFast ? 200 : 128,
-    feedLines: getThermalBottomFeedEscLines(bottomFeedLines),
+    feedLines: getThermalBottomFeedEscLines(effectiveBottomFeedLines),
     cutPaper,
     luminanceThreshold: 170,
     // Keep continuous 1:1 raster rows so 58mm/80mm firmware never collapses ESC J gaps into overlapping lines
@@ -2881,7 +2895,7 @@ export function buildKitchenTicketLines(
       type: 'kitchen_item',
       qty: item.quantity,
       text: dishTitle,
-      fontSizePx: 35,
+      fontSizePx: 20,
     });
     if (item.options && item.options.length > 0) {
       for (const opt of item.options) {
@@ -2894,7 +2908,7 @@ export function buildKitchenTicketLines(
         lines.push({
           type: 'subitem',
           text: `+ ${cleanChoice}${qtyTxt}`,
-          fontSizePx: 35,
+          fontSizePx: 20,
         });
       }
     }
@@ -2903,7 +2917,7 @@ export function buildKitchenTicketLines(
         type: 'subitem',
         text: `* ${item.notes}`,
         italic: true,
-        fontSizePx: 35,
+        fontSizePx: 20,
       });
     }
     if (i < kitchenItems.length - 1) {
@@ -3328,7 +3342,7 @@ export async function renderDeliveryAddressCanvas(params: {
     addTextBlock(`ออเดอร์: ${orderNote}`, 33 * fontScale, 700, 1.28, 'left');
   }
 
-  const bottomMarginPx = getThermalBottomMarginRasterPx(bottomFeedLines, paperWidth);
+  const bottomMarginPx = getThermalFooterMarginRasterPx(bottomFeedLines, paperWidth);
   totalDrawHeight += bottomMarginPx;
 
   const canvas = document.createElement('canvas');
@@ -3411,7 +3425,7 @@ export async function renderGrabOrderCanvas(params: {
 
   const topPad = getThermalTopHeaderMarginRasterPx(paperWidth);
   const gap = Math.round(10 * scale80);
-  const bottomMarginPx = getThermalBottomMarginRasterPx(bottomFeedLines, paperWidth);
+  const bottomMarginPx = getThermalFooterMarginRasterPx(bottomFeedLines, paperWidth);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -3451,9 +3465,12 @@ export async function printCanvasToThermalPrinter(
     options?.bottomFeedLines ?? currentState.config.bottomFeedLines ?? 2;
   const cutPaper = options?.cutPaper ?? currentState.config.cutPaperOnFinish;
 
+  const effectiveBottomFeedLines: PrintBottomFeedLines =
+    bottomFeedLines === 3 ? 3 : 2;
+
   const escPosBytes = encodeEscPosRasterBands(imgData.data, canvas.width, canvas.height, {
     bandHeight: speedMode === 'fast' ? 200 : 128,
-    feedLines: getThermalBottomFeedEscLines(bottomFeedLines),
+    feedLines: getThermalBottomFeedEscLines(effectiveBottomFeedLines),
     cutPaper,
     luminanceThreshold: 170,
     skipBlankRows: false,

@@ -13,6 +13,7 @@ import {
   getKitchenTicketPrintSequence,
   getThermalBottomFeedEscLines,
   getThermalBottomMarginRasterPx,
+  getThermalFooterMarginRasterPx,
   getThermalTopHeaderMarginRasterPx,
   getThermalFontSizes,
   getThermalPaperSpec,
@@ -451,17 +452,23 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
 
     expect(getThermalTopHeaderMarginRasterPx('58mm')).toBe(128);
     expect(getThermalTopHeaderMarginRasterPx('80mm')).toBe(Math.round(128 * 1.2));
+    expect(getThermalFooterMarginRasterPx(1, '58mm')).toBe(128);
+    expect(getThermalFooterMarginRasterPx(2, '58mm')).toBe(128);
+    expect(getThermalFooterMarginRasterPx(3, '58mm')).toBe(192);
+    expect(getThermalFooterMarginRasterPx(2, '80mm')).toBe(Math.round(128 * 1.2));
     const printerSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/utils/bluetoothPrinter.ts'),
       'utf8'
     );
     expect(printerSrc).toContain('let cursorY = getThermalTopHeaderMarginRasterPx(paperWidth);');
     expect(printerSrc).toContain('const topPad = getThermalTopHeaderMarginRasterPx(paperWidth);');
+    expect(printerSrc).toContain('getThermalFooterMarginRasterPx(');
     const receiptModalSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/ReceiptModal.tsx'),
       'utf8'
     );
     expect(receiptModalSrc).toContain('px-4 pt-12');
+    expect(receiptModalSrc).toContain("bottomFeedLines === 3 ? 'pb-16' : 'pb-12'");
 
     const cfgLarge = updateBluetoothPrinterConfig({
       paperWidth: '58mm',

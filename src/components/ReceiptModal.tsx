@@ -46,8 +46,7 @@ export const ReceiptModal: React.FC<Props> = ({
   const { logoUrl, showLogoOnReceipt } = useThermalReceiptLogo(settings);
   const paperWidth = printer.config.paperWidth;
   const bottomFeedLines = printer.config.bottomFeedLines ?? 2;
-  const bottomFeedPadCls =
-    bottomFeedLines === 1 ? 'pb-8' : bottomFeedLines === 3 ? 'pb-16' : 'pb-12';
+  const bottomFeedPadCls = bottomFeedLines === 3 ? 'pb-16' : 'pb-12';
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
   const t = translations[lang];
