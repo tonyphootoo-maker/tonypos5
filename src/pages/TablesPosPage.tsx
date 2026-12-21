@@ -213,6 +213,7 @@ interface Props {
   onAddressPrintActiveChange?: (isActive: boolean) => void;
   onSettingsUpdated?: (newSettings: SettingsDoc, uploadedLogoDataUrl?: string | null) => void;
   onOpenFloorPlan?: () => void;
+  onOpenBluetoothPrinter?: () => void;
   onOpenOnlineOrdersPage?: () => void;
   onEditDish?: (dish: DishDoc, categoryId?: string | null) => void;
   onOpenCentralRecipe?: (target: { variantId?: string; menuId?: string }) => void;
@@ -231,6 +232,7 @@ export const TablesPosPage: React.FC<Props> = ({
   onAddressPrintActiveChange,
   onSettingsUpdated,
   onOpenFloorPlan,
+  onOpenBluetoothPrinter,
   onEditDish,
   onOpenCentralRecipe,
   onRegisterHeaderActions,
@@ -258,6 +260,17 @@ export const TablesPosPage: React.FC<Props> = ({
   const [topViewMode, setTopViewMode] = useState<'bills' | 'floor' | 'online' | 'rider' | 'address_print'>('bills');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null); // null = bills/floor/online/rider/address_print view visible
   const [selectedOnlineOrderId, setSelectedOnlineOrderId] = useState<string | null>(null);
+  const [cashDrawerToast, setCashDrawerToast] = useState<{
+    status: 'opened' | 'error';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!cashDrawerToast) return;
+    const ms = cashDrawerToast.status === 'error' ? 9000 : 3500;
+    const timer = window.setTimeout(() => setCashDrawerToast(null), ms);
+    return () => window.clearTimeout(timer);
+  }, [cashDrawerToast]);
   const btPrinter = useBluetoothPrinter();
   const [printingOnlineOrder, setPrintingOnlineOrder] = useState<OnlineOrderDoc | null>(null);
   const [printingOnlineOrderAutoPrint, setPrintingOnlineOrderAutoPrint] = useState(false);
@@ -5714,7 +5727,7 @@ export const TablesPosPage: React.FC<Props> = ({
             settings={settings}
             lang={lang}
             onClose={() => setIsPaymentModalOpen(false)}
-            onPaymentSuccess={(paidBill) => {
+            onPaymentSuccess={(paidBill, drawerFeedback) => {
               setIsPaymentModalOpen(false);
               setIsReceiptModalOpen(false);
               setReceiptBillToView(null);
@@ -5727,6 +5740,24 @@ export const TablesPosPage: React.FC<Props> = ({
               setSelectedChannelId('dine_in');
               setSelectedCategoryId(null);
               setTopViewMode('bills');
+              if (drawerFeedback?.status === 'opened') {
+                setCashDrawerToast({
+                  status: 'opened',
+                  message:
+                    lang === 'th'
+                      ? 'ส่งคำสั่งเปิดลิ้นชักเก็บเงินแล้ว'
+                      : 'Cash drawer kick pulse sent.',
+                });
+              } else if (drawerFeedback?.status === 'error') {
+                setCashDrawerToast({
+                  status: 'error',
+                  message:
+                    drawerFeedback.message ||
+                    (lang === 'th'
+                      ? 'ไม่สามารถเปิดลิ้นชักเก็บเงินได้ กรุณาตรวจสอบการเชื่อมต่อ'
+                      : 'Could not open cash drawer. Check connection.'),
+                });
+              }
             }}
           />
         );
@@ -7499,6 +7530,41 @@ export const TablesPosPage: React.FC<Props> = ({
           if (!isExecutingFloorPick) setPendingFloorPickTarget(null);
         }}
       />
+
+      {cashDrawerToast && (
+        <div
+          role="status"
+          className={`fixed bottom-4 right-4 z-[70] max-w-sm rounded-xl border shadow-lg px-4 py-3 flex items-start gap-3 ${
+            cashDrawerToast.status === 'opened'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex-1 min-w-0 text-xs font-semibold leading-snug">
+            <div>{cashDrawerToast.message}</div>
+            {cashDrawerToast.status === 'error' && onOpenBluetoothPrinter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCashDrawerToast(null);
+                  onOpenBluetoothPrinter();
+                }}
+                className="mt-2 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+              >
+                {lang === 'th' ? 'เชื่อมต่อเครื่องพิมพ์ / ลิ้นชัก' : 'Connect Printer / Drawer'}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCashDrawerToast(null)}
+            aria-label={lang === 'th' ? 'ปิดการแจ้งเตือน' : 'Dismiss'}
+            className="text-slate-500 hover:text-slate-900 p-0.5 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

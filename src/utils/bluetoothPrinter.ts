@@ -24,7 +24,7 @@ export type PrinterConnectionTransport = 'bluetooth' | 'usb' | 'serial';
 export type PrintSpeedMode = 'fast' | 'high_quality';
 export type PrintFontSize = 'normal' | 'large' | 'xlarge';
 export type PrintBottomFeedLines = 1 | 2 | 3;
-export type CashDrawerPin = 'pin2' | 'pin5';
+export type CashDrawerPin = 'pin2' | 'pin5' | 'both';
 export type ReceiptPrintLanguage = 'th' | 'en';
 export type KitchenTicketPrintMode = 'en_1' | 'th_1' | 'en_1_th_1' | 'en_1_th_2';
 
@@ -217,7 +217,7 @@ export const DEFAULT_BLUETOOTH_PRINTER_CONFIG: BluetoothPrinterConfig = {
   preferredTransport: 'bluetooth',
   serialBaudRate: 9600,
   openCashDrawerOnCash: true,
-  cashDrawerPin: 'pin2',
+  cashDrawerPin: 'both',
   receiptPrintLang: 'th',
   kitchenTicketPrintMode: 'th_1',
 };
@@ -335,7 +335,12 @@ export function loadBluetoothPrinterConfig(): BluetoothPrinterConfig {
         typeof parsed.openCashDrawerOnCash === 'boolean'
           ? parsed.openCashDrawerOnCash
           : true,
-      cashDrawerPin: parsed.cashDrawerPin === 'pin5' ? 'pin5' : 'pin2',
+      cashDrawerPin:
+        parsed.cashDrawerPin === 'pin2' ||
+        parsed.cashDrawerPin === 'pin5' ||
+        parsed.cashDrawerPin === 'both'
+          ? parsed.cashDrawerPin
+          : 'both',
       receiptPrintLang: parsed.receiptPrintLang === 'en' ? 'en' : 'th',
       kitchenTicketPrintMode:
         parsed.kitchenTicketPrintMode === 'en_1' ||
@@ -2799,13 +2804,24 @@ export async function printPosBillBluetooth(
 
 /**
  * Standard ESC/POS cash drawer kick pulse for RJ11/RJ12 (DK port) drawers
- * such as Posiflex, Epson, Xprinter, and Sunmi thermal printers.
+ * such as Posiflex, Epson, Xprinter, Rongta, Bixolon, and Sunmi printers.
  * - Pin 2: ESC p 0 25 250  -> [0x1B, 0x70, 0x00, 0x19, 0xFA] (50ms ON / 500ms OFF)
  * - Pin 5: ESC p 1 25 250  -> [0x1B, 0x70, 0x01, 0x19, 0xFA]
+ * - Both:  ESC p 0 & 1 (100ms ON / 500ms OFF) + real-time DLE DC4 1 m 5
  */
-export function buildCashDrawerKickCommand(pin: CashDrawerPin = 'pin2'): Uint8Array {
-  const m = pin === 'pin5' ? 0x01 : 0x00;
-  return new Uint8Array([0x1b, 0x70, m, 0x19, 0xfa]);
+export function buildCashDrawerKickCommand(pin: CashDrawerPin = 'both'): Uint8Array {
+  if (pin === 'pin2') {
+    return new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+  }
+  if (pin === 'pin5') {
+    return new Uint8Array([0x1b, 0x70, 0x01, 0x19, 0xfa]);
+  }
+  return new Uint8Array([
+    0x1b, 0x70, 0x00, 0x32, 0xfa, // ESC p Pin 2 (100ms ON / 500ms OFF)
+    0x1b, 0x70, 0x01, 0x32, 0xfa, // ESC p Pin 5 (100ms ON / 500ms OFF)
+    0x10, 0x14, 0x01, 0x00, 0x05, // DLE DC4 real-time pulse Pin 2
+    0x10, 0x14, 0x01, 0x01, 0x05, // DLE DC4 real-time pulse Pin 5
+  ]);
 }
 
 /**
@@ -2821,9 +2837,44 @@ export function shouldOpenCashDrawerForPayments(
   );
 }
 
+async function tryRestoreAnyPairedPrinter(): Promise<PrinterConnectionTransport | null> {
+  if (activeUsbDevice?.opened && activeUsbOutEndpointNum !== null) return 'usb';
+  if (activeSerialPort?.writable) return 'serial';
+  if (activeDevice?.gatt?.connected && activeWriteChar) return 'bluetooth';
+
+  const preferredOrder: PrinterConnectionTransport[] = [];
+  const last = currentState.config.lastTransport;
+  if (last) preferredOrder.push(last);
+  for (const t of ['usb', 'serial', 'bluetooth'] as const) {
+    if (!preferredOrder.includes(t)) preferredOrder.push(t);
+  }
+
+  for (const transport of preferredOrder) {
+    if (transport === 'usb') {
+      const usb = await tryRestorePairedUsbFromBrowser();
+      if (usb?.opened && activeUsbOutEndpointNum !== null) return 'usb';
+    } else if (transport === 'serial') {
+      const port = await tryRestorePairedSerialFromBrowser();
+      if (port?.writable) return 'serial';
+    } else {
+      const ble = await tryRestorePairedDeviceFromBrowser();
+      if (ble?.gatt) return 'bluetooth';
+    }
+  }
+  return null;
+}
+
 export async function openCashDrawerBluetooth(overridePin?: CashDrawerPin): Promise<void> {
-  const pin: CashDrawerPin = overridePin ?? currentState.config.cashDrawerPin ?? 'pin2';
+  const pin: CashDrawerPin = overridePin ?? currentState.config.cashDrawerPin ?? 'both';
   const pulse = buildCashDrawerKickCommand(pin);
+
+  const restored = await tryRestoreAnyPairedPrinter();
+  if (!restored) {
+    throw new Error(
+      'ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ความร้อน หรือพอร์ตลิ้นชักเก็บเงิน (กรุณาเชื่อมต่อผ่าน USB / USB Serial / Bluetooth)'
+    );
+  }
+
   await sendBytesQueued(pulse);
 }
 

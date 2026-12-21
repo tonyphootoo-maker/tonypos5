@@ -626,6 +626,15 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
   it('generates standard ESC/POS cash drawer kick pulses and triggers strictly for positive cash payments only', () => {
     expect(Array.from(buildCashDrawerKickCommand('pin2'))).toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
     expect(Array.from(buildCashDrawerKickCommand('pin5'))).toEqual([0x1b, 0x70, 0x01, 0x19, 0xfa]);
+    expect(Array.from(buildCashDrawerKickCommand('both'))).toEqual([
+      0x1b, 0x70, 0x00, 0x32, 0xfa,
+      0x1b, 0x70, 0x01, 0x32, 0xfa,
+      0x10, 0x14, 0x01, 0x00, 0x05,
+      0x10, 0x14, 0x01, 0x01, 0x05,
+    ]);
+    expect(Array.from(buildCashDrawerKickCommand())).toEqual(
+      Array.from(buildCashDrawerKickCommand('both'))
+    );
 
     // Cash opens drawer
     expect(shouldOpenCashDrawerForPayments([{ method: 'cash', amount: 150 }])).toBe(true);
@@ -651,6 +660,13 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     );
     expect(paymentModalSource).toContain('shouldOpenCashDrawerForPayments(finalizedPayments)');
     expect(paymentModalSource).toContain('openCashDrawerBluetooth()');
+    expect(paymentModalSource).toContain('drawerFeedback');
+
+    const printerSource = fs.readFileSync(
+      path.resolve(__dirname, '../bluetoothPrinter.ts'),
+      'utf-8'
+    );
+    expect(printerSource).toContain('tryRestoreAnyPairedPrinter');
 
     const printerModalSource = fs.readFileSync(
       path.resolve(__dirname, '../../components/BluetoothPrinterModal.tsx'),
@@ -659,6 +675,7 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(printerModalSource).toContain('handleTestCashDrawer');
     expect(printerModalSource).toContain('openCashDrawerOnCash');
     expect(printerModalSource).toContain('cashDrawerPin');
+    expect(printerModalSource).toContain('Pin 2+5');
   });
 
   it('supports persistent receipt print language (TH/EN) and 4 kitchen ticket copy/language modes with dividers', () => {

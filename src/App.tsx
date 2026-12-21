@@ -955,6 +955,7 @@ export default function App() {
             onAddressPrintActiveChange={setIsPosAddressPrintVisible}
             onSettingsUpdated={handleSettingsUpdated}
             onOpenFloorPlan={() => setCurrentPage('floor_plan')}
+            onOpenBluetoothPrinter={() => setIsBluetoothPrinterOpen(true)}
             onRegisterHeaderActions={(actions) => {
               posHeaderActionsRef.current = actions;
             }}

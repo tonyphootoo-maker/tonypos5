@@ -12,7 +12,6 @@ import {
   Settings,
   LogOut,
   Clock,
-  Sparkles,
   Calculator,
   BookOpen,
   Beef,
@@ -24,12 +23,13 @@ import {
   Volume2,
   VolumeX,
   Music2,
-  Bluetooth,
   BluetoothConnected,
   Usb,
   Printer,
   ChevronDown,
   ChevronUp,
+  Check,
+  Wifi,
 } from 'lucide-react';
 import {
   KitchenTicketPrintMode,
@@ -131,8 +131,7 @@ type NavMenuActionId = AppPage | 'customer_database';
 interface MenuItemDef {
   id: NavMenuActionId;
   label: string;
-  desc: { en: string; th: string };
-  icon: React.ReactNode;
+  icon: React.ComponentType<{ className?: string }>;
 }
 
 interface MenuGroupDef {
@@ -188,189 +187,188 @@ export const Navigation: React.FC<Props> = ({
       : 'EN+TH×2';
   const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
   const isUsbActive = printer.transport === 'usb' || printer.transport === 'serial';
+  const printerTransportShort =
+    printer.transport === 'usb'
+      ? 'USB'
+      : printer.transport === 'serial'
+      ? 'Serial'
+      : 'BT';
   const onToggleLang = propOnToggleLang ?? ctxToggleLang;
   const t = translations[lang];
 
-  // Close on Escape key press
+  // Close on Escape key press & lock body scroll while drawer is open
   useEffect(() => {
     if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen]);
 
-  const menuGroups: MenuGroupDef[] = [
+  const primaryGroups: MenuGroupDef[] = [
     {
-      title: { th: 'ระบบขายหน้าร้าน (POS)', en: 'POS Operations' },
+      title: { th: 'การขายหน้าร้าน', en: 'Point of Sale' },
       items: [
         {
           id: 'pos',
           label: t.nav.tablesPos,
-          desc: {
-            th: 'จัดการโต๊ะ สั่งอาหาร และคิดเงิน',
-            en: 'Floor plan, takeaway & checkout',
-          },
-          icon: <LayoutGrid className="w-5 h-5 text-orange-600" />,
+          icon: LayoutGrid,
         },
         {
           id: 'floor_plan',
           label: t.nav.floorPlan,
-          desc: {
-            th: 'ลากวาง ย่อ-ขยาย เลือกรูปแบบโต๊ะ & เก้าอี้',
-            en: 'Drag, resize & customize tables & chairs',
-          },
-          icon: <Layers className="w-5 h-5 text-amber-600" />,
+          icon: Layers,
+        },
+        {
+          id: 'bills',
+          label: t.nav.billsHistory,
+          icon: Receipt,
         },
         ...(onOpenCustomerDatabase
           ? [
               {
                 id: 'customer_database' as const,
                 label: lang === 'th' ? 'ฐานข้อมูลลูกค้า' : 'Customers',
-                desc: {
-                  th: 'จัดการรายชื่อลูกค้า ที่อยู่ และเบอร์โทรจัดส่ง',
-                  en: 'Manage customer directory & delivery addresses',
-                },
-                icon: <Users className="w-5 h-5 text-orange-600" />,
+                icon: Users,
               },
             ]
           : []),
-        {
-          id: 'option_groups',
-          label: t.nav.optionGroups,
-          desc: {
-            th: 'ท็อปปิ้ง ระดับความหวาน ตัวเลือกเสริม',
-            en: 'Toppings, options & modifier groups',
-          },
-          icon: <Sliders className="w-5 h-5 text-amber-600" />,
-        },
-        {
-          id: 'bills',
-          label: t.nav.billsHistory,
-          desc: {
-            th: 'ประวัติบิลทั้งหมด พิมพ์ใบเสร็จซ้ำ',
-            en: 'Bills history & receipt reprint',
-          },
-          icon: <Receipt className="w-5 h-5 text-orange-600" />,
-        },
       ],
     },
     {
-      title: { th: 'คำนวณต้นทุน & สูตรอาหาร', en: 'Food Cost & Recipes' },
+      title: { th: 'เมนู & ต้นทุน', en: 'Menu & Costing' },
       items: [
-        {
-          id: 'cost_quick_calculator',
-          label: lang === 'th' ? 'เครื่องคิดเลขต้นทุนด่วน' : 'Quick Cost Calculator',
-          desc: {
-            th: 'คำนวณต้นทุนต่อจานและราคาขาย Delivery ทันที',
-            en: 'Interactive recipe & delivery pricing simulator',
-          },
-          icon: <Calculator className="w-5 h-5 text-orange-600" />,
-        },
         {
           id: 'cost_food_cost',
           label: lang === 'th' ? 'ต้นทุนอาหาร / เมนู' : 'Food Cost / Menu',
-          desc: {
-            th: 'วิเคราะห์ต้นทุนอาหาร & ตารางราคาขาย',
-            en: 'Menu food cost & channel pricing sheet',
-          },
-          icon: <UtensilsCrossed className="w-5 h-5 text-amber-600" />,
+          icon: UtensilsCrossed,
+        },
+        {
+          id: 'option_groups',
+          label: t.nav.optionGroups,
+          icon: Sliders,
         },
         {
           id: 'cost_recipes',
           label: lang === 'th' ? 'คลังสูตรอาหารกลาง' : 'Base Recipe Builder',
-          desc: {
-            th: 'สูตรอาหารมาตรฐานชั่งตวงตามสัดส่วน',
-            en: 'Standardized dish recipe cards',
-          },
-          icon: <BookOpen className="w-5 h-5 text-orange-700" />,
+          icon: BookOpen,
         },
         {
           id: 'cost_ingredients',
           label: lang === 'th' ? 'วัตถุดิบ & Yield Lab' : 'Ingredients & Yield Lab',
-          desc: {
-            th: 'ราคา AP / EP และ % สูญเสียจากการเตรียม',
-            en: 'AP/EP costing, yield lab & price history',
-          },
-          icon: <Beef className="w-5 h-5 text-rose-600" />,
+          icon: Beef,
+        },
+        {
+          id: 'cost_quick_calculator',
+          label: lang === 'th' ? 'เครื่องคิดเลขต้นทุนด่วน' : 'Quick Cost Calculator',
+          icon: Calculator,
         },
       ],
     },
     {
-      title: { th: 'การเงิน บริหาร & รายงาน P&L', en: 'Finance & Executive P&L' },
+      title: { th: 'การเงิน & รายงาน', en: 'Finance & Reports' },
       items: [
         {
           id: 'finance_hub',
           label: lang === 'th' ? 'การเงิน บริหาร & รายงาน P&L' : 'Finance & Executive P&L',
-          desc: {
-            th: 'รวม KPI บริหาร งบ P&L ยอดขาย ค่าใช้จ่าย ค่าแรง และจุดคุ้มทุน',
-            en: 'Unified KPIs, P&L, daily sales, expenses, labor & break-even',
-          },
-          icon: <CircleDollarSign className="w-5 h-5 text-emerald-600" />,
+          icon: CircleDollarSign,
         },
-      ],
-    },
-    {
-      title: { th: 'Excel สำรองข้อมูล & ตั้งค่า', en: 'Excel, Backup & Settings' },
-      items: [
         {
           id: 'cost_reports',
-          label: lang === 'th' ? 'รายงาน & นำเข้า/ส่งออก Excel' : 'Reports & Excel (.xlsx)',
-          desc: {
-            th: 'ส่งออก/นำเข้าไฟล์ Excel และรายการตรวจสอบ',
-            en: 'Excel workbook import/export & review queue',
-          },
-          icon: <FileSpreadsheet className="w-5 h-5 text-emerald-700" />,
-        },
-        {
-          id: 'backup',
-          label: t.nav.backup,
-          desc: {
-            th: 'สำรอง กู้คืน ส่งออก นำเข้า JSON',
-            en: 'Export, import & cloud database sync',
-          },
-          icon: <DatabaseBackup className="w-5 h-5 text-blue-600" />,
-        },
-        {
-          id: 'cost_settings',
-          label: lang === 'th' ? 'เกณฑ์ต้นทุน GP & Q-Factor' : 'Costing Benchmarks',
-          desc: {
-            th: 'ตั้งค่า Target FC%, GP+VAT, Q-Factor & ไอคอน',
-            en: 'Target FC%, Delivery GP, Q-Factor & icon',
-          },
-          icon: <Settings className="w-5 h-5 text-amber-700" />,
-        },
-        {
-          id: 'settings',
-          label: t.nav.settings,
-          desc: {
-            th: 'ข้อมูลร้าน ภาษี ค่าบริการ หัวใบเสร็จ POS',
-            en: 'Store profile, VAT & receipt settings',
-          },
-          icon: <Settings className="w-5 h-5 text-neutral-600" />,
+          label: lang === 'th' ? 'รายงาน & Excel (.xlsx)' : 'Reports & Excel (.xlsx)',
+          icon: FileSpreadsheet,
         },
       ],
     },
   ];
 
+  const settingsGroup: MenuGroupDef = {
+    title: { th: 'ตั้งค่าระบบ', en: 'Settings' },
+    items: [
+      {
+        id: 'backup',
+        label: t.nav.backup,
+        icon: DatabaseBackup,
+      },
+      {
+        id: 'cost_settings',
+        label: lang === 'th' ? 'เกณฑ์ต้นทุน GP & Q-Factor' : 'Costing Benchmarks',
+        icon: Sliders,
+      },
+      {
+        id: 'settings',
+        label: t.nav.settings,
+        icon: Settings,
+      },
+    ],
+  };
+
+  const renderNavGroup = (group: MenuGroupDef) => (
+    <nav key={group.title.en} aria-label={group.title[lang]} className="space-y-0.5">
+      <div className="px-3 pb-1.5 text-[11px] font-semibold tracking-wide text-slate-400">
+        {group.title[lang]}
+      </div>
+      {group.items.map((item) => {
+        const Icon = item.icon;
+        const isActive =
+          item.id === 'customer_database'
+            ? false
+            : item.id === 'finance_hub'
+            ? UNIFIED_FINANCE_PAGES.includes(currentPage)
+            : currentPage === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              if (item.id === 'customer_database') {
+                onOpenCustomerDatabase?.();
+              } else {
+                onSelectPage(item.id);
+              }
+              setIsOpen(false);
+            }}
+            className={`w-full h-10 px-3 rounded-lg flex items-center gap-3 text-left text-[13.5px] transition-colors cursor-pointer whitespace-nowrap ${
+              isActive
+                ? 'bg-orange-50 text-orange-700 font-semibold'
+                : 'text-slate-700 font-medium hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <Icon
+              className={`w-[18px] h-[18px] shrink-0 ${
+                isActive ? 'text-orange-600' : 'text-slate-400'
+              }`}
+            />
+            <span className="truncate">{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+
   const sidebarContent = (
-    <div className="fixed inset-0 z-50 flex pointer-events-auto">
+    <div className="fixed inset-0 z-50 flex pointer-events-auto" role="dialog" aria-modal="true">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-neutral-950/50 backdrop-blur-xs transition-opacity duration-200"
+        className="fixed inset-0 bg-slate-950/40 backdrop-blur-[1px] transition-opacity duration-200"
         onClick={() => setIsOpen(false)}
         aria-hidden="true"
       />
 
-      {/* Left Sidebar Bar: Spans from top all the way down to bottom */}
-      <div className="relative w-80 sm:w-88 max-w-[85vw] h-screen h-[100dvh] bg-[#F8FAFC] shadow-[16px_0_40px_-10px_rgba(15,23,42,0.22)] flex flex-col z-10 border-r border-slate-200">
-        {/* Drawer Header */}
-        <div className="p-4 bg-gradient-to-br from-orange-500 via-orange-600 to-red-600 text-white flex items-center justify-between shadow-[0_4px_0_rgba(154,52,18,0.3),0_10px_20px_-6px_rgba(234,88,12,0.3)] shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-white overflow-hidden flex items-center justify-center border-2 border-white/80 shadow-[0_3px_8px_rgba(0,0,0,0.16)] shrink-0">
+      {/* Standard Flat POS Sidebar Drawer */}
+      <aside className="relative w-[300px] sm:w-[320px] max-w-[88vw] h-[100dvh] bg-white border-r border-slate-200 shadow-2xl flex flex-col z-10 overflow-hidden">
+        {/* Compact Header */}
+        <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 bg-white">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-full bg-white overflow-hidden flex items-center justify-center border border-slate-200 shrink-0">
               <img
                 key={`nav-drawer-logo-${activeStoreLogoKey}`}
                 src={activeStoreLogoSrc}
@@ -379,161 +377,65 @@ export const Navigation: React.FC<Props> = ({
                 className="w-full h-full object-contain"
               />
             </div>
-            <div className="leading-tight">
-              <div className="flex items-center gap-1.5">
-                <span className="font-extrabold text-base tracking-tight">Tony&apos;s Kit</span>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-white/20 text-white">
-                  Pro
-                </span>
+            <div className="min-w-0 leading-tight">
+              <div className="font-bold text-sm text-slate-900 truncate">
+                {shopName || "Tony's Kit"}
+              </div>
+              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                {userEmail || (lang === 'th' ? 'บัญชีเจ้าของร้าน' : 'Owner account')}
               </div>
             </div>
           </div>
           <button
+            type="button"
             onClick={() => setIsOpen(false)}
             aria-label={lang === 'th' ? 'ปิดแถบเมนูด้านข้าง' : 'Close sidebar menu'}
-            className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer transition-colors active:scale-95"
+            className="w-9 h-9 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center cursor-pointer transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Menu Navigation Items (Scrollable from top to bottom) */}
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
-          {menuGroups.map((group) => (
-            <div key={group.title.en} className="space-y-1.5">
-              <div className="px-2.5 pt-1 pb-0.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                {group.title[lang]}
-              </div>
-              {group.items.map((item) => {
-                const isActive =
-                  item.id === 'customer_database'
-                    ? false
-                    : item.id === 'finance_hub'
-                    ? UNIFIED_FINANCE_PAGES.includes(currentPage)
-                    : currentPage === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      if (item.id === 'customer_database') {
-                        onOpenCustomerDatabase?.();
-                      } else {
-                        onSelectPage(item.id);
-                      }
-                      setIsOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-all cursor-pointer group ${
-                      isActive
-                        ? 'bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-[0_3px_0_#c2410c,0_8px_16px_-6px_rgba(234,88,12,0.32)]'
-                        : 'bg-white text-slate-700 hover:bg-orange-50/70 hover:text-orange-950 border border-slate-200/80 shadow-[0_2px_0_rgba(203,213,225,0.5)]'
-                    }`}
-                  >
-                    <div
-                      className={`p-1.5 rounded-xl shrink-0 transition-colors ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-slate-100 group-hover:bg-white'
-                      }`}
-                    >
-                      {item.icon}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs sm:text-sm font-bold truncate">{item.label}</span>
-                        {isActive && (
-                          <Sparkles className="w-3.5 h-3.5 text-amber-200 shrink-0" />
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
+        {/* Single Unified Scrollable Body — Zero Overlap on Any Screen Height */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 space-y-5">
+          {/* Primary Navigation Groups */}
+          {primaryGroups.map((group) => renderNavGroup(group))}
+
+          {/* Hardware & Store Operations (Shift, Printer/Drawer, Print Settings, Sound, Network) */}
+          <div className="pt-4 border-t border-slate-100 space-y-0.5">
+            <div className="px-3 pb-1.5 text-[11px] font-semibold tracking-wide text-slate-400">
+              {lang === 'th' ? 'ฮาร์ดแวร์ & การดำเนินงาน' : 'Hardware & Operations'}
             </div>
-          ))}
-        </div>
 
-        {/* Drawer Bottom Footer (Extends down to the very bottom) */}
-        <div className="p-3.5 border-t border-neutral-200 bg-neutral-50/90 shrink-0 space-y-2.5">
-          {/* Quick Utilities: Sound Alert, Printer, Wi-Fi */}
-          <div className="space-y-2">
-            {onToggleOnlineSound && (
-              <div className="flex items-stretch gap-1.5">
-                <button
-                  type="button"
-                  onClick={onToggleOnlineSound}
-                  aria-label={
-                    !onlineSoundEnabled
-                      ? lang === 'th'
-                        ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
-                        : 'Order sound muted (tap to enable)'
-                      : !onlineAudioUnlocked
-                      ? lang === 'th'
-                        ? 'เปิดเสียง'
-                        : 'Enable Sound'
-                      : lang === 'th'
-                      ? 'ระบบเสียงแจ้งเตือน'
-                      : 'Sound Alert'
-                  }
-                  className={`flex-1 h-9 px-3 rounded-xl text-xs font-bold flex items-center gap-2 border transition-all cursor-pointer active:scale-[0.99] ${
-                    !onlineSoundEnabled
-                      ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                      : !onlineAudioUnlocked
-                      ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                      : hasPendingOnlineOrders
-                      ? 'bg-red-50 text-red-700 border-red-300 animate-pulse'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                  }`}
-                >
-                  {onlineSoundEnabled ? (
-                    <Volume2
-                      className={`w-4 h-4 shrink-0 ${
-                        !onlineAudioUnlocked
-                          ? 'text-amber-600'
-                          : hasPendingOnlineOrders
-                          ? 'text-red-600'
-                          : 'text-emerald-600'
-                      }`}
-                    />
-                  ) : (
-                    <VolumeX className="w-4 h-4 shrink-0 text-slate-400" />
-                  )}
-                  <span className="truncate">
-                    {!onlineSoundEnabled
-                      ? lang === 'th'
-                        ? 'ปิดเสียงแจ้งเตือน'
-                        : 'Sound Muted'
-                      : !onlineAudioUnlocked
-                      ? lang === 'th'
-                        ? 'แตะเพื่อเปิดเสียงแจ้งเตือน'
-                        : 'Tap to Enable Sound'
-                      : lang === 'th'
-                      ? 'ระบบเสียงแจ้งเตือน: เปิด'
-                      : 'Alert Sound: ON'}
-                  </span>
-                </button>
-                {onOpenOrderSoundPicker && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOpen(false);
-                      onOpenOrderSoundPicker();
-                    }}
-                    aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
-                    title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
-                    className={`w-9 h-9 rounded-xl border text-xs font-bold flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0 ${
-                      !onlineSoundEnabled
-                        ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                        : !onlineAudioUnlocked
-                        ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                        : hasPendingOnlineOrders
-                        ? 'bg-red-50 text-red-700 border-red-300'
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    }`}
-                  >
-                    <Music2 className="w-4 h-4 shrink-0" />
-                  </button>
-                )}
-              </div>
-            )}
+            {/* Shift Row */}
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                onOpenShiftModal();
+              }}
+              className="w-full h-10 px-3 rounded-lg flex items-center justify-between gap-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Clock className="w-[18px] h-[18px] text-slate-400 shrink-0" />
+                <span className="truncate">{activeShift ? t.nav.shiftActive : t.nav.openShift}</span>
+              </span>
+              <span
+                className={`text-[11px] font-semibold shrink-0 whitespace-nowrap ${
+                  activeShift ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {activeShift
+                  ? lang === 'th'
+                    ? 'เปิดอยู่'
+                    : 'Active'
+                  : lang === 'th'
+                  ? 'ยังไม่เปิด'
+                  : 'Closed'}
+              </span>
+            </button>
 
+            {/* Printer & Cash Drawer Connection Row */}
             {onOpenBluetoothPrinter && (
               <button
                 type="button"
@@ -550,70 +452,66 @@ export const Navigation: React.FC<Props> = ({
                     ? `ตั้งค่าเครื่องพิมพ์ USB / Bluetooth (${printer.config.paperWidth})`
                     : `Connect USB / Bluetooth Printer (${printer.config.paperWidth})`
                 }
-                className={`w-full h-9 px-3 rounded-xl text-xs font-bold flex items-center justify-between gap-2 border transition-all cursor-pointer active:scale-[0.99] ${
-                  isBtConnected
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    : 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
-                }`}
+                className="w-full h-10 px-3 rounded-lg flex items-center justify-between gap-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
               >
-                <span className="flex items-center gap-2 min-w-0">
+                <span className="flex items-center gap-3 min-w-0">
                   {isUsbActive && isBtConnected ? (
-                    <Usb className="w-4 h-4 shrink-0 text-emerald-600" />
+                    <Usb className="w-[18px] h-[18px] text-emerald-600 shrink-0" />
                   ) : isBtConnected ? (
-                    <BluetoothConnected className="w-4 h-4 shrink-0 text-emerald-600" />
+                    <BluetoothConnected className="w-[18px] h-[18px] text-emerald-600 shrink-0" />
                   ) : (
-                    <Usb className="w-4 h-4 shrink-0 text-sky-600" />
+                    <Printer className="w-[18px] h-[18px] text-slate-400 shrink-0" />
                   )}
                   <span className="truncate">
-                    {isBtConnected
-                      ? lang === 'th'
-                        ? `เครื่องพิมพ์เชื่อมต่อแล้ว`
-                        : 'Printer Connected'
-                      : lang === 'th'
-                      ? 'การเชื่อมต่อเครื่องพิมพ์'
-                      : 'Printer Connection'}
+                    {lang === 'th' ? 'เครื่องพิมพ์ & ลิ้นชักเงิน' : 'Printer & Cash Drawer'}
                   </span>
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] leading-none font-black tabular-nums shrink-0">
-                  {printer.config.paperWidth}
+                <span
+                  className={`text-[11px] font-semibold shrink-0 whitespace-nowrap tabular-nums ${
+                    isBtConnected ? 'text-emerald-700' : 'text-slate-400'
+                  }`}
+                >
+                  {isBtConnected
+                    ? `${printerTransportShort} · ${printer.config.paperWidth}`
+                    : `${lang === 'th' ? 'ยังไม่ต่อ' : 'Offline'} · ${printer.config.paperWidth}`}
                 </span>
               </button>
             )}
 
-            {/* Persistent Print Language Settings (Receipt & Kitchen Ticket) */}
-            <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
+            {/* Expandable Persistent Print Language Settings (Scrolls Naturally!) */}
+            <div>
               <button
                 type="button"
                 onClick={() => setIsPrintSettingsOpen((prev) => !prev)}
                 aria-expanded={isPrintSettingsOpen}
-                className="w-full h-9 px-3 flex items-center justify-between gap-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+                className="w-full h-10 px-3 rounded-lg flex items-center justify-between gap-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
               >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Printer className="w-4 h-4 text-orange-600 shrink-0" />
+                <span className="flex items-center gap-3 min-w-0">
+                  <Printer className="w-[18px] h-[18px] text-slate-400 shrink-0" />
                   <span className="truncate">
                     {lang === 'th' ? 'ตั้งค่าการพิมพ์ (ใบเสร็จ / ครัว)' : 'Print Language Settings'}
                   </span>
                 </span>
-                <span className="flex items-center gap-1 shrink-0">
-                  <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] leading-none font-black">
-                    {receiptPrintLang.toUpperCase()} • {kitchenModeShortLabel}
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                    {receiptPrintLang.toUpperCase()} · {kitchenModeShortLabel}
                   </span>
                   {isPrintSettingsOpen ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                    <ChevronUp className="w-4 h-4 text-slate-400" />
                   ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    <ChevronDown className="w-4 h-4 text-slate-400" />
                   )}
                 </span>
               </button>
 
               {isPrintSettingsOpen && (
-                <div className="px-3 pb-3 pt-2 border-t border-slate-100 bg-slate-50/70 space-y-2.5">
-                  {/* Receipt Language */}
-                  <div className="space-y-1">
-                    <div className="text-[11px] font-bold text-slate-600">
+                <div className="mx-3 mt-1 mb-2 p-3 rounded-lg bg-slate-50 border border-slate-200/80 space-y-3">
+                  {/* Receipt Language Segmented Control */}
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-500">
                       {lang === 'th' ? 'ภาษาใบเสร็จ' : 'Receipt Language'}
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-lg">
                       {(
                         [
                           { id: 'th' as ReceiptPrintLanguage, label: 'ภาษาไทย' },
@@ -624,10 +522,10 @@ export const Navigation: React.FC<Props> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => updateBluetoothPrinterConfig({ receiptPrintLang: opt.id })}
-                          className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold border transition-colors cursor-pointer ${
+                          className={`h-8 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                             receiptPrintLang === opt.id
-                              ? 'bg-green-600 text-white border-green-700 shadow-2xs'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           {opt.label}
@@ -636,12 +534,12 @@ export const Navigation: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  {/* Kitchen Ticket Language & Copies */}
+                  {/* Kitchen Ticket Language & Copy Mode */}
                   <div className="space-y-1">
-                    <div className="text-[11px] font-bold text-slate-600">
+                    <div className="text-[11px] font-semibold text-slate-500">
                       {lang === 'th' ? 'ใบออเดอร์ออกครัว' : 'Kitchen Ticket'}
                     </div>
-                    <div className="grid grid-cols-1 gap-1">
+                    <div className="space-y-0.5">
                       {(
                         [
                           {
@@ -665,77 +563,148 @@ export const Navigation: React.FC<Props> = ({
                             en: 'English × 1 + Thai × 2',
                           },
                         ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            updateBluetoothPrinterConfig({ kitchenTicketPrintMode: opt.id })
-                          }
-                          className={`py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold border text-left transition-colors cursor-pointer ${
-                            kitchenTicketPrintMode === opt.id
-                              ? 'bg-red-600 text-white border-red-700 shadow-2xs'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {lang === 'th' ? opt.th : opt.en}
-                        </button>
-                      ))}
+                      ).map((opt) => {
+                        const selected = kitchenTicketPrintMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateBluetoothPrinterConfig({ kitchenTicketPrintMode: opt.id })
+                            }
+                            className={`w-full h-9 px-2.5 rounded-md text-xs flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-orange-50 text-orange-800 font-semibold'
+                                : 'text-slate-700 font-medium hover:bg-white'
+                            }`}
+                          >
+                            <span className="truncate">{lang === 'th' ? opt.th : opt.en}</span>
+                            {selected && <Check className="w-3.5 h-3.5 text-orange-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200/80">
-              <div className="flex items-center gap-2 min-w-0">
-                <OnlineStatusBadge lang={lang} compact />
-                <span className="text-xs font-bold text-slate-700 truncate">
-                  {lang === 'th' ? 'สถานะ Wi-Fi / อินเทอร์เน็ต' : 'Wi-Fi / Network Status'}
-                </span>
+            {/* Online Order Sound Alert Row */}
+            {onToggleOnlineSound && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onToggleOnlineSound}
+                  aria-label={
+                    !onlineSoundEnabled
+                      ? lang === 'th'
+                        ? 'ปิดเสียงแจ้งเตือนอยู่ (กดเพื่อเปิดเสียง)'
+                        : 'Order sound muted (tap to enable)'
+                      : !onlineAudioUnlocked
+                      ? lang === 'th'
+                        ? 'เปิดเสียง'
+                        : 'Enable Sound'
+                      : lang === 'th'
+                      ? 'ระบบเสียงแจ้งเตือน'
+                      : 'Sound Alert'
+                  }
+                  className="flex-1 min-w-0 h-10 px-3 rounded-lg flex items-center justify-between gap-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    {onlineSoundEnabled ? (
+                      <Volume2
+                        className={`w-[18px] h-[18px] shrink-0 ${
+                          !onlineAudioUnlocked
+                            ? 'text-amber-600'
+                            : hasPendingOnlineOrders
+                            ? 'text-red-600'
+                            : 'text-slate-400'
+                        }`}
+                      />
+                    ) : (
+                      <VolumeX className="w-[18px] h-[18px] text-slate-400 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {lang === 'th' ? 'เสียงแจ้งเตือนออเดอร์' : 'Order Alert Sound'}
+                    </span>
+                  </span>
+                  <span
+                    className={`text-[11px] font-semibold shrink-0 whitespace-nowrap ${
+                      !onlineSoundEnabled
+                        ? 'text-slate-400'
+                        : !onlineAudioUnlocked
+                        ? 'text-amber-700'
+                        : hasPendingOnlineOrders
+                        ? 'text-red-600'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {!onlineSoundEnabled
+                      ? lang === 'th'
+                        ? 'ปิด'
+                        : 'Off'
+                      : !onlineAudioUnlocked
+                      ? lang === 'th'
+                        ? 'แตะเปิด'
+                        : 'Tap'
+                      : lang === 'th'
+                      ? 'เปิด'
+                      : 'On'}
+                  </span>
+                </button>
+                {onOpenOrderSoundPicker && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      onOpenOrderSoundPicker();
+                    }}
+                    aria-label={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                    title={lang === 'th' ? 'เลือกเสียงแจ้งเตือน' : 'Choose alert sound'}
+                    className="w-9 h-9 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                  >
+                    <Music2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
-              <LanguageToggle lang={lang} onToggleLang={onToggleLang} compact className="min-h-0 h-8 px-2 shrink-0" />
+            )}
+
+            {/* Network Status & Language Row */}
+            <div className="h-10 px-3 rounded-lg flex items-center justify-between gap-2 text-[13.5px] font-medium text-slate-700">
+              <span className="flex items-center gap-3 min-w-0">
+                <Wifi className="w-[18px] h-[18px] text-slate-400 shrink-0" />
+                <span className="truncate">
+                  {lang === 'th' ? 'สถานะเครือข่าย' : 'Network'}
+                </span>
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <OnlineStatusBadge lang={lang} compact />
+                <LanguageToggle lang={lang} onToggleLang={onToggleLang} compact className="min-h-0 h-8 px-2 shrink-0" />
+              </div>
             </div>
           </div>
 
-          {/* Quick Shift in Drawer */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setIsOpen(false);
-                onOpenShiftModal();
-              }}
-              className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer shadow-2xs active:scale-95 ${
-                activeShift
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                  : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{activeShift ? t.nav.shiftActive : t.nav.openShift}</span>
-            </button>
+          {/* System Settings Group */}
+          <div className="pt-4 border-t border-slate-100">
+            {renderNavGroup(settingsGroup)}
           </div>
+        </div>
 
-          {/* User Email & Sign Out */}
-          <div className="text-[11px] text-neutral-500 truncate flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-            <span className="truncate">
-              {t.nav.signedInAs} <strong className="text-neutral-800">{userEmail || (lang === 'th' ? 'เจ้าของร้าน' : 'Owner')}</strong>
-            </span>
-          </div>
-
+        {/* Minimal Single-Action Footer */}
+        <div className="px-3 py-3 border-t border-slate-200 bg-white shrink-0">
           <button
+            type="button"
             onClick={async () => {
               setIsOpen(false);
               await signOutOwner();
             }}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-bold cursor-pointer transition-colors shadow-2xs active:scale-95"
+            className="w-full h-10 px-3 rounded-lg flex items-center justify-center gap-2 text-[13.5px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-[18px] h-[18px]" />
             <span>{t.nav.signOut}</span>
           </button>
         </div>
-      </div>
+      </aside>
     </div>
   );
 
@@ -830,5 +799,3 @@ export const Navigation: React.FC<Props> = ({
     </header>
   );
 };
-
-

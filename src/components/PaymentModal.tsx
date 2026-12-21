@@ -52,7 +52,10 @@ interface Props {
   settings: SettingsDoc;
   lang?: Language;
   onClose: () => void;
-  onPaymentSuccess: (finalBill: BillDoc) => void;
+  onPaymentSuccess: (
+    finalBill: BillDoc,
+    drawerFeedback?: { status: 'opened' | 'error'; message?: string }
+  ) => void;
 }
 
 type PaymentTabId = 'cash' | 'qr' | 'master' | 'aripay';
@@ -542,18 +545,23 @@ export const PaymentModal: React.FC<Props> = ({
       };
 
       await payBillAtomic(updatedBill, finalizedPayments);
+      let drawerFeedback: { status: 'opened' | 'error'; message?: string } | undefined;
       if (
         printer.config.openCashDrawerOnCash !== false &&
-        shouldOpenCashDrawerForPayments(finalizedPayments) &&
-        hasPairedBluetoothPrinter()
+        shouldOpenCashDrawerForPayments(finalizedPayments)
       ) {
         try {
           await openCashDrawerBluetooth();
+          drawerFeedback = { status: 'opened' };
         } catch (drawerErr) {
           console.warn('Cash drawer kick warning:', drawerErr);
+          drawerFeedback = {
+            status: 'error',
+            message: drawerErr instanceof Error ? drawerErr.message : String(drawerErr),
+          };
         }
       }
-      onPaymentSuccess(updatedBill);
+      onPaymentSuccess(updatedBill, drawerFeedback);
     } catch (err: unknown) {
       console.error('Payment error:', err);
       const rawMsg = err instanceof Error ? err.message : 'Failed to finalize payment';
