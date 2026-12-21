@@ -2895,7 +2895,7 @@ export function buildKitchenTicketLines(
       type: 'kitchen_item',
       qty: item.quantity,
       text: dishTitle,
-      fontSizePx: 20,
+      fontSizePx: 30,
     });
     if (item.options && item.options.length > 0) {
       for (const opt of item.options) {
@@ -2908,7 +2908,7 @@ export function buildKitchenTicketLines(
         lines.push({
           type: 'subitem',
           text: `+ ${cleanChoice}${qtyTxt}`,
-          fontSizePx: 20,
+          fontSizePx: 30,
         });
       }
     }
@@ -2917,7 +2917,7 @@ export function buildKitchenTicketLines(
         type: 'subitem',
         text: `* ${item.notes}`,
         italic: true,
-        fontSizePx: 20,
+        fontSizePx: 30,
       });
     }
     if (i < kitchenItems.length - 1) {
