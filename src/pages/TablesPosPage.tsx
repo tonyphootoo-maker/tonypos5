@@ -4963,6 +4963,22 @@ export const TablesPosPage: React.FC<Props> = ({
               </div>
 
               <div className="flex gap-2 items-stretch">
+                {/* Print Receipt (Green, Large Icon Only) */}
+                <button
+                  type="button"
+                  disabled={!activeBill?.billNumber || cartItems.length === 0 || isPrintingReceipt}
+                  onClick={() => void handlePrintCheckReceipt()}
+                  className="w-16 h-12 bg-green-600 hover:bg-green-700 text-white rounded-xl flex items-center justify-center shadow-md shadow-green-600/25 active:scale-[0.97] cursor-pointer disabled:opacity-40 transition-all shrink-0"
+                  title={t.pos.printCheckReceipt}
+                  aria-label={t.pos.printCheckReceipt}
+                >
+                  {isPrintingReceipt ? (
+                    <Loader2 className="w-6 h-6 animate-spin" />
+                  ) : (
+                    <Printer className="w-6 h-6" />
+                  )}
+                </button>
+
                 {/* Save Order to Table */}
                 <button
                   type="button"
@@ -4978,22 +4994,6 @@ export const TablesPosPage: React.FC<Props> = ({
                         : 'Saving...'
                       : t.pos.confirmOrder}
                   </span>
-                </button>
-
-                {/* Print Receipt (Green, Large Icon Only) */}
-                <button
-                  type="button"
-                  disabled={!activeBill?.billNumber || cartItems.length === 0 || isPrintingReceipt}
-                  onClick={() => void handlePrintCheckReceipt()}
-                  className="w-16 h-12 bg-green-600 hover:bg-green-700 text-white rounded-xl flex items-center justify-center shadow-md shadow-green-600/25 active:scale-[0.97] cursor-pointer disabled:opacity-40 transition-all shrink-0"
-                  title={t.pos.printCheckReceipt}
-                  aria-label={t.pos.printCheckReceipt}
-                >
-                  {isPrintingReceipt ? (
-                    <Loader2 className="w-6 h-6 animate-spin" />
-                  ) : (
-                    <Printer className="w-6 h-6" />
-                  )}
                 </button>
 
                 {/* Print Kitchen Order Ticket (Bright Red, Large Icon Only) */}

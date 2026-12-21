@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildBluetoothTestReceiptLines,
+  buildCashDrawerKickCommand,
   buildDeliveryAddressLabelLines,
   buildOnlineOrderReceiptLines,
   buildPosBillReceiptLines,
@@ -13,6 +14,7 @@ import {
   getThermalFontSizes,
   getThermalPaperSpec,
   hasPairedBluetoothPrinter,
+  shouldOpenCashDrawerForPayments,
   THERMAL_PAPER_SPECS,
   updateBluetoothPrinterConfig,
 } from '../bluetoothPrinter';
@@ -594,5 +596,43 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(paymentModalSource).toContain('printPosBillBluetooth');
     expect(paymentModalSource).toContain('printOnly={true}');
     expect(cssSource).toContain('#printable-thermal-receipt[data-bottom-feed-lines="3"]');
+  });
+
+  it('generates standard ESC/POS cash drawer kick pulses and triggers strictly for positive cash payments only', () => {
+    expect(Array.from(buildCashDrawerKickCommand('pin2'))).toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+    expect(Array.from(buildCashDrawerKickCommand('pin5'))).toEqual([0x1b, 0x70, 0x01, 0x19, 0xfa]);
+
+    // Cash opens drawer
+    expect(shouldOpenCashDrawerForPayments([{ method: 'cash', amount: 150 }])).toBe(true);
+    // Split payment containing positive cash opens drawer
+    expect(
+      shouldOpenCashDrawerForPayments([
+        { method: 'qr', amount: 100 },
+        { method: 'cash', amount: 50 },
+      ])
+    ).toBe(true);
+
+    // Non-cash methods MUST NOT open drawer
+    expect(shouldOpenCashDrawerForPayments([{ method: 'qr', amount: 150 }])).toBe(false);
+    expect(shouldOpenCashDrawerForPayments([{ method: 'card', amount: 150 }])).toBe(false);
+    expect(shouldOpenCashDrawerForPayments([{ method: 'transfer', amount: 150 }])).toBe(false);
+    expect(shouldOpenCashDrawerForPayments([{ method: 'ewallet', amount: 150 }])).toBe(false);
+    expect(shouldOpenCashDrawerForPayments([{ method: 'cash', amount: 0 }])).toBe(false);
+    expect(shouldOpenCashDrawerForPayments([])).toBe(false);
+
+    const paymentModalSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/PaymentModal.tsx'),
+      'utf-8'
+    );
+    expect(paymentModalSource).toContain('shouldOpenCashDrawerForPayments(finalizedPayments)');
+    expect(paymentModalSource).toContain('openCashDrawerBluetooth()');
+
+    const printerModalSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/BluetoothPrinterModal.tsx'),
+      'utf-8'
+    );
+    expect(printerModalSource).toContain('handleTestCashDrawer');
+    expect(printerModalSource).toContain('openCashDrawerOnCash');
+    expect(printerModalSource).toContain('cashDrawerPin');
   });
 });

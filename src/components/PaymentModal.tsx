@@ -39,7 +39,9 @@ import { ReceiptModal } from './ReceiptModal';
 import { LanguageToggle } from './LanguageToggle';
 import {
   hasPairedBluetoothPrinter,
+  openCashDrawerBluetooth,
   printPosBillBluetooth,
+  shouldOpenCashDrawerForPayments,
   useBluetoothPrinter,
 } from '../utils/bluetoothPrinter';
 
@@ -537,6 +539,17 @@ export const PaymentModal: React.FC<Props> = ({
       };
 
       await payBillAtomic(updatedBill, finalizedPayments);
+      if (
+        printer.config.openCashDrawerOnCash !== false &&
+        shouldOpenCashDrawerForPayments(finalizedPayments) &&
+        hasPairedBluetoothPrinter()
+      ) {
+        try {
+          await openCashDrawerBluetooth();
+        } catch (drawerErr) {
+          console.warn('Cash drawer kick warning:', drawerErr);
+        }
+      }
       onPaymentSuccess(updatedBill);
     } catch (err: unknown) {
       console.error('Payment error:', err);

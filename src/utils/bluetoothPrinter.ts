@@ -24,6 +24,7 @@ export type PrinterConnectionTransport = 'bluetooth' | 'usb' | 'serial';
 export type PrintSpeedMode = 'fast' | 'high_quality';
 export type PrintFontSize = 'normal' | 'large' | 'xlarge';
 export type PrintBottomFeedLines = 1 | 2 | 3;
+export type CashDrawerPin = 'pin2' | 'pin5';
 
 export interface BluetoothPrinterConfig {
   paperWidth: ThermalPaperWidth;
@@ -35,6 +36,8 @@ export interface BluetoothPrinterConfig {
   bottomFeedLines?: PrintBottomFeedLines;
   preferredTransport?: PrinterConnectionTransport;
   serialBaudRate?: number;
+  openCashDrawerOnCash?: boolean;
+  cashDrawerPin?: CashDrawerPin;
   lastTransport?: PrinterConnectionTransport;
   lastDeviceId?: string;
   lastDeviceName?: string;
@@ -209,6 +212,8 @@ export const DEFAULT_BLUETOOTH_PRINTER_CONFIG: BluetoothPrinterConfig = {
   bottomFeedLines: 2,
   preferredTransport: 'bluetooth',
   serialBaudRate: 9600,
+  openCashDrawerOnCash: true,
+  cashDrawerPin: 'pin2',
 };
 
 export const THERMAL_PAPER_SPECS: Record<ThermalPaperWidth, ThermalPaperSpec> = {
@@ -320,6 +325,11 @@ export function loadBluetoothPrinterConfig(): BluetoothPrinterConfig {
         typeof parsed.serialBaudRate === 'number' && parsed.serialBaudRate > 0
           ? parsed.serialBaudRate
           : 9600,
+      openCashDrawerOnCash:
+        typeof parsed.openCashDrawerOnCash === 'boolean'
+          ? parsed.openCashDrawerOnCash
+          : true,
+      cashDrawerPin: parsed.cashDrawerPin === 'pin5' ? 'pin5' : 'pin2',
       lastTransport:
         parsed.lastTransport === 'usb' ||
         parsed.lastTransport === 'serial' ||
@@ -2749,6 +2759,36 @@ export async function printPosBillBluetooth(
 ): Promise<void> {
   const lines = buildPosBillReceiptLines(bill, settings, lang, isCheckReceipt);
   await printReceiptLinesBluetooth(lines, overridePaperWidth, settings);
+}
+
+/**
+ * Standard ESC/POS cash drawer kick pulse for RJ11/RJ12 (DK port) drawers
+ * such as Posiflex, Epson, Xprinter, and Sunmi thermal printers.
+ * - Pin 2: ESC p 0 25 250  -> [0x1B, 0x70, 0x00, 0x19, 0xFA] (50ms ON / 500ms OFF)
+ * - Pin 5: ESC p 1 25 250  -> [0x1B, 0x70, 0x01, 0x19, 0xFA]
+ */
+export function buildCashDrawerKickCommand(pin: CashDrawerPin = 'pin2'): Uint8Array {
+  const m = pin === 'pin5' ? 0x01 : 0x00;
+  return new Uint8Array([0x1b, 0x70, m, 0x19, 0xfa]);
+}
+
+/**
+ * Returns true ONLY when at least one finalized payment split is positive Cash.
+ * QR, Master/Card, Aripay, transfer, and e-wallet payments always return false.
+ */
+export function shouldOpenCashDrawerForPayments(
+  payments: ReadonlyArray<{ method?: string | null; amount?: number | null }>
+): boolean {
+  if (!Array.isArray(payments) || payments.length === 0) return false;
+  return payments.some(
+    (p) => p?.method === 'cash' && Number(p.amount ?? 0) > 0
+  );
+}
+
+export async function openCashDrawerBluetooth(overridePin?: CashDrawerPin): Promise<void> {
+  const pin: CashDrawerPin = overridePin ?? currentState.config.cashDrawerPin ?? 'pin2';
+  const pulse = buildCashDrawerKickCommand(pin);
+  await sendBytesQueued(pulse);
 }
 
 export function extractTableNumberOnly(tableName?: string | null): string {

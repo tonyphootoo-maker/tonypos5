@@ -225,5 +225,11 @@ describe('TablesPosPage integration checks', () => {
     expect(posSource).toContain('bg-green-600 hover:bg-green-700');
     expect(posSource).toContain('bg-red-600 hover:bg-red-700');
     expect(posSource).not.toContain('<span className="truncate">{t.pos.printCheckReceipt}</span>');
+    const greenIdx = posSource.indexOf('title={t.pos.printCheckReceipt}');
+    const saveIdx = posSource.indexOf('onClick={handleInitiateConfirmOrder}');
+    const redIdx = posSource.indexOf('onClick={() => void handleSendToKitchen()}');
+    expect(greenIdx).toBeGreaterThan(-1);
+    expect(greenIdx).toBeLessThan(saveIdx);
+    expect(saveIdx).toBeLessThan(redIdx);
   });
 });
