@@ -193,7 +193,9 @@ import {
 } from 'lucide-react';
 import { CENTRAL_RECIPE_BUTTON_LABELS } from '../costing/utils/centralRecipeNav';
 import {
+  getEffectiveReceiptPrintLang,
   hasPairedBluetoothPrinter,
+  localizeBillForPrint,
   printKitchenTicketBluetooth,
   printOnlineOrderBluetooth,
   printPosBillBluetooth,
@@ -980,12 +982,20 @@ export const TablesPosPage: React.FC<Props> = ({
             optionsPrice += linePrice;
             optionsCost += optCostCalc.cost;
 
-            const baseChoiceName = lang === 'th' && choice.nameTh ? choice.nameTh : choice.name;
+            const baseChoiceTh = (choice.nameTh || choice.name || '').trim();
+            const baseChoiceEn = (choice.name || choice.nameTh || '').trim();
+            const baseChoiceName = lang === 'th' ? baseChoiceTh : baseChoiceEn;
             optionsSnapshot.push({
               groupId: group.id,
               groupName: lang === 'th' && group.nameTh ? group.nameTh : group.name,
               choiceId: choice.id,
               choiceName: formatOptionChoiceDisplayName(baseChoiceName, effQty),
+              ...(baseChoiceTh
+                ? { choiceNameTh: formatOptionChoiceDisplayName(baseChoiceTh, effQty) }
+                : {}),
+              ...(baseChoiceEn
+                ? { choiceNameEn: formatOptionChoiceDisplayName(baseChoiceEn, effQty) }
+                : {}),
               price: linePrice,
               cost: optCostCalc.cost,
               ...(allowQty ? { quantity: effQty } : {}),
@@ -1017,11 +1027,17 @@ export const TablesPosPage: React.FC<Props> = ({
     const displayVariantTh = resolvedVariantNames.nameTh || variant.nameTh || variant.name;
     const displayVariantEn = resolvedVariantNames.name || variant.name || displayVariantTh;
 
+    const dishNameTh = (selectedDishForOptions.nameTh || selectedDishForOptions.name || '').trim();
+    const dishNameEn = (selectedDishForOptions.name || selectedDishForOptions.nameTh || '').trim();
     const newItem: OrderItem = {
       dishId: selectedDishForOptions.id,
-      dishName: lang === 'th' && selectedDishForOptions.nameTh ? selectedDishForOptions.nameTh : selectedDishForOptions.name,
+      dishName: lang === 'th' ? dishNameTh : dishNameEn,
+      ...(dishNameTh ? { dishNameTh } : {}),
+      ...(dishNameEn ? { dishNameEn } : {}),
       variantId: variant.id,
       variantName: lang === 'th' ? displayVariantTh : displayVariantEn,
+      ...(displayVariantTh ? { variantNameTh: displayVariantTh } : {}),
+      ...(displayVariantEn ? { variantNameEn: displayVariantEn } : {}),
       unitPrice,
       dishCostSnapshot: foodCostSnapshot,
       optionsCostSnapshot: optionsCost,
@@ -1279,13 +1295,18 @@ export const TablesPosPage: React.FC<Props> = ({
       totalFoodCost: financials.totalFoodCost,
     };
     setReceiptPrintError(null);
+    const receiptPrintLang = getEffectiveReceiptPrintLang();
+    const localizedSnapshot = localizeBillForPrint(currentSnapshot, receiptPrintLang, {
+      dishes,
+      optionGroups,
+    });
     if (hasPairedBluetoothPrinter()) {
       setIsPrintingReceipt(true);
       try {
         await printPosBillBluetooth(
-          currentSnapshot,
+          localizedSnapshot,
           settings,
-          lang,
+          receiptPrintLang,
           true,
           btPrinter.config.paperWidth
         );
@@ -1301,7 +1322,7 @@ export const TablesPosPage: React.FC<Props> = ({
       }
       return;
     }
-    setReceiptBillToView(currentSnapshot);
+    setReceiptBillToView(localizedSnapshot);
     setIsCheckReceipt(true);
     setIsReceiptModalOpen(true);
   };
@@ -1361,7 +1382,14 @@ export const TablesPosPage: React.FC<Props> = ({
         snapshot,
         settings,
         lang,
-        btPrinter.config.paperWidth
+        btPrinter.config.paperWidth,
+        {
+          resolveBillForLang: (ticketLang) =>
+            localizeBillForPrint(snapshot, ticketLang, {
+              dishes,
+              optionGroups,
+            }),
+        }
       );
       showTransientSavedNotice(
         lang === 'th' ? 'ส่งรายการเข้าครัวเรียบร้อยแล้ว' : 'Sent order to kitchen'
@@ -5709,7 +5737,7 @@ export const TablesPosPage: React.FC<Props> = ({
         <ReceiptModal
           bill={receiptBillToView}
           settings={settings}
-          lang={lang}
+          lang={getEffectiveReceiptPrintLang()}
           isCheckReceipt={isCheckReceipt}
           printOnly={true}
           onClose={() => {

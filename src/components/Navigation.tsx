@@ -28,8 +28,15 @@ import {
   BluetoothConnected,
   Usb,
   Printer,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
-import { useBluetoothPrinter } from '../utils/bluetoothPrinter';
+import {
+  KitchenTicketPrintMode,
+  ReceiptPrintLanguage,
+  updateBluetoothPrinterConfig,
+  useBluetoothPrinter,
+} from '../utils/bluetoothPrinter';
 import { Language, ShiftDoc } from '../types';
 import { translations } from '../i18n/translations';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -158,9 +165,27 @@ export const Navigation: React.FC<Props> = ({
   const activeStoreLogoSrc = storeLogoDataUrl || DEFAULT_STORE_LOGO_SRC;
   const activeStoreLogoKey = storeLogoDataUrl ? 'custom' : 'default';
   const [isOpen, setIsOpen] = useState(false);
+  const [isPrintSettingsOpen, setIsPrintSettingsOpen] = useState(false);
   const { lang: ctxLang, toggleLang: ctxToggleLang } = useLanguage();
   const lang = propLang ?? ctxLang;
   const printer = useBluetoothPrinter();
+  const receiptPrintLang: ReceiptPrintLanguage =
+    printer.config.receiptPrintLang === 'en' ? 'en' : 'th';
+  const kitchenTicketPrintMode: KitchenTicketPrintMode =
+    printer.config.kitchenTicketPrintMode === 'en_1' ||
+    printer.config.kitchenTicketPrintMode === 'th_1' ||
+    printer.config.kitchenTicketPrintMode === 'en_1_th_1' ||
+    printer.config.kitchenTicketPrintMode === 'en_1_th_2'
+      ? printer.config.kitchenTicketPrintMode
+      : 'th_1';
+  const kitchenModeShortLabel =
+    kitchenTicketPrintMode === 'en_1'
+      ? 'EN×1'
+      : kitchenTicketPrintMode === 'th_1'
+      ? 'TH×1'
+      : kitchenTicketPrintMode === 'en_1_th_1'
+      ? 'EN+TH'
+      : 'EN+TH×2';
   const isBtConnected = printer.status === 'connected' || printer.status === 'printing';
   const isUsbActive = printer.transport === 'usb' || printer.transport === 'serial';
   const onToggleLang = propOnToggleLang ?? ctxToggleLang;
@@ -554,6 +579,113 @@ export const Navigation: React.FC<Props> = ({
                 </span>
               </button>
             )}
+
+            {/* Persistent Print Language Settings (Receipt & Kitchen Ticket) */}
+            <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsPrintSettingsOpen((prev) => !prev)}
+                aria-expanded={isPrintSettingsOpen}
+                className="w-full h-9 px-3 flex items-center justify-between gap-2 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Printer className="w-4 h-4 text-orange-600 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'th' ? 'ตั้งค่าการพิมพ์ (ใบเสร็จ / ครัว)' : 'Print Language Settings'}
+                  </span>
+                </span>
+                <span className="flex items-center gap-1 shrink-0">
+                  <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] leading-none font-black">
+                    {receiptPrintLang.toUpperCase()} • {kitchenModeShortLabel}
+                  </span>
+                  {isPrintSettingsOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </span>
+              </button>
+
+              {isPrintSettingsOpen && (
+                <div className="px-3 pb-3 pt-2 border-t border-slate-100 bg-slate-50/70 space-y-2.5">
+                  {/* Receipt Language */}
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-bold text-slate-600">
+                      {lang === 'th' ? 'ภาษาใบเสร็จ' : 'Receipt Language'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'th' as ReceiptPrintLanguage, label: 'ภาษาไทย' },
+                          { id: 'en' as ReceiptPrintLanguage, label: 'English' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateBluetoothPrinterConfig({ receiptPrintLang: opt.id })}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold border transition-colors cursor-pointer ${
+                            receiptPrintLang === opt.id
+                              ? 'bg-green-600 text-white border-green-700 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Kitchen Ticket Language & Copies */}
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-bold text-slate-600">
+                      {lang === 'th' ? 'ใบออเดอร์ออกครัว' : 'Kitchen Ticket'}
+                    </div>
+                    <div className="grid grid-cols-1 gap-1">
+                      {(
+                        [
+                          {
+                            id: 'en_1' as KitchenTicketPrintMode,
+                            th: 'ภาษาอังกฤษ 1 ใบ',
+                            en: 'English × 1',
+                          },
+                          {
+                            id: 'th_1' as KitchenTicketPrintMode,
+                            th: 'ภาษาไทย 1 ใบ',
+                            en: 'Thai × 1',
+                          },
+                          {
+                            id: 'en_1_th_1' as KitchenTicketPrintMode,
+                            th: 'อังกฤษ 1 ใบ + ไทย 1 ใบ',
+                            en: 'English × 1 + Thai × 1',
+                          },
+                          {
+                            id: 'en_1_th_2' as KitchenTicketPrintMode,
+                            th: 'อังกฤษ 1 ใบ + ไทย 2 ใบ',
+                            en: 'English × 1 + Thai × 2',
+                          },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            updateBluetoothPrinterConfig({ kitchenTicketPrintMode: opt.id })
+                          }
+                          className={`py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold border text-left transition-colors cursor-pointer ${
+                            kitchenTicketPrintMode === opt.id
+                              ? 'bg-red-600 text-white border-red-700 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {lang === 'th' ? opt.th : opt.en}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200/80">
               <div className="flex items-center gap-2 min-w-0">

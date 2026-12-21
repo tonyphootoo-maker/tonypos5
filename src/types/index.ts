@@ -206,6 +206,8 @@ export interface OrderItemOption {
   groupName: string;
   choiceId: string;
   choiceName: string;
+  choiceNameTh?: string;
+  choiceNameEn?: string;
   price: number; // Price snapshot (total for chosen quantity)
   cost: number; // Cost snapshot (total for chosen quantity)
   quantity?: number; // Customer-selected quantity when option allows quantity
@@ -214,8 +216,12 @@ export interface OrderItemOption {
 export interface OrderItem {
   dishId: string;
   dishName: string;
+  dishNameTh?: string;
+  dishNameEn?: string;
   variantId: string;
   variantName: string;
+  variantNameTh?: string;
+  variantNameEn?: string;
   unitPrice: number; // Snapshot of variant price (with channel markup if applicable) + options
   dishCostSnapshot: number; // Snapshot of dish cost
   optionsCostSnapshot: number; // Snapshot of options cost

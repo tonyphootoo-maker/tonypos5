@@ -16,7 +16,9 @@ import {
 import { LanguageToggle } from './LanguageToggle';
 import {
   DEFAULT_RECEIPT_LOGO_FALLBACK_SRC,
+  getEffectiveReceiptPrintLang,
   hasPairedBluetoothPrinter,
+  localizeBillForPrint,
   printPosBillBluetooth,
   useBluetoothPrinter,
   useThermalReceiptLogo,
@@ -83,7 +85,14 @@ export const ReceiptModal: React.FC<Props> = ({
     setBtFeedback(null);
     setIsPrintingBt(true);
     try {
-      await printPosBillBluetooth(bill, settings, lang, isCheckReceipt, paperWidth);
+      const receiptPrintLang = getEffectiveReceiptPrintLang();
+      await printPosBillBluetooth(
+        localizeBillForPrint(bill, receiptPrintLang),
+        settings,
+        receiptPrintLang,
+        isCheckReceipt,
+        paperWidth
+      );
       setBtFeedback({
         type: 'ok',
         text: isTh

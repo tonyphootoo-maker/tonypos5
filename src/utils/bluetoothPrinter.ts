@@ -25,6 +25,8 @@ export type PrintSpeedMode = 'fast' | 'high_quality';
 export type PrintFontSize = 'normal' | 'large' | 'xlarge';
 export type PrintBottomFeedLines = 1 | 2 | 3;
 export type CashDrawerPin = 'pin2' | 'pin5';
+export type ReceiptPrintLanguage = 'th' | 'en';
+export type KitchenTicketPrintMode = 'en_1' | 'th_1' | 'en_1_th_1' | 'en_1_th_2';
 
 export interface BluetoothPrinterConfig {
   paperWidth: ThermalPaperWidth;
@@ -38,6 +40,8 @@ export interface BluetoothPrinterConfig {
   serialBaudRate?: number;
   openCashDrawerOnCash?: boolean;
   cashDrawerPin?: CashDrawerPin;
+  receiptPrintLang?: ReceiptPrintLanguage;
+  kitchenTicketPrintMode?: KitchenTicketPrintMode;
   lastTransport?: PrinterConnectionTransport;
   lastDeviceId?: string;
   lastDeviceName?: string;
@@ -214,6 +218,8 @@ export const DEFAULT_BLUETOOTH_PRINTER_CONFIG: BluetoothPrinterConfig = {
   serialBaudRate: 9600,
   openCashDrawerOnCash: true,
   cashDrawerPin: 'pin2',
+  receiptPrintLang: 'th',
+  kitchenTicketPrintMode: 'th_1',
 };
 
 export const THERMAL_PAPER_SPECS: Record<ThermalPaperWidth, ThermalPaperSpec> = {
@@ -330,6 +336,14 @@ export function loadBluetoothPrinterConfig(): BluetoothPrinterConfig {
           ? parsed.openCashDrawerOnCash
           : true,
       cashDrawerPin: parsed.cashDrawerPin === 'pin5' ? 'pin5' : 'pin2',
+      receiptPrintLang: parsed.receiptPrintLang === 'en' ? 'en' : 'th',
+      kitchenTicketPrintMode:
+        parsed.kitchenTicketPrintMode === 'en_1' ||
+        parsed.kitchenTicketPrintMode === 'th_1' ||
+        parsed.kitchenTicketPrintMode === 'en_1_th_1' ||
+        parsed.kitchenTicketPrintMode === 'en_1_th_2'
+          ? parsed.kitchenTicketPrintMode
+          : 'th_1',
       lastTransport:
         parsed.lastTransport === 'usb' ||
         parsed.lastTransport === 'serial' ||
@@ -2920,13 +2934,176 @@ export function buildKitchenTicketLines(
   return lines;
 }
 
+export function getEffectiveReceiptPrintLang(): ReceiptPrintLanguage {
+  return currentState.config.receiptPrintLang === 'en' ? 'en' : 'th';
+}
+
+export function getEffectiveKitchenTicketPrintMode(): KitchenTicketPrintMode {
+  const mode = currentState.config.kitchenTicketPrintMode;
+  if (
+    mode === 'en_1' ||
+    mode === 'th_1' ||
+    mode === 'en_1_th_1' ||
+    mode === 'en_1_th_2'
+  ) {
+    return mode;
+  }
+  return 'th_1';
+}
+
+export function getKitchenTicketPrintSequence(
+  mode: KitchenTicketPrintMode = 'th_1'
+): Language[] {
+  switch (mode) {
+    case 'en_1':
+      return ['en'];
+    case 'th_1':
+      return ['th'];
+    case 'en_1_th_1':
+      return ['en', 'th'];
+    case 'en_1_th_2':
+      return ['en', 'th', 'th'];
+    default:
+      return ['th'];
+  }
+}
+
+export interface PrintLocalizationCatalog {
+  dishes?: ReadonlyArray<{
+    id: string;
+    name?: string;
+    nameTh?: string;
+    variants?: ReadonlyArray<{ id: string; name?: string; nameTh?: string }>;
+  }>;
+  optionGroups?: ReadonlyArray<{
+    id: string;
+    choices?: ReadonlyArray<{ id: string; name?: string; nameTh?: string }>;
+  }>;
+}
+
+function formatQtySuffixIfNeeded(baseName: string, qty?: number): string {
+  const clean = baseName.replace(/^[+•\s]+/, '').trim();
+  if (!clean) return '';
+  const hasQtySuffix = /[×x]\s*\d+$/i.test(clean);
+  if (!hasQtySuffix && qty && qty > 1) {
+    return `${clean} x${qty}`;
+  }
+  return clean;
+}
+
+/**
+ * Returns a copy of `bill` with dish, variant, option, and standard channel labels localized
+ * for the requested print language (`th` or `en`), checking item bilingual snapshots first,
+ * then falling back to the live POS catalog (dishes / optionGroups), and finally existing labels.
+ */
+export function localizeBillForPrint(
+  bill: BillDoc,
+  printLang: Language,
+  catalog?: PrintLocalizationCatalog
+): BillDoc {
+  const isTh = printLang === 'th';
+  const dishMap = catalog?.dishes
+    ? new Map(catalog.dishes.map((d) => [d.id, d]))
+    : null;
+  const groupMap = catalog?.optionGroups
+    ? new Map(catalog.optionGroups.map((g) => [g.id, g]))
+    : null;
+
+  const localizedChannelName = (() => {
+    const raw = (bill.channelName || '').trim();
+    if (!raw) return raw;
+    if (isTh) {
+      if (/^dine[\s-]*in$/i.test(raw)) return 'ทานที่ร้าน';
+      if (/^take[\s-]*away$/i.test(raw)) return 'รับที่ร้าน';
+      return raw;
+    }
+    if (raw === 'ทานที่ร้าน' || raw === 'หน้าร้าน') return 'Dine-In';
+    if (raw === 'รับที่ร้าน' || raw === 'สั่งกลับบ้าน' || raw === 'กลับบ้าน') return 'Takeaway';
+    return raw;
+  })();
+
+  const localizedItems = (bill.items || []).map((item) => {
+    const dishDoc = dishMap?.get(item.dishId);
+    const variantDoc = dishDoc?.variants?.find((v) => v.id === item.variantId);
+
+    const dishName = isTh
+      ? item.dishNameTh || dishDoc?.nameTh || item.dishName || dishDoc?.name || ''
+      : item.dishNameEn || dishDoc?.name || item.dishName || dishDoc?.nameTh || '';
+
+    const variantName = isTh
+      ? item.variantNameTh || variantDoc?.nameTh || item.variantName || variantDoc?.name || ''
+      : item.variantNameEn || variantDoc?.name || item.variantName || variantDoc?.nameTh || '';
+
+    const localizedOptions = (item.options || []).map((opt) => {
+      const grp = groupMap?.get(opt.groupId);
+      const choiceDoc = grp?.choices?.find((c) => c.id === opt.choiceId);
+      const rawName = isTh
+        ? opt.choiceNameTh || choiceDoc?.nameTh || opt.choiceName || choiceDoc?.name || ''
+        : opt.choiceNameEn || choiceDoc?.name || opt.choiceName || choiceDoc?.nameTh || '';
+      const choiceName = rawName
+        ? formatQtySuffixIfNeeded(rawName, opt.quantity)
+        : opt.choiceName;
+      return { ...opt, choiceName };
+    });
+
+    return {
+      ...item,
+      dishName,
+      variantName,
+      options: localizedOptions,
+    };
+  });
+
+  return {
+    ...bill,
+    channelName: localizedChannelName,
+    items: localizedItems,
+  };
+}
+
+/**
+ * Builds combined ESC/POS kitchen ticket lines for the selected copy/language mode.
+ * When multiple tickets are printed consecutively (e.g. EN 1 + TH 1 or EN 1 + TH 2),
+ * inserts a clear horizontal divider between each slip.
+ */
+export function buildKitchenTicketBatchLines(
+  bill: BillDoc,
+  mode: KitchenTicketPrintMode,
+  resolveBillForLang?: (ticketLang: Language) => BillDoc
+): ReceiptLine[] {
+  const sequence = getKitchenTicketPrintSequence(mode);
+  const combined: ReceiptLine[] = [];
+
+  for (let i = 0; i < sequence.length; i += 1) {
+    const ticketLang = sequence[i];
+    const localizedBill = resolveBillForLang ? resolveBillForLang(ticketLang) : bill;
+    if (i > 0) {
+      combined.push({ type: 'spacer', height: 20 });
+      combined.push({ type: 'divider' });
+      combined.push({ type: 'spacer', height: 20 });
+    }
+    combined.push(...buildKitchenTicketLines(localizedBill, ticketLang));
+  }
+
+  return combined;
+}
+
 export async function printKitchenTicketBluetooth(
   bill: BillDoc,
   settings: SettingsDoc,
-  lang: Language,
-  overridePaperWidth?: ThermalPaperWidth
+  _lang: Language,
+  overridePaperWidth?: ThermalPaperWidth,
+  options?: {
+    mode?: KitchenTicketPrintMode;
+    resolveBillForLang?: (ticketLang: Language) => BillDoc;
+  }
 ): Promise<void> {
-  const lines = buildKitchenTicketLines(bill, lang);
+  const mode = options?.mode ?? getEffectiveKitchenTicketPrintMode();
+  const lines = buildKitchenTicketBatchLines(
+    bill,
+    mode,
+    options?.resolveBillForLang ?? ((ticketLang) => localizeBillForPrint(bill, ticketLang))
+  );
   await printReceiptLinesBluetooth(lines, overridePaperWidth, settings);
 }
 

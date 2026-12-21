@@ -5,15 +5,18 @@ import {
   buildBluetoothTestReceiptLines,
   buildCashDrawerKickCommand,
   buildDeliveryAddressLabelLines,
+  buildKitchenTicketBatchLines,
   buildOnlineOrderReceiptLines,
   buildPosBillReceiptLines,
   buildSalesSummaryReceiptLines,
   encodeEscPosRasterBands,
+  getKitchenTicketPrintSequence,
   getThermalBottomFeedEscLines,
   getThermalBottomMarginRasterPx,
   getThermalFontSizes,
   getThermalPaperSpec,
   hasPairedBluetoothPrinter,
+  localizeBillForPrint,
   shouldOpenCashDrawerForPayments,
   THERMAL_PAPER_SPECS,
   updateBluetoothPrinterConfig,
@@ -634,5 +637,146 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(printerModalSource).toContain('handleTestCashDrawer');
     expect(printerModalSource).toContain('openCashDrawerOnCash');
     expect(printerModalSource).toContain('cashDrawerPin');
+  });
+
+  it('supports persistent receipt print language (TH/EN) and 4 kitchen ticket copy/language modes with dividers', () => {
+    expect(getKitchenTicketPrintSequence('en_1')).toEqual(['en']);
+    expect(getKitchenTicketPrintSequence('th_1')).toEqual(['th']);
+    expect(getKitchenTicketPrintSequence('en_1_th_1')).toEqual(['en', 'th']);
+    expect(getKitchenTicketPrintSequence('en_1_th_2')).toEqual(['en', 'th', 'th']);
+
+    const bilingualBill: BillDoc = {
+      id: 'b_lang_1',
+      billNumber: 'INV-100',
+      workDate: '2026-12-21',
+      orderType: 'dine_in',
+      tableName: 'A3',
+      channelId: 'dine_in',
+      channelName: 'ทานที่ร้าน',
+      items: [
+        {
+          dishId: 'd_padthai',
+          dishName: 'ผัดไทย',
+          dishNameTh: 'ผัดไทย',
+          dishNameEn: 'Pad Thai',
+          variantId: 'v_shrimp',
+          variantName: 'กุ้งสด',
+          variantNameTh: 'กุ้งสด',
+          variantNameEn: 'Shrimp',
+          quantity: 1,
+          unitPrice: 120,
+          dishCostSnapshot: 40,
+          optionsCostSnapshot: 0,
+          totalUnitCostSnapshot: 40,
+          options: [
+            {
+              groupId: 'g_top',
+              groupName: 'Toppings',
+              choiceId: 'c_egg',
+              choiceName: 'ไข่ดาว x2',
+              choiceNameTh: 'ไข่ดาว x2',
+              choiceNameEn: 'Fried Egg x2',
+              price: 20,
+              cost: 8,
+              quantity: 2,
+            },
+          ],
+          hasRecipe: true,
+        },
+        {
+          dishId: 'd_legacy',
+          dishName: 'ต้มยำกุ้ง',
+          variantId: 'v_reg',
+          variantName: 'หมู',
+          quantity: 1,
+          unitPrice: 150,
+          dishCostSnapshot: 50,
+          optionsCostSnapshot: 0,
+          totalUnitCostSnapshot: 50,
+          options: [
+            {
+              groupId: 'g_spice',
+              groupName: 'Spice',
+              choiceId: 'c_mild',
+              choiceName: 'ไม่เผ็ด',
+              price: 0,
+              cost: 0,
+            },
+          ],
+          hasRecipe: true,
+        },
+      ],
+      subtotal: 270,
+      discountAmount: 0,
+      vatRate: 0,
+      vatAmount: 0,
+      serviceChargeRate: 0,
+      serviceChargeAmount: 0,
+      grandTotal: 270,
+      netSales: 270,
+      totalFoodCost: 90,
+      packagingCost: 0,
+      platformFee: 0,
+      payments: [],
+      status: 'saved',
+      version: 1,
+      createdAt: '2026-12-21T03:00:00.000Z',
+      updatedAt: '2026-12-21T03:00:00.000Z',
+    };
+
+    const catalog = {
+      dishes: [
+        {
+          id: 'd_legacy',
+          name: 'Tom Yum',
+          nameTh: 'ต้มยำกุ้ง',
+          variants: [{ id: 'v_reg', name: 'Pork', nameTh: 'หมู' }],
+        },
+      ],
+      optionGroups: [
+        {
+          id: 'g_spice',
+          choices: [{ id: 'c_mild', name: 'Not Spicy', nameTh: 'ไม่เผ็ด' }],
+        },
+      ],
+    };
+
+    const enBill = localizeBillForPrint(bilingualBill, 'en', catalog);
+    expect(enBill.channelName).toBe('Dine-In');
+    expect(enBill.items[0].dishName).toBe('Pad Thai');
+    expect(enBill.items[0].variantName).toBe('Shrimp');
+    expect(enBill.items[0].options[0].choiceName).toBe('Fried Egg x2');
+    // Fallback to catalog for legacy item without snapshots
+    expect(enBill.items[1].dishName).toBe('Tom Yum');
+    expect(enBill.items[1].variantName).toBe('Pork');
+    expect(enBill.items[1].options[0].choiceName).toBe('Not Spicy');
+
+    const batchEn1Th2 = buildKitchenTicketBatchLines(bilingualBill, 'en_1_th_2', (ticketLang) =>
+      localizeBillForPrint(bilingualBill, ticketLang, catalog)
+    );
+    const titles = batchEn1Th2.filter((l) => l.type === 'title').map((l) => l.text);
+    expect(titles).toEqual(['KITCHEN ORDER', 'ใบสั่งครัว', 'ใบสั่งครัว']);
+
+    const spacerBreaks = batchEn1Th2.filter((l) => l.type === 'spacer');
+    expect(spacerBreaks.length).toBe(4); // 2 spacers per break × 2 breaks between 3 tickets
+
+    const updatedCfg = updateBluetoothPrinterConfig({
+      receiptPrintLang: 'en',
+      kitchenTicketPrintMode: 'en_1_th_2',
+    });
+    expect(updatedCfg.receiptPrintLang).toBe('en');
+    expect(updatedCfg.kitchenTicketPrintMode).toBe('en_1_th_2');
+
+    const navSource = fs.readFileSync(
+      path.resolve(__dirname, '../../components/Navigation.tsx'),
+      'utf-8'
+    );
+    expect(navSource).toContain('ตั้งค่าการพิมพ์ (ใบเสร็จ / ครัว)');
+    expect(navSource).toContain('ภาษาอังกฤษ 1 ใบ');
+    expect(navSource).toContain('ภาษาไทย 1 ใบ');
+    expect(navSource).toContain('อังกฤษ 1 ใบ + ไทย 1 ใบ');
+    expect(navSource).toContain('อังกฤษ 1 ใบ + ไทย 2 ใบ');
+    expect(navSource).toContain('receiptPrintLang');
+    expect(navSource).toContain('kitchenTicketPrintMode');
   });
 });

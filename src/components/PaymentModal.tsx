@@ -38,7 +38,9 @@ import { NumericInput } from '../costing/components/common/NumericInput';
 import { ReceiptModal } from './ReceiptModal';
 import { LanguageToggle } from './LanguageToggle';
 import {
+  getEffectiveReceiptPrintLang,
   hasPairedBluetoothPrinter,
+  localizeBillForPrint,
   openCashDrawerBluetooth,
   printPosBillBluetooth,
   shouldOpenCashDrawerForPayments,
@@ -464,10 +466,11 @@ export const PaymentModal: React.FC<Props> = ({
     if (hasPairedBluetoothPrinter()) {
       setIsPrintingCheck(true);
       try {
+        const receiptPrintLang = getEffectiveReceiptPrintLang();
         await printPosBillBluetooth(
-          receiptSnapshot,
+          localizeBillForPrint(receiptSnapshot, receiptPrintLang),
           settings,
-          lang,
+          receiptPrintLang,
           true,
           printer.config.paperWidth
         );
