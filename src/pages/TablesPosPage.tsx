@@ -73,7 +73,10 @@ import {
   toDateSafe,
 } from '../engine/onlineOrdering';
 import {
+  MENU_GRID_TOTAL_SLOTS,
+  buildMenuGridSlots,
   filterPosOwnedCategories,
+  moveDishInMenuGrid,
   moveDishToCategoryList,
   resolveSafePosCategoryId,
 } from '../engine/posMenuHelpers';
@@ -496,6 +499,7 @@ export const TablesPosPage: React.FC<Props> = ({
   // Dish Cards Drag-and-Drop Reorder & Cross-Category Move State (Mouse & Touch)
   const [draggingDishId, setDraggingDishId] = useState<string | null>(null);
   const [dragOverDishId, setDragOverDishId] = useState<string | null>(null);
+  const [dragOverSlotIndex, setDragOverSlotIndex] = useState<number | null>(null);
   const [dishTouchCoords, setDishTouchCoords] = useState<{ x: number; y: number } | null>(null);
   const [dishMoveNotice, setDishMoveNotice] = useState<string | null>(null);
   const dishMoveNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -504,6 +508,7 @@ export const TablesPosPage: React.FC<Props> = ({
     sourceId: string;
     targetId: string | null;
     targetCatId: string | null;
+    targetSlotIndex: number | null;
     active: boolean;
     startX: number;
     startY: number;
@@ -2639,54 +2644,32 @@ export const TablesPosPage: React.FC<Props> = ({
     await savePosDishFromModal();
   };
 
-  // Drag-and-drop reorder dish cards inside POS category (Desktop mouse & Touch long-press)
-  const reorderDishesByIds = async (sourceDishId: string, targetDishId: string) => {
-    if (!sourceDishId || !targetDishId || sourceDishId === targetDishId) return;
-    const sourceVisibleIdx = displayedDishes.findIndex((d) => d.id === sourceDishId);
-    const targetVisibleIdx = displayedDishes.findIndex((d) => d.id === targetDishId);
-    if (sourceVisibleIdx === -1 || targetVisibleIdx === -1) return;
-
-    const reorderedVisible = [...displayedDishes];
-    const [moved] = reorderedVisible.splice(sourceVisibleIdx, 1);
-    reorderedVisible.splice(targetVisibleIdx, 0, moved);
-
-    const visibleIdSet = new Set(displayedDishes.map((d) => d.id));
-    const slotIndices: number[] = [];
-    dishes.forEach((d, idx) => {
-      if (visibleIdSet.has(d.id)) slotIndices.push(idx);
+  // Free drag-and-drop placement on the 6x20 invisible menu grid (empty slot move or occupied swap)
+  const placeDishAtSlot = async (sourceDishId: string, targetSlotIndex: number) => {
+    if (!sourceDishId || !Number.isInteger(targetSlotIndex) || targetSlotIndex < 0) return;
+    const scope: 'category' | 'all' = selectedCategoryId === 'all' ? 'all' : 'category';
+    const result = moveDishInMenuGrid({
+      dishes,
+      visibleDishes: displayedDishes,
+      sourceDishId,
+      targetSlotIndex,
+      scope,
     });
+    if (!result.moved || result.changedDishes.length === 0) return;
 
-    const nextDishes = [...dishes];
-    slotIndices.forEach((slotIdx, i) => {
-      if (reorderedVisible[i]) {
-        nextDishes[slotIdx] = reorderedVisible[i];
-      }
-    });
-
-    const prevOrderById = new Map(dishes.map((d) => [d.id, d.order]));
-    const updatedWithOrder = nextDishes.map((d, idx) => ({
-      ...d,
-      order: idx + 1,
-    }));
-
-    const changedDishes = updatedWithOrder.filter((d) => prevOrderById.get(d.id) !== d.order);
-    const changedIdSet = new Set(changedDishes.map((d) => d.id));
-    setDishes(
-      updatedWithOrder.map((d) =>
-        changedIdSet.has(d.id) ? { ...d, version: (d.version || 0) + 1 } : d
-      )
-    );
-
+    setDishes(result.nextDishes);
     try {
       await saveDishesOrder(
-        changedDishes.map((d) => ({
+        result.changedDishes.map((d) => ({
           id: d.id,
           order: d.order,
           version: d.version,
+          gridSlot: d.gridSlot,
+          allGridSlot: d.allGridSlot,
         }))
       );
     } catch (err) {
-      console.error('Save dishes order error:', err);
+      console.error('Save dishes grid slot error:', err);
     }
   };
 
@@ -3066,6 +3049,7 @@ export const TablesPosPage: React.FC<Props> = ({
       dishTouchRef.current = null;
       setDraggingDishId(null);
       setDragOverDishId(null);
+      setDragOverSlotIndex(null);
       setDragOverCatId(null);
       setDishTouchCoords(null);
       suppressDishClickRef.current = true;
@@ -3121,21 +3105,41 @@ export const TablesPosPage: React.FC<Props> = ({
       clearDishEditHoldTimer();
       state.targetCatId = hitCatId;
       state.targetId = null;
+      state.targetSlotIndex = null;
       setDragOverCatId(hitCatId);
       setDragOverDishId(null);
+      setDragOverSlotIndex(null);
       return;
     }
     setDragOverCatId(null);
+    const slotEl = hitTarget?.closest('[data-grid-slot]') as HTMLElement | null;
+    const rawSlot = slotEl?.getAttribute('data-grid-slot');
+    const parsedSlot = rawSlot !== null && rawSlot !== undefined ? Number(rawSlot) : NaN;
+    if (slotEl && Number.isInteger(parsedSlot) && parsedSlot >= 0) {
+      const innerDishEl = slotEl.querySelector('[data-dish-id]') as HTMLElement | null;
+      const hitDishId = innerDishEl?.getAttribute('data-dish-id') || null;
+      if (hitDishId !== state.sourceId) clearDishEditHoldTimer();
+      state.targetCatId = null;
+      state.targetSlotIndex = parsedSlot;
+      state.targetId = hitDishId;
+      setDragOverSlotIndex(parsedSlot);
+      setDragOverDishId(hitDishId);
+      return;
+    }
     const dishEl = hitTarget?.closest('[data-dish-id]') as HTMLElement | null;
     const hitDishId = dishEl?.getAttribute('data-dish-id') || null;
     if (hitDishId) {
       if (hitDishId !== state.sourceId) clearDishEditHoldTimer();
       state.targetCatId = null;
+      state.targetSlotIndex = null;
       state.targetId = hitDishId;
+      setDragOverSlotIndex(null);
       setDragOverDishId(hitDishId);
     } else {
       state.targetCatId = null;
+      state.targetSlotIndex = null;
       state.targetId = null;
+      setDragOverSlotIndex(null);
       setDragOverDishId(null);
     }
   };
@@ -3154,17 +3158,18 @@ export const TablesPosPage: React.FC<Props> = ({
       }, 220);
       setDraggingDishId(null);
       setDragOverDishId(null);
+      setDragOverSlotIndex(null);
       setDragOverCatId(null);
       if (state.targetCatId) {
         await moveDishToCategory(state.sourceId, state.targetCatId);
-      } else if (state.targetId && state.targetId !== state.sourceId) {
-        await reorderDishesByIds(state.sourceId, state.targetId);
+      } else if (state.targetSlotIndex !== null) {
+        await placeDishAtSlot(state.sourceId, state.targetSlotIndex);
       }
     }
   };
 
-  const reorderDishesByIdsRef = useRef(reorderDishesByIds);
-  reorderDishesByIdsRef.current = reorderDishesByIds;
+  const placeDishAtSlotRef = useRef(placeDishAtSlot);
+  placeDishAtSlotRef.current = placeDishAtSlot;
   const moveDishToCategoryRef = useRef(moveDishToCategory);
   moveDishToCategoryRef.current = moveDishToCategory;
 
@@ -3205,11 +3210,12 @@ export const TablesPosPage: React.FC<Props> = ({
         }, 220);
         setDraggingDishId(null);
         setDragOverDishId(null);
+        setDragOverSlotIndex(null);
         setDragOverCatId(null);
         if (state.targetCatId) {
           void moveDishToCategoryRef.current(state.sourceId, state.targetCatId);
-        } else if (state.targetId && state.targetId !== state.sourceId) {
-          void reorderDishesByIdsRef.current(state.sourceId, state.targetId);
+        } else if (state.targetSlotIndex !== null) {
+          void placeDishAtSlotRef.current(state.sourceId, state.targetSlotIndex);
         }
       }
     };
@@ -3224,6 +3230,14 @@ export const TablesPosPage: React.FC<Props> = ({
     };
   }, [draggingDishId]);
 
+  const readElementGridSlot = (el: EventTarget | null): number | null => {
+    if (!(el instanceof HTMLElement)) return null;
+    const raw = el.closest('[data-grid-slot]')?.getAttribute('data-grid-slot');
+    if (raw === null || raw === undefined) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+  };
+
   const handleDishGripTouchStart = (e: React.TouchEvent<HTMLSpanElement>, dish: DishDoc) => {
     if (e.touches.length !== 1) return;
     e.stopPropagation();
@@ -3234,16 +3248,19 @@ export const TablesPosPage: React.FC<Props> = ({
       dishNameClickTimerRef.current = null;
     }
     const touch = e.touches[0];
+    const startSlot = readElementGridSlot(e.currentTarget);
     dishTouchRef.current = {
       sourceId: dish.id,
       targetId: dish.id,
       targetCatId: null,
+      targetSlotIndex: startSlot,
       active: true,
       startX: touch.clientX,
       startY: touch.clientY,
     };
     setDraggingDishId(dish.id);
     setDragOverDishId(dish.id);
+    setDragOverSlotIndex(startSlot);
     setDragOverCatId(null);
     setDishTouchCoords({ x: touch.clientX, y: touch.clientY });
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -3254,12 +3271,14 @@ export const TablesPosPage: React.FC<Props> = ({
   const handleDishTouchStart = (e: React.TouchEvent<HTMLDivElement>, dish: DishDoc) => {
     if (e.touches.length !== 1) return;
     const touch = e.touches[0];
+    const startSlot = readElementGridSlot(e.currentTarget);
     startDishEditHoldTimer(dish, touch.clientX, touch.clientY);
     if (dishTouchTimerRef.current) clearTimeout(dishTouchTimerRef.current);
     dishTouchRef.current = {
       sourceId: dish.id,
       targetId: dish.id,
       targetCatId: null,
+      targetSlotIndex: startSlot,
       active: false,
       startX: touch.clientX,
       startY: touch.clientY,
@@ -3273,6 +3292,7 @@ export const TablesPosPage: React.FC<Props> = ({
         dishTouchRef.current.active = true;
         setDraggingDishId(dish.id);
         setDragOverDishId(dish.id);
+        setDragOverSlotIndex(startSlot);
         setDishTouchCoords({ x: touch.clientX, y: touch.clientY });
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
           navigator.vibrate(15);
@@ -3447,11 +3467,19 @@ export const TablesPosPage: React.FC<Props> = ({
     setIsPaymentModalOpen(true);
   };
 
-  // Filter dishes by active category if any
-  const displayedDishes =
-    selectedCategoryId && selectedCategoryId !== 'all'
-      ? dishes.filter((d) => d.categoryId === selectedCategoryId)
-      : dishes;
+  // Filter dishes by active category if any and map onto the 6x20 invisible grid
+  const displayedDishes = useMemo(
+    () =>
+      selectedCategoryId && selectedCategoryId !== 'all'
+        ? dishes.filter((d) => d.categoryId === selectedCategoryId)
+        : dishes,
+    [dishes, selectedCategoryId]
+  );
+  const dishGridScope: 'category' | 'all' = selectedCategoryId === 'all' ? 'all' : 'category';
+  const dishGridSlots = useMemo(
+    () => buildMenuGridSlots(displayedDishes, dishGridScope, MENU_GRID_TOTAL_SLOTS),
+    [displayedDishes, dishGridScope]
+  );
 
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-transparent overflow-hidden select-none">
@@ -3582,7 +3610,7 @@ export const TablesPosPage: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Dish Cards (~30% smaller): Photo + Name, Draggable (Mouse & Touch) + Double-click Name to Edit */}
+              {/* 6x20 Invisible Free-Placement Dish Grid (no visible grid lines at rest) */}
               {displayedDishes.length === 0 ? (
                 <div className="p-8 bg-white/90 rounded-2xl border border-dashed border-slate-300 text-center space-y-3">
                   <p className="text-xs font-semibold text-slate-500">
@@ -3598,162 +3626,226 @@ export const TablesPosPage: React.FC<Props> = ({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-                  {displayedDishes.map((dish) => {
+                <div className="grid grid-cols-6 gap-1.5 sm:gap-2.5">
+                  {dishGridSlots.map((dish, slotIndex) => {
+                    const isSlotDropTarget =
+                      Boolean(draggingDishId) && dragOverSlotIndex === slotIndex;
+
+                    if (!dish) {
+                      return (
+                        <div
+                          key={`empty-slot-${dishGridScope}-${slotIndex}`}
+                          data-grid-slot={slotIndex}
+                          onDragOver={(e) => {
+                            if (!draggingDishId) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverSlotIndex !== slotIndex) {
+                              setDragOverSlotIndex(slotIndex);
+                              setDragOverDishId(null);
+                            }
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverSlotIndex === slotIndex) {
+                              setDragOverSlotIndex(null);
+                            }
+                          }}
+                          onDrop={async (e) => {
+                            e.preventDefault();
+                            const srcId =
+                              e.dataTransfer.getData('text/kinpos-dish-id') || draggingDishId;
+                            setDraggingDishId(null);
+                            setDragOverDishId(null);
+                            setDragOverSlotIndex(null);
+                            if (srcId) {
+                              suppressDishClickRef.current = true;
+                              setTimeout(() => {
+                                suppressDishClickRef.current = false;
+                              }, 180);
+                              await placeDishAtSlot(srcId, slotIndex);
+                            }
+                          }}
+                          className={`min-h-[88px] sm:min-h-[120px] lg:min-h-[140px] rounded-2xl transition-colors duration-100 ${
+                            isSlotDropTarget
+                              ? 'border-2 border-dashed border-orange-400 bg-orange-100/55'
+                              : 'border border-transparent bg-transparent'
+                          }`}
+                        />
+                      );
+                    }
+
                     const imgDataUrl = dishImages.get(dish.id);
                     const isDraggingThis = draggingDishId === dish.id;
-                    const isDropTarget = dragOverDishId === dish.id && draggingDishId !== dish.id;
+                    const isDropTarget =
+                      draggingDishId !== null &&
+                      draggingDishId !== dish.id &&
+                      (dragOverSlotIndex === slotIndex || dragOverDishId === dish.id);
+
                     return (
                       <div
-                        key={dish.id}
-                        data-dish-id={dish.id}
-                        draggable
-                        onMouseDown={(e) => {
-                          if (e.button === 0) {
-                            startDishEditHoldTimer(dish, e.clientX, e.clientY);
-                          }
-                        }}
-                        onMouseMove={(e) => {
-                          const origin = dishEditHoldOriginRef.current;
-                          if (
-                            origin &&
-                            Math.hypot(e.clientX - origin.startX, e.clientY - origin.startY) > 8
-                          ) {
-                            clearDishEditHoldTimer();
-                          }
-                        }}
-                        onMouseUp={clearDishEditHoldTimer}
-                        onMouseLeave={clearDishEditHoldTimer}
-                        onDragStart={(e) => {
-                          clearDishEditHoldTimer();
-                          if (dishNameClickTimerRef.current) {
-                            clearTimeout(dishNameClickTimerRef.current);
-                            dishNameClickTimerRef.current = null;
-                          }
-                          setDraggingDishId(dish.id);
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData('text/kinpos-dish-id', dish.id);
-                        }}
+                        key={`slot-${dishGridScope}-${slotIndex}-${dish.id}`}
+                        data-grid-slot={slotIndex}
                         onDragOver={(e) => {
                           e.preventDefault();
                           e.dataTransfer.dropEffect = 'move';
-                          if (draggingDishId && draggingDishId !== dish.id) {
-                            setDragOverDishId(dish.id);
+                          if (draggingDishId) {
+                            setDragOverSlotIndex(slotIndex);
+                            if (draggingDishId !== dish.id) {
+                              setDragOverDishId(dish.id);
+                            }
                           }
                         }}
                         onDragLeave={() => {
+                          if (dragOverSlotIndex === slotIndex) setDragOverSlotIndex(null);
                           if (dragOverDishId === dish.id) setDragOverDishId(null);
                         }}
                         onDrop={async (e) => {
                           e.preventDefault();
-                          const srcId = e.dataTransfer.getData('text/kinpos-dish-id') || draggingDishId;
+                          e.stopPropagation();
+                          const srcId =
+                            e.dataTransfer.getData('text/kinpos-dish-id') || draggingDishId;
                           setDraggingDishId(null);
                           setDragOverDishId(null);
+                          setDragOverSlotIndex(null);
                           if (srcId && srcId !== dish.id) {
                             suppressDishClickRef.current = true;
                             setTimeout(() => {
                               suppressDishClickRef.current = false;
                             }, 180);
-                            await reorderDishesByIds(srcId, dish.id);
+                            await placeDishAtSlot(srcId, slotIndex);
                           }
                         }}
-                        onDragEnd={() => {
-                          clearDishEditHoldTimer();
-                          setDraggingDishId(null);
-                          setDragOverDishId(null);
-                          setDragOverCatId(null);
-                        }}
-                        onTouchStart={(e) => handleDishTouchStart(e, dish)}
-                        onTouchMove={handleDishTouchMove}
-                        onTouchEnd={handleDishTouchEnd}
-                        onTouchCancel={handleDishTouchEnd}
-                        onClick={() => {
-                          if (suppressDishClickRef.current) {
-                            suppressDishClickRef.current = false;
-                            return;
-                          }
-                          handleOpenDishOptions(dish);
-                        }}
-                        style={{ touchAction: draggingDishId ? 'none' : 'pan-y' }}
-                        title={
-                          lang === 'th'
-                            ? 'แตะเพื่อสั่ง • กดค้าง 0.5 วินาที หรือดับเบิลคลิกชื่อเพื่อแก้ไข • ลากวางเพื่อจัดลำดับหรือย้ายหมวดหมู่'
-                            : 'Tap to order • Hold 0.5s or double-click name to edit • Drag to reorder or move category'
-                        }
-                        className={`group bg-white rounded-2xl border p-2.5 shadow-[inset_0_1px_0_#ffffff,0_2px_0_#e2e8f0,0_6px_12px_-6px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 hover:shadow-[0_3px_0_#fdba74,0_10px_16px_-6px_rgba(234,88,12,0.18)] transition-all duration-150 cursor-grab active:cursor-grabbing flex flex-col items-center text-center select-none ${
-                          isDraggingThis ? 'opacity-50 scale-95' : ''
-                        } ${
-                          isDropTarget
-                            ? 'ring-2 ring-orange-500 ring-offset-1 scale-[1.03] border-orange-400'
-                            : 'border-slate-200 hover:border-orange-400'
-                        }`}
+                        className="min-h-[88px] sm:min-h-[120px] lg:min-h-[140px] flex flex-col rounded-2xl"
                       >
-                        <div className="w-full aspect-square rounded-xl bg-slate-100 overflow-hidden mb-2 relative flex items-center justify-center shadow-[inset_0_1px_3px_rgba(15,23,42,0.06)]">
-                          <span
-                            data-dish-drag-handle={dish.id}
-                            onTouchStart={(e) => handleDishGripTouchStart(e, dish)}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ touchAction: 'none' }}
-                            title={
-                              lang === 'th'
-                                ? 'กดลากเพื่อย้ายตำแหน่งหรือข้ามหมวดหมู่'
-                                : 'Drag to reorder or move to another category'
+                        <div
+                          data-dish-id={dish.id}
+                          draggable
+                          onMouseDown={(e) => {
+                            if (e.button === 0) {
+                              startDishEditHoldTimer(dish, e.clientX, e.clientY);
                             }
-                            className="absolute top-1.5 left-1.5 z-10 p-1.5 rounded-lg bg-white/85 backdrop-blur-xs text-slate-500 hover:text-orange-600 shadow-2xs cursor-grab active:cursor-grabbing"
-                          >
-                            <GripVertical className="w-3.5 h-3.5" />
-                          </span>
-                          {imgDataUrl ? (
-                            <img
-                              src={imgDataUrl}
-                              alt={dish.name}
-                              draggable={false}
-                              loading="lazy"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                            />
-                          ) : (
-                            <Utensils className="w-10 h-10 text-slate-300" />
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
+                          }}
+                          onMouseMove={(e) => {
+                            const origin = dishEditHoldOriginRef.current;
+                            if (
+                              origin &&
+                              Math.hypot(e.clientX - origin.startX, e.clientY - origin.startY) > 8
+                            ) {
+                              clearDishEditHoldTimer();
+                            }
+                          }}
+                          onMouseUp={clearDishEditHoldTimer}
+                          onMouseLeave={clearDishEditHoldTimer}
+                          onDragStart={(e) => {
+                            clearDishEditHoldTimer();
+                            if (dishNameClickTimerRef.current) {
+                              clearTimeout(dishNameClickTimerRef.current);
+                              dishNameClickTimerRef.current = null;
+                            }
+                            setDraggingDishId(dish.id);
+                            setDragOverSlotIndex(slotIndex);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/kinpos-dish-id', dish.id);
+                          }}
+                          onDragEnd={() => {
+                            clearDishEditHoldTimer();
+                            setDraggingDishId(null);
+                            setDragOverDishId(null);
+                            setDragOverSlotIndex(null);
+                            setDragOverCatId(null);
+                          }}
+                          onTouchStart={(e) => handleDishTouchStart(e, dish)}
+                          onTouchMove={handleDishTouchMove}
+                          onTouchEnd={handleDishTouchEnd}
+                          onTouchCancel={handleDishTouchEnd}
+                          onClick={() => {
                             if (suppressDishClickRef.current) {
                               suppressDishClickRef.current = false;
                               return;
                             }
-                            const now = Date.now();
-                            const prevTap = lastDishNameTapRef.current;
-                            if (
-                              e.detail >= 2 ||
-                              (prevTap && prevTap.dishId === dish.id && now - prevTap.ts < 340)
-                            ) {
-                              lastDishNameTapRef.current = null;
-                              handleOpenPosEditDish(dish);
-                              return;
-                            }
-                            lastDishNameTapRef.current = { dishId: dish.id, ts: now };
-                            if (dishNameClickTimerRef.current) clearTimeout(dishNameClickTimerRef.current);
-                            dishNameClickTimerRef.current = setTimeout(() => {
-                              dishNameClickTimerRef.current = null;
-                              handleOpenDishOptions(dish);
-                            }, 240);
+                            handleOpenDishOptions(dish);
                           }}
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            lastDishNameTapRef.current = null;
-                            handleOpenPosEditDish(dish);
-                          }}
+                          style={{ touchAction: draggingDishId ? 'none' : 'pan-y' }}
                           title={
                             lang === 'th'
-                              ? 'กดค้าง 0.5 วินาที หรือดับเบิลคลิกที่ชื่อเมนูเพื่อเปิดโหมดแก้ไขทันที'
-                              : 'Hold 0.5s or double-click dish name to edit immediately'
+                              ? 'แตะเพื่อสั่ง • กดค้าง 0.5 วินาที หรือดับเบิลคลิกชื่อเพื่อแก้ไข • ลากวางเพื่อย้ายตำแหน่งอิสระหรือย้ายหมวดหมู่'
+                              : 'Tap to order • Hold 0.5s or double-click name to edit • Drag to place anywhere or move category'
                           }
-                          className="w-full block text-center font-extrabold text-xs sm:text-sm leading-tight text-slate-900 group-hover:text-orange-600 hover:underline decoration-orange-400/70 underline-offset-2 transition-colors line-clamp-2 px-1.5 py-1.5 rounded cursor-pointer"
+                          className={`group h-full bg-white rounded-2xl border p-1.5 sm:p-2.5 shadow-[inset_0_1px_0_#ffffff,0_2px_0_#e2e8f0,0_6px_12px_-6px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 hover:shadow-[0_3px_0_#fdba74,0_10px_16px_-6px_rgba(234,88,12,0.18)] transition-all duration-150 cursor-grab active:cursor-grabbing flex flex-col items-center text-center select-none ${
+                            isDraggingThis ? 'opacity-50 scale-95' : ''
+                          } ${
+                            isDropTarget
+                              ? 'ring-2 ring-orange-500 ring-offset-1 scale-[1.03] border-orange-400'
+                              : 'border-slate-200 hover:border-orange-400'
+                          }`}
                         >
-                          {lang === 'th' && dish.nameTh ? dish.nameTh : dish.name}
-                        </button>
+                          <div className="w-full aspect-square rounded-xl bg-slate-100 overflow-hidden mb-1.5 sm:mb-2 relative flex items-center justify-center shadow-[inset_0_1px_3px_rgba(15,23,42,0.06)]">
+                            <span
+                              data-dish-drag-handle={dish.id}
+                              onTouchStart={(e) => handleDishGripTouchStart(e, dish)}
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ touchAction: 'none' }}
+                              title={
+                                lang === 'th'
+                                  ? 'กดลากเพื่อย้ายตำแหน่งหรือข้ามหมวดหมู่'
+                                  : 'Drag to move position or to another category'
+                              }
+                              className="absolute top-1 left-1 sm:top-1.5 sm:left-1.5 z-10 p-1 sm:p-1.5 rounded-lg bg-white/85 backdrop-blur-xs text-slate-500 hover:text-orange-600 shadow-2xs cursor-grab active:cursor-grabbing"
+                            >
+                              <GripVertical className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                            </span>
+                            {imgDataUrl ? (
+                              <img
+                                src={imgDataUrl}
+                                alt={dish.name}
+                                draggable={false}
+                                loading="lazy"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                              />
+                            ) : (
+                              <Utensils className="w-6 h-6 sm:w-10 sm:h-10 text-slate-300" />
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (suppressDishClickRef.current) {
+                                suppressDishClickRef.current = false;
+                                return;
+                              }
+                              const now = Date.now();
+                              const prevTap = lastDishNameTapRef.current;
+                              if (
+                                e.detail >= 2 ||
+                                (prevTap && prevTap.dishId === dish.id && now - prevTap.ts < 340)
+                              ) {
+                                lastDishNameTapRef.current = null;
+                                handleOpenPosEditDish(dish);
+                                return;
+                              }
+                              lastDishNameTapRef.current = { dishId: dish.id, ts: now };
+                              if (dishNameClickTimerRef.current) clearTimeout(dishNameClickTimerRef.current);
+                              dishNameClickTimerRef.current = setTimeout(() => {
+                                dishNameClickTimerRef.current = null;
+                                handleOpenDishOptions(dish);
+                              }, 240);
+                            }}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              lastDishNameTapRef.current = null;
+                              handleOpenPosEditDish(dish);
+                            }}
+                            title={
+                              lang === 'th'
+                                ? 'กดค้าง 0.5 วินาที หรือดับเบิลคลิกที่ชื่อเมนูเพื่อเปิดโหมดแก้ไขทันที'
+                                : 'Hold 0.5s or double-click dish name to edit immediately'
+                            }
+                            className="w-full block text-center font-extrabold text-[10px] sm:text-xs lg:text-sm leading-tight text-slate-900 group-hover:text-orange-600 hover:underline decoration-orange-400/70 underline-offset-2 transition-colors line-clamp-2 px-0.5 sm:px-1.5 py-1 rounded cursor-pointer"
+                          >
+                            {lang === 'th' && dish.nameTh ? dish.nameTh : dish.name}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

@@ -109,8 +109,210 @@ export function doesCostMenuMatchPosCategory(
   return resolved?.id === targetCat.id;
 }
 
+export const MENU_GRID_COLS = 6;
+export const MENU_GRID_ROWS = 20;
+export const MENU_GRID_TOTAL_SLOTS = MENU_GRID_COLS * MENU_GRID_ROWS;
+
+export type MenuGridScope = 'category' | 'all';
+
+export function getDishGridSlot(
+  dish: Pick<DishDoc, 'gridSlot' | 'allGridSlot'>,
+  scope: MenuGridScope
+): number | null {
+  const raw = scope === 'all' ? dish.allGridSlot : dish.gridSlot;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) {
+    return raw;
+  }
+  return null;
+}
+
+function withDishGridSlot(dish: DishDoc, scope: MenuGridScope, slotIndex: number): DishDoc {
+  if (scope === 'all') {
+    return { ...dish, allGridSlot: slotIndex };
+  }
+  return { ...dish, gridSlot: slotIndex };
+}
+
+function roundUpToGridRows(slotCount: number, minTotalSlots = MENU_GRID_TOTAL_SLOTS): number {
+  const base = Math.max(minTotalSlots, slotCount);
+  const remainder = base % MENU_GRID_COLS;
+  return remainder === 0 ? base : base + (MENU_GRID_COLS - remainder);
+}
+
 /**
- * Moves a dish into another category and updates its categoryId and order cleanly.
+ * Builds the fixed 6×20 (120-slot minimum) invisible grid array for a category or "all" view.
+ * Dishes with valid saved slot indices occupy those exact positions first (collisions fall back
+ * cleanly to the first free slot). Unslotted dishes fill the remaining free slots in `order` sequence.
+ * If more than 120 slots are needed, expands in full rows of 6 so no dish is ever hidden.
+ */
+export function buildMenuGridSlots(
+  dishes: DishDoc[],
+  scope: MenuGridScope,
+  minTotalSlots = MENU_GRID_TOTAL_SLOTS
+): (DishDoc | null)[] {
+  const sorted = [...(dishes || [])].sort((a, b) => (a.order || 0) - (b.order || 0));
+  let maxExplicitSlot = -1;
+  for (const dish of sorted) {
+    const slot = getDishGridSlot(dish, scope);
+    if (slot !== null && slot > maxExplicitSlot) {
+      maxExplicitSlot = slot;
+    }
+  }
+
+  const totalSlots = roundUpToGridRows(
+    Math.max(sorted.length, maxExplicitSlot + 1),
+    minTotalSlots
+  );
+  const slots: (DishDoc | null)[] = new Array(totalSlots).fill(null);
+  const unplaced: DishDoc[] = [];
+
+  for (const dish of sorted) {
+    const slot = getDishGridSlot(dish, scope);
+    if (slot !== null && slot < slots.length && slots[slot] === null) {
+      slots[slot] = dish;
+    } else {
+      unplaced.push(dish);
+    }
+  }
+
+  let cursor = 0;
+  for (const dish of unplaced) {
+    while (cursor < slots.length && slots[cursor] !== null) {
+      cursor += 1;
+    }
+    if (cursor >= slots.length) {
+      for (let i = 0; i < MENU_GRID_COLS; i += 1) {
+        slots.push(null);
+      }
+    }
+    slots[cursor] = dish;
+    cursor += 1;
+  }
+
+  return slots;
+}
+
+/**
+ * Returns the first available integer slot index inside the given dishes list for `scope`.
+ */
+export function findFirstFreeGridSlot(
+  dishes: DishDoc[],
+  scope: MenuGridScope = 'category'
+): number {
+  const occupied = new Set<number>();
+  for (const dish of dishes || []) {
+    const slot = getDishGridSlot(dish, scope);
+    if (slot !== null) {
+      occupied.add(slot);
+    }
+  }
+  let idx = 0;
+  while (occupied.has(idx)) {
+    idx += 1;
+  }
+  return idx;
+}
+
+/**
+ * Moves a dish freely to any slot in the 6×20 grid:
+ * - If `targetSlotIndex` is empty: moves the dish there and leaves its previous slot empty.
+ * - If `targetSlotIndex` is occupied: swaps the two dishes cleanly.
+ *
+ * Persists resolved slot indices for every visible dish whose slot changed or was previously
+ * unpinned so neighboring dishes never unexpectedly collapse into vacated empty slots on reload.
+ *
+ * Note: `changedDishes` keeps pre-increment `version` so callers can pass it directly to
+ * `saveDishesOrder` (which increments `version` by +1), while `nextDishes` already reflects
+ * the optimistic incremented `version` and `updatedAt`.
+ */
+export function moveDishInMenuGrid(params: {
+  dishes: DishDoc[];
+  visibleDishes: DishDoc[];
+  sourceDishId: string;
+  targetSlotIndex: number;
+  scope: MenuGridScope;
+  nowIso?: string;
+}): {
+  nextDishes: DishDoc[];
+  changedDishes: DishDoc[];
+  moved: boolean;
+} {
+  const {
+    dishes,
+    visibleDishes,
+    sourceDishId,
+    targetSlotIndex,
+    scope,
+    nowIso = new Date().toISOString(),
+  } = params;
+
+  if (
+    !sourceDishId ||
+    !Number.isInteger(targetSlotIndex) ||
+    targetSlotIndex < 0
+  ) {
+    return { nextDishes: dishes, changedDishes: [], moved: false };
+  }
+
+  if (!visibleDishes.some((d) => d.id === sourceDishId)) {
+    return { nextDishes: dishes, changedDishes: [], moved: false };
+  }
+
+  const slots = buildMenuGridSlots(
+    visibleDishes,
+    scope,
+    roundUpToGridRows(targetSlotIndex + 1, MENU_GRID_TOTAL_SLOTS)
+  );
+  const sourceSlotIndex = slots.findIndex((d) => d?.id === sourceDishId);
+  if (sourceSlotIndex === -1 || sourceSlotIndex === targetSlotIndex) {
+    return { nextDishes: dishes, changedDishes: [], moved: false };
+  }
+
+  const sourceDish = slots[sourceSlotIndex]!;
+  const targetDish = slots[targetSlotIndex];
+
+  if (targetDish) {
+    slots[targetSlotIndex] = sourceDish;
+    slots[sourceSlotIndex] = targetDish;
+  } else {
+    slots[targetSlotIndex] = sourceDish;
+    slots[sourceSlotIndex] = null;
+  }
+
+  const changedDishes: DishDoc[] = [];
+  const optimisticById = new Map<string, DishDoc>();
+
+  for (let slotIdx = 0; slotIdx < slots.length; slotIdx += 1) {
+    const dish = slots[slotIdx];
+    if (!dish) continue;
+    const prevExplicit = getDishGridSlot(dish, scope);
+    if (prevExplicit !== slotIdx) {
+      // Pre-increment version for saveDishesOrder
+      const preSaveDish = withDishGridSlot(dish, scope, slotIdx);
+      changedDishes.push(preSaveDish);
+      optimisticById.set(dish.id, {
+        ...preSaveDish,
+        updatedAt: nowIso,
+        version: (dish.version || 0) + 1,
+      });
+    }
+  }
+
+  if (changedDishes.length === 0) {
+    return { nextDishes: dishes, changedDishes: [], moved: false };
+  }
+
+  const nextDishes = dishes.map((d) => optimisticById.get(d.id) || d);
+
+  return {
+    nextDishes,
+    changedDishes,
+    moved: true,
+  };
+}
+
+/**
+ * Moves a dish into another category and updates its categoryId, order, and destination gridSlot cleanly.
  */
 export function moveDishToCategoryList(params: {
   dishes: DishDoc[];
@@ -145,10 +347,12 @@ export function moveDishToCategoryList(params: {
   );
 
   const nextOrder = Math.max(maxTargetOrder + 1, maxGlobalOrder + 1);
+  const nextGridSlot = findFirstFreeGridSlot(targetCatDishes, 'category');
   const updatedDish: DishDoc = {
     ...targetDish,
     categoryId: targetCategoryId,
     order: nextOrder,
+    gridSlot: nextGridSlot,
     updatedAt: nowIso,
     version: (targetDish.version || 0) + 1,
   };

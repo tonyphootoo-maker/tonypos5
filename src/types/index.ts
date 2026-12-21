@@ -152,6 +152,10 @@ export interface DishDoc extends BaseDoc {
   variants: DishVariant[]; // At least 1 default variant
   optionGroupIds: string[]; // Attached option groups
   order: number;
+  /** Optional 0-based slot index inside the dish's own category 6x20 grid */
+  gridSlot?: number;
+  /** Optional 0-based slot index inside the "all categories" 6x20 grid */
+  allGridSlot?: number;
 }
 
 export interface CategoryDoc extends BaseDoc {

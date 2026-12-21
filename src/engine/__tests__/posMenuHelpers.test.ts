@@ -9,6 +9,11 @@ import {
   getPosCategoryLabel,
   resolveUnifiedPosCategory,
   doesCostMenuMatchPosCategory,
+  MENU_GRID_COLS,
+  MENU_GRID_ROWS,
+  MENU_GRID_TOTAL_SLOTS,
+  buildMenuGridSlots,
+  moveDishInMenuGrid,
   moveDishToCategoryList,
   buildInitialOptionSelections,
   findMissingRequiredOptionGroups,
@@ -421,6 +426,124 @@ describe('posMenuHelpers', () => {
       );
       expect(onlineMgrSource).not.toContain("? 'หน้าร้านออนไลน์'");
       expect(onlineMgrSource).toContain('ตั้งค่าหน้าร้าน');
+    });
+  });
+
+  describe('6x20 invisible free-placement menu grid', () => {
+    it('builds a 6x20 (120-slot) grid, preserves explicit slots, resolves collisions, and expands in rows of 6', () => {
+      expect(MENU_GRID_COLS).toBe(6);
+      expect(MENU_GRID_ROWS).toBe(20);
+      expect(MENU_GRID_TOTAL_SLOTS).toBe(120);
+
+      const dishes: DishDoc[] = [
+        { ...makeDish('a', 'cat_main', 1), gridSlot: 12 },
+        { ...makeDish('b', 'cat_main', 2), gridSlot: 12 }, // collision -> falls back to slot 0
+        makeDish('c', 'cat_main', 3), // unslotted -> slot 1
+      ];
+
+      const slots = buildMenuGridSlots(dishes, 'category');
+      expect(slots).toHaveLength(120);
+      expect(slots[12]?.id).toBe('a');
+      expect(slots[0]?.id).toBe('b');
+      expect(slots[1]?.id).toBe('c');
+      expect(slots[2]).toBeNull();
+      expect(slots[119]).toBeNull();
+
+      // Overflow beyond 120 dishes expands in multiples of 6
+      const manyDishes = Array.from({ length: 121 }, (_, idx) =>
+        makeDish(`m_${idx}`, 'cat_main', idx + 1)
+      );
+      const expanded = buildMenuGridSlots(manyDishes, 'all');
+      expect(expanded).toHaveLength(126);
+      expect(expanded[120]?.id).toBe('m_120');
+    });
+
+    it('moves a dish to an empty slot while pinning unslotted neighbors so gaps stay intact', () => {
+      const dishes: DishDoc[] = [
+        makeDish('a', 'cat_main', 1, 2),
+        makeDish('b', 'cat_main', 2, 1),
+        makeDish('c', 'cat_main', 3, 1),
+      ];
+
+      const res = moveDishInMenuGrid({
+        dishes,
+        visibleDishes: dishes,
+        sourceDishId: 'a',
+        targetSlotIndex: 14,
+        scope: 'category',
+        nowIso: '2026-12-21T03:00:00.000Z',
+      });
+
+      expect(res.moved).toBe(true);
+      // changedDishes preserves pre-increment version for saveDishesOrder
+      const changedA = res.changedDishes.find((d) => d.id === 'a');
+      expect(changedA?.gridSlot).toBe(14);
+      expect(changedA?.version).toBe(2);
+
+      // nextDishes reflects optimistic incremented versions and pinned neighbor slots
+      const optA = res.nextDishes.find((d) => d.id === 'a')!;
+      const optB = res.nextDishes.find((d) => d.id === 'b')!;
+      const optC = res.nextDishes.find((d) => d.id === 'c')!;
+      expect(optA.gridSlot).toBe(14);
+      expect(optA.version).toBe(3);
+      expect(optB.gridSlot).toBe(1);
+      expect(optC.gridSlot).toBe(2);
+
+      const reloaded = buildMenuGridSlots(res.nextDishes, 'category');
+      expect(reloaded[0]).toBeNull();
+      expect(reloaded[1]?.id).toBe('b');
+      expect(reloaded[2]?.id).toBe('c');
+      expect(reloaded[14]?.id).toBe('a');
+    });
+
+    it('swaps two dishes cleanly when dropped onto an occupied slot and keeps category/all scopes independent', () => {
+      const dishes: DishDoc[] = [
+        { ...makeDish('a', 'cat_main', 1), gridSlot: 0, allGridSlot: 5 },
+        { ...makeDish('b', 'cat_main', 2), gridSlot: 11, allGridSlot: 8 },
+      ];
+
+      const swapCat = moveDishInMenuGrid({
+        dishes,
+        visibleDishes: dishes,
+        sourceDishId: 'a',
+        targetSlotIndex: 11,
+        scope: 'category',
+      });
+
+      expect(swapCat.moved).toBe(true);
+      expect(swapCat.nextDishes.find((d) => d.id === 'a')?.gridSlot).toBe(11);
+      expect(swapCat.nextDishes.find((d) => d.id === 'b')?.gridSlot).toBe(0);
+      // allGridSlot untouched by category swap
+      expect(swapCat.nextDishes.find((d) => d.id === 'a')?.allGridSlot).toBe(5);
+      expect(swapCat.nextDishes.find((d) => d.id === 'b')?.allGridSlot).toBe(8);
+    });
+
+    it('assigns the first free destination gridSlot when moving a dish to another category', () => {
+      const dishes: DishDoc[] = [
+        { ...makeDish('d1', 'cat_main', 1), gridSlot: 0 },
+        { ...makeDish('d2', 'cat_drink', 2), gridSlot: 0 },
+        { ...makeDish('d3', 'cat_drink', 3), gridSlot: 2 },
+      ];
+
+      const moved = moveDishToCategoryList({
+        dishes,
+        dishId: 'd1',
+        targetCategoryId: 'cat_drink',
+      });
+      expect(moved.changed).toBe(true);
+      expect(moved.updatedDish?.gridSlot).toBe(1);
+    });
+
+    it('renders a 6-column invisible free-placement grid inside TablesPosPage.tsx', () => {
+      const posSource = fs.readFileSync(
+        path.resolve(__dirname, '../../pages/TablesPosPage.tsx'),
+        'utf-8'
+      );
+      expect(posSource).toContain('grid grid-cols-6');
+      expect(posSource).toContain('data-grid-slot={slotIndex}');
+      expect(posSource).toContain('buildMenuGridSlots');
+      expect(posSource).toContain('moveDishInMenuGrid');
+      expect(posSource).toContain('border border-transparent bg-transparent');
     });
   });
 });

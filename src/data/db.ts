@@ -2011,16 +2011,33 @@ export async function saveBillsOrder(
 }
 
 export async function saveDishesOrder(
-  orderedDishes: Pick<DishDoc, 'id' | 'order' | 'version'>[]
+  orderedDishes: Pick<DishDoc, 'id' | 'order' | 'version' | 'gridSlot' | 'allGridSlot'>[]
 ): Promise<void> {
   if (orderedDishes.length === 0) return;
   const uid = ensureLocalSyncScopeForCurrentUser();
   const now = new Date().toISOString();
   const CHUNK_SIZE = 450;
 
+  const buildPatch = (
+    dish: Pick<DishDoc, 'id' | 'order' | 'version' | 'gridSlot' | 'allGridSlot'>
+  ) =>
+    stripUndefined({
+      order: dish.order,
+      gridSlot:
+        typeof dish.gridSlot === 'number' && Number.isFinite(dish.gridSlot)
+          ? dish.gridSlot
+          : undefined,
+      allGridSlot:
+        typeof dish.allGridSlot === 'number' && Number.isFinite(dish.allGridSlot)
+          ? dish.allGridSlot
+          : undefined,
+      updatedAt: now,
+      version: (dish.version || 0) + 1,
+    });
+
   const applyLocally = () => {
     const patches = orderedDishes.map((dish) => {
-      const patch = { order: dish.order, updatedAt: now, version: (dish.version || 0) + 1 };
+      const patch = buildPatch(dish);
       patchLocalDocSnapshot('dishes', dish.id, patch);
       enqueueLocalOp({ kind: 'patch', collection: 'dishes', docId: dish.id, patch });
       return { id: dish.id, ...patch };
@@ -2040,19 +2057,12 @@ export async function saveDishesOrder(
       const batch = writeBatch(db);
       for (const dish of chunk) {
         const ref = doc(db, `users/${uid}/dishes/${dish.id}`);
-        batch.update(
-          ref,
-          stripUndefined({
-            order: dish.order,
-            updatedAt: now,
-            version: (dish.version || 0) + 1,
-          })
-        );
+        batch.update(ref, buildPatch(dish));
       }
       await withWriteTimeout(batch.commit());
     }
     const patches = orderedDishes.map((dish) => {
-      const patch = { order: dish.order, updatedAt: now, version: (dish.version || 0) + 1 };
+      const patch = buildPatch(dish);
       patchLocalDocSnapshot('dishes', dish.id, patch);
       return { id: dish.id, ...patch };
     });
