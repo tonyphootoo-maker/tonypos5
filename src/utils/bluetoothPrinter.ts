@@ -1374,6 +1374,13 @@ export function getThermalBottomMarginRasterPx(
   return Math.round(basePx * scale);
 }
 
+export function getThermalTopHeaderMarginRasterPx(
+  paperWidth: ThermalPaperWidth = '58mm'
+): number {
+  // Always leave 2 blank lines at the top of every bill/slip
+  return getThermalBottomMarginRasterPx(2, paperWidth);
+}
+
 function loadImageElement(
   primarySrc: string,
   fallbackSrc?: string
@@ -1513,7 +1520,7 @@ export function renderReceiptLinesToEscPos(
   }
 
   const ops: DrawOp[] = [];
-  let cursorY = isFast ? 6 : 12;
+  let cursorY = getThermalTopHeaderMarginRasterPx(paperWidth);
   const lineGapAdd = sizes.lineGapPx;
 
   const makeFont = (px: number, italic = false) =>
@@ -2874,7 +2881,7 @@ export function buildKitchenTicketLines(
       type: 'kitchen_item',
       qty: item.quantity,
       text: dishTitle,
-      fontSizePx: 15,
+      fontSizePx: 35,
     });
     if (item.options && item.options.length > 0) {
       for (const opt of item.options) {
@@ -2887,7 +2894,7 @@ export function buildKitchenTicketLines(
         lines.push({
           type: 'subitem',
           text: `+ ${cleanChoice}${qtyTxt}`,
-          fontSizePx: 15,
+          fontSizePx: 35,
         });
       }
     }
@@ -2896,7 +2903,7 @@ export function buildKitchenTicketLines(
         type: 'subitem',
         text: `* ${item.notes}`,
         italic: true,
-        fontSizePx: 15,
+        fontSizePx: 35,
       });
     }
     if (i < kitchenItems.length - 1) {
@@ -3192,7 +3199,7 @@ export async function renderDeliveryAddressCanvas(params: {
     throw new Error('Cannot initialize 2D canvas context');
   }
 
-  const topPad = Math.round(32 * scale80);
+  const topPad = getThermalTopHeaderMarginRasterPx(paperWidth);
   const blocks: Array<{ height: number; draw: (ctx: CanvasRenderingContext2D, y: number) => void }> = [];
   let totalDrawHeight = topPad;
 
@@ -3402,7 +3409,7 @@ export async function renderGrabOrderCanvas(params: {
   const codeFont = `800 ${codePx}px ${DELIVERY_SLIP_FONT_FAMILY}`;
   const codeH = Math.round(codePx * 1.15);
 
-  const topPad = Math.round(40 * scale80);
+  const topPad = getThermalTopHeaderMarginRasterPx(paperWidth);
   const gap = Math.round(10 * scale80);
   const bottomMarginPx = getThermalBottomMarginRasterPx(bottomFeedLines, paperWidth);
 

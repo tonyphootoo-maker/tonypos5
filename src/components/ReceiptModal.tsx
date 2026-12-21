@@ -145,7 +145,7 @@ export const ReceiptModal: React.FC<Props> = ({
       id="printable-thermal-receipt"
       data-paper-width={paperWidth}
       data-bottom-feed-lines={bottomFeedLines}
-      className={`bg-white p-4 ${bottomFeedPadCls} shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed select-none ${
+      className={`bg-white px-4 pt-12 ${bottomFeedPadCls} shadow-md text-neutral-900 font-mono text-xs border border-neutral-300 rounded-lg leading-relaxed select-none ${
         paperWidth === '80mm' ? 'w-[320px]' : 'w-[250px]'
       }`}
     >

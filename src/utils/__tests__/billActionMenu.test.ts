@@ -142,10 +142,10 @@ describe('buildKitchenTicketLines', () => {
       })
       .join('\n');
 
-    expect(lines.some((line) => line.type === 'kitchen_item' && line.qty === 2 && line.fontSizePx === 15)).toBe(true);
-    expect(lines.some((line) => line.type === 'subitem' && line.text === '+ ไม่ถั่วงอก' && line.fontSizePx === 15)).toBe(true);
-    expect(lines.some((line) => line.type === 'subitem' && line.text === '+ ไข่ดาว x2' && line.fontSizePx === 15)).toBe(true);
-    expect(lines.some((line) => line.type === 'subitem' && line.text === '* ไม่เผ็ด' && line.fontSizePx === 15)).toBe(true);
+    expect(lines.some((line) => line.type === 'kitchen_item' && line.qty === 2 && line.fontSizePx === 35)).toBe(true);
+    expect(lines.some((line) => line.type === 'subitem' && line.text === '+ ไม่ถั่วงอก' && line.fontSizePx === 35)).toBe(true);
+    expect(lines.some((line) => line.type === 'subitem' && line.text === '+ ไข่ดาว x2' && line.fontSizePx === 35)).toBe(true);
+    expect(lines.some((line) => line.type === 'subitem' && line.text === '* ไม่เผ็ด' && line.fontSizePx === 35)).toBe(true);
     expect(lines.some((line) => line.type === 'item_divider')).toBe(true);
     expect(serialized).toContain('[2]x ผัดไทย (กุ้งสด)');
     expect(serialized).toContain('[1]x ต้มยำกุ้ง');
