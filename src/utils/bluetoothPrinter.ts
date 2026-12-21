@@ -79,8 +79,8 @@ export type ReceiptLine =
   | { type: 'center'; text: string; bold?: boolean; small?: boolean; fontSizePx?: number }
   | { type: 'text'; text: string; bold?: boolean; small?: boolean; fontSizePx?: number }
   | { type: 'kv'; left: string; right: string; bold?: boolean; large?: boolean }
-  | { type: 'subitem'; text: string; italic?: boolean }
-  | { type: 'kitchen_item'; qty: number; text: string }
+  | { type: 'subitem'; text: string; italic?: boolean; fontSizePx?: number }
+  | { type: 'kitchen_item'; qty: number; text: string; fontSizePx?: number }
   | { type: 'circled_number'; text: string; fontSizePx?: number };
 
 interface BleCharacteristicLike {
@@ -1593,9 +1593,9 @@ export function renderReceiptLinesToEscPos(
     }
 
     if (line.type === 'kitchen_item') {
-      const px = sizes.bodyPx;
+      const px = line.fontSizePx ?? sizes.bodyPx;
       const font = makeFont(px);
-      const lineHeight = px + lineGapAdd;
+      const lineHeight = line.fontSizePx ? Math.round(px * 1.28) : px + lineGapAdd;
       const baselineOffset = Math.round(lineHeight * 0.25);
       const qtyStr = String(line.qty);
       const boxStroke = Math.max(2, Math.round(2 * scale));
@@ -1694,16 +1694,15 @@ export function renderReceiptLinesToEscPos(
       const indent = line.type === 'subitem' ? Math.round(12 * scale) : 0;
       const px =
         line.type === 'subitem'
-          ? sizes.smallPx
+          ? line.fontSizePx ?? sizes.smallPx
           : line.fontSizePx ?? (line.small ? sizes.smallPx : sizes.bodyPx);
       const font = makeFont(
         px,
         line.type === 'subitem' ? Boolean(line.italic) : false
       );
-      const lineHeight =
-        line.type === 'text' && line.fontSizePx
-          ? Math.round(px * 1.38)
-          : px + lineGapAdd;
+      const lineHeight = line.fontSizePx
+        ? Math.round(px * 1.3)
+        : px + lineGapAdd;
       const baselineOffset = Math.round(lineHeight * 0.25);
       mctx.font = font;
       const wrapped = wrapCanvasText(mctx, line.text, contentWidth - indent);
@@ -2811,25 +2810,38 @@ export function buildKitchenTicketLines(
   for (let i = 0; i < kitchenItems.length; i++) {
     const item = kitchenItems[i];
     const dishTitle =
-      item.variantName && item.variantName !== 'Regular'
+      item.variantName &&
+      item.variantName !== 'Regular' &&
+      item.variantName !== 'Standard'
         ? `${item.dishName} (${item.variantName})`
         : item.dishName;
     lines.push({
       type: 'kitchen_item',
       qty: item.quantity,
       text: dishTitle,
+      fontSizePx: 50,
     });
     if (item.options && item.options.length > 0) {
-      lines.push({
-        type: 'subitem',
-        text: `+ ${item.options.map((o) => o.choiceName).join(', ')}`,
-      });
+      for (const opt of item.options) {
+        const cleanChoice = opt.choiceName.replace(/^[+•\s]+/, '');
+        const hasQtySuffix = /[×x]\s*\d+$/i.test(cleanChoice);
+        const qtyTxt =
+          !hasQtySuffix && opt.quantity && opt.quantity > 1
+            ? ` x${opt.quantity}`
+            : '';
+        lines.push({
+          type: 'subitem',
+          text: `+ ${cleanChoice}${qtyTxt}`,
+          fontSizePx: 50,
+        });
+      }
     }
     if (item.notes) {
       lines.push({
         type: 'subitem',
         text: `* ${item.notes}`,
         italic: true,
+        fontSizePx: 50,
       });
     }
     if (i < kitchenItems.length - 1) {

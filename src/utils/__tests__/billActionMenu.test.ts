@@ -87,7 +87,30 @@ describe('buildKitchenTicketLines', () => {
     const multiItemBill: BillDoc = {
       ...sampleBill,
       items: [
-        ...sampleBill.items,
+        {
+          ...sampleBill.items[0],
+          options: [
+            {
+              groupId: 'g1',
+              groupName: 'ท็อปปิ้ง',
+              choiceId: 'c1',
+              choiceName: 'ไม่ถั่วงอก',
+              price: 0,
+              cost: 0,
+            },
+            {
+              groupId: 'g2',
+              groupName: 'เพิ่มเติม',
+              choiceId: 'c2',
+              choiceName: 'ไข่ดาว',
+              price: 15,
+              cost: 6,
+              quantity: 2,
+            },
+          ],
+          notes: 'ไม่เผ็ด',
+          hasRecipe: true,
+        },
         {
           ...sampleBill.items[0],
           dishId: 'dish_2',
@@ -119,16 +142,20 @@ describe('buildKitchenTicketLines', () => {
       })
       .join('\n');
 
-    expect(lines.some((line) => line.type === 'kitchen_item' && line.qty === 2)).toBe(true);
+    expect(lines.some((line) => line.type === 'kitchen_item' && line.qty === 2 && line.fontSizePx === 50)).toBe(true);
+    expect(lines.some((line) => line.type === 'subitem' && line.text === '+ ไม่ถั่วงอก' && line.fontSizePx === 50)).toBe(true);
+    expect(lines.some((line) => line.type === 'subitem' && line.text === '+ ไข่ดาว x2' && line.fontSizePx === 50)).toBe(true);
+    expect(lines.some((line) => line.type === 'subitem' && line.text === '* ไม่เผ็ด' && line.fontSizePx === 50)).toBe(true);
     expect(lines.some((line) => line.type === 'item_divider')).toBe(true);
     expect(serialized).toContain('[2]x ผัดไทย (กุ้งสด)');
     expect(serialized).toContain('[1]x ต้มยำกุ้ง');
-    expect(serialized).toContain('+ ไม่ถั่วงอก');
+    expect(serialized).toContain('+ ไม่ถั่วงอก\n+ ไข่ดาว x2');
     expect(serialized).toContain('* ไม่เผ็ด');
     expect(serialized).toContain('หมายเหตุบิล: เสิร์ฟพร้อมน้ำแข็ง');
     expect(serialized).toContain('รวมจำนวน 3');
     expect(serialized).not.toContain('139');
     expect(serialized).not.toContain('278');
+    expect(serialized).not.toContain('15');
     expect(lines[lines.length - 1]).toEqual({
       type: 'circled_number',
       text: '2',
@@ -182,5 +209,21 @@ describe('TablesPosPage integration checks', () => {
     expect(posSource).toContain('onStartMergeBillPick={handleStartMergeBillPick}');
     expect(posSource).toContain('handleFloorPickTableTap(tbl)');
     expect(posSource).toContain('isOpen={pendingFloorPickTarget !== null}');
+  });
+
+  it('hides Food cost % in dish options modal, renames confirm button to บันทึก, uses green icon-only receipt print and bright red kitchen print buttons', () => {
+    const posSource = readFileSync(
+      resolve(process.cwd(), 'src/pages/TablesPosPage.tsx'),
+      'utf8'
+    );
+    const translationsSource = readFileSync(
+      resolve(process.cwd(), 'src/i18n/translations.ts'),
+      'utf8'
+    );
+    expect(posSource).not.toContain('Food: ฿{formatMoney(vCost.foodCost)}');
+    expect(translationsSource).toContain("confirmOrder: 'บันทึก'");
+    expect(posSource).toContain('bg-green-600 hover:bg-green-700');
+    expect(posSource).toContain('bg-red-600 hover:bg-red-700');
+    expect(posSource).not.toContain('<span className="truncate">{t.pos.printCheckReceipt}</span>');
   });
 });

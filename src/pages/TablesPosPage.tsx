@@ -4962,15 +4962,15 @@ export const TablesPosPage: React.FC<Props> = ({
                 />
               </div>
 
-              <div className="flex gap-1.5">
-                {/* Confirm / Save Order to Table */}
+              <div className="flex gap-2 items-stretch">
+                {/* Save Order to Table */}
                 <button
                   type="button"
                   disabled={cartItems.length === 0 || isSavingOrder}
                   onClick={handleInitiateConfirmOrder}
-                  className="flex-1 py-2 px-2 bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                  className="flex-1 h-12 px-3 bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300 rounded-xl text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors"
                 >
-                  <Check className="w-3.5 h-3.5 text-orange-600" />
+                  <Check className="w-4 h-4 text-orange-600 shrink-0" />
                   <span className="truncate">
                     {isSavingOrder
                       ? lang === 'th'
@@ -4980,20 +4980,36 @@ export const TablesPosPage: React.FC<Props> = ({
                   </span>
                 </button>
 
-                {/* Print Receipt directly for unpaid saved bill */}
+                {/* Print Receipt (Green, Large Icon Only) */}
                 <button
                   type="button"
                   disabled={!activeBill?.billNumber || cartItems.length === 0 || isPrintingReceipt}
                   onClick={() => void handlePrintCheckReceipt()}
-                  className="flex-1 py-2 px-2 bg-neutral-200 hover:bg-neutral-300 text-neutral-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                  className="w-16 h-12 bg-green-600 hover:bg-green-700 text-white rounded-xl flex items-center justify-center shadow-md shadow-green-600/25 active:scale-[0.97] cursor-pointer disabled:opacity-40 transition-all shrink-0"
                   title={t.pos.printCheckReceipt}
+                  aria-label={t.pos.printCheckReceipt}
                 >
                   {isPrintingReceipt ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-6 h-6 animate-spin" />
                   ) : (
-                    <Printer className="w-3.5 h-3.5" />
+                    <Printer className="w-6 h-6" />
                   )}
-                  <span className="truncate">{t.pos.printCheckReceipt}</span>
+                </button>
+
+                {/* Print Kitchen Order Ticket (Bright Red, Large Icon Only) */}
+                <button
+                  type="button"
+                  disabled={cartItems.length === 0 || isPrintingReceipt}
+                  onClick={() => void handleSendToKitchen()}
+                  className="w-16 h-12 bg-red-600 hover:bg-red-700 text-white rounded-xl flex items-center justify-center shadow-md shadow-red-600/25 active:scale-[0.97] cursor-pointer disabled:opacity-40 transition-all shrink-0"
+                  title={lang === 'th' ? 'พิมพ์ใบออเดอร์ออกครัว' : 'Print Kitchen Ticket'}
+                  aria-label={lang === 'th' ? 'พิมพ์ใบออเดอร์ออกครัว' : 'Print Kitchen Ticket'}
+                >
+                  {isPrintingReceipt ? (
+                    <Loader2 className="w-6 h-6 animate-spin" />
+                  ) : (
+                    <ChefHat className="w-6 h-6" />
+                  )}
                 </button>
               </div>
 
@@ -5276,7 +5292,6 @@ export const TablesPosPage: React.FC<Props> = ({
                     const isSelected = selectedVariantId === v.id;
                     const isDraggingThis = draggingVariantId === v.id;
                     const isDropTarget = dragOverVariantId === v.id && draggingVariantId !== v.id;
-                    const vCost = calculateDishVariantCost(v, ingredientsMap, subRecipesMap, packagingMap);
                     const effectivePrice = calculateEffectiveChannelPrice(v.price, currentChannel);
                     const hasMarkup = (currentChannel?.priceMarkupPercent || 0) > 0;
                     return (
@@ -5372,20 +5387,6 @@ export const TablesPosPage: React.FC<Props> = ({
                             </span>
                           </div>
                         </div>
-                        {vCost.hasRecipe && (() => {
-                          const netEffectivePrice = extractNetPriceFromMenuPrice(
-                            effectivePrice,
-                            settings.pricesIncludeVat,
-                            settings.vatPercent,
-                            settings.serviceChargeIncludedInPrice,
-                            settings.serviceChargePercent
-                          );
-                          return (
-                            <div className="text-[10px] text-neutral-500 mt-0.5">
-                              Food: ฿{formatMoney(vCost.foodCost)} ({formatPercent(calculateExVatFoodCostPercent(vCost.foodCost, netEffectivePrice))})
-                            </div>
-                          );
-                        })()}
                       </button>
                     );
                   })}
