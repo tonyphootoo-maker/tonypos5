@@ -358,11 +358,9 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
   };
 
   const handleKeypadClear = () => {
-    if (keypadTarget === 'grab') {
-      setGrabOrderInput('');
-    } else {
-      setSearchQuery('');
-    }
+    setSearchQuery('');
+    setSelectedCustomerId(null);
+    setGrabOrderInput('');
   };
 
   // Add / Edit Customer Form

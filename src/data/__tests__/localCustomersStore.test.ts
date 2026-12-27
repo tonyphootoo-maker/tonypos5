@@ -129,6 +129,9 @@ describe('localCustomersStore', () => {
       'utf8'
     );
     expect(deliveryPrinterContent).toContain('z-[55]');
+    expect(deliveryPrinterContent).toMatch(
+      /const handleKeypadClear = \(\) => \{\s*setSearchQuery\(''\);\s*setSelectedCustomerId\(null\);\s*setGrabOrderInput\(''\);\s*\};/
+    );
 
     const appContent = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
     expect(appContent).toContain('subscribeLocalCustomers');
