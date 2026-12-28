@@ -481,28 +481,6 @@ export const Navigation: React.FC<Props> = ({
               </button>
             )}
 
-            {/* Mobile Staff Order App (QR & Direct Link) */}
-            {onOpenStaffOrderApp && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsOpen(false);
-                  onOpenStaffOrderApp();
-                }}
-                className="w-full h-10 px-3 rounded-lg flex items-center justify-between gap-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-3 min-w-0">
-                  <Smartphone className="w-[18px] h-[18px] text-slate-400 shrink-0" />
-                  <span className="truncate">
-                    {lang === 'th' ? 'แอปพนักงานรับออเดอร์ (มือถือ)' : 'Staff Order App'}
-                  </span>
-                </span>
-                <span className="text-[11px] font-semibold text-slate-400 shrink-0 whitespace-nowrap">
-                  {lang === 'th' ? 'QR / มือถือ' : 'QR / Link'}
-                </span>
-              </button>
-            )}
-
             {/* Expandable Persistent Print Language Settings (Scrolls Naturally!) */}
             <div>
               <button
@@ -771,8 +749,26 @@ export const Navigation: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Right: Address/GF, Publish Menu, PWA & Language */}
+        {/* Right: Staff Order App, Address/GF, Publish Menu, PWA & Language */}
         <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto scrollbar-none py-0.5">
+          {onOpenStaffOrderApp && (
+            <button
+              type="button"
+              onClick={onOpenStaffOrderApp}
+              title={lang === 'th' ? 'แอปพนักงานรับออเดอร์' : 'Staff Order App'}
+              aria-label={lang === 'th' ? 'แอปพนักงานรับออเดอร์' : 'Staff Order App'}
+              className="h-9 px-2.5 sm:px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 border transition-all cursor-pointer whitespace-nowrap active:translate-y-[1px] shrink-0 bg-white text-slate-700 hover:bg-orange-50 hover:text-orange-800 border-slate-200 shadow-[0_2px_0_#e2e8f0]"
+            >
+              <Smartphone className="w-4 h-4 shrink-0 text-orange-600" />
+              <span className="hidden sm:inline">
+                {lang === 'th' ? 'แอปพนักงานรับออเดอร์' : 'Staff Order App'}
+              </span>
+              <span className="sm:hidden">
+                {lang === 'th' ? 'แอปพนักงาน' : 'Staff App'}
+              </span>
+            </button>
+          )}
+
           {onOpenAddressPrint && (
             <button
               type="button"
