@@ -9,6 +9,7 @@ import {
   ZoneDoc,
 } from '../types';
 import { toDateSafe } from '../engine/onlineOrdering';
+import { getTableDimensions, normalizeRotation } from './tablePresets';
 
 /**
  * Builds the direct share URL for the mobile Staff Order App linked to this store.
@@ -89,6 +90,71 @@ export function buildPublicFloorLayoutPayload(
     tables: cleanTables,
     updatedAt,
   };
+}
+
+export interface FloorViewportBounds {
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes the tight bounding box around all floor items in a zone (accounting
+ * for rotation on standalone chairs) plus padding so 3D shadows and borders
+ * never clip when zoomed to fit a mobile screen.
+ */
+export function computeFloorViewportBounds(
+  items: Pick<
+    TableDoc,
+    'x' | 'y' | 'shape' | 'width' | 'height' | 'scale' | 'rotation' | 'tableStyle' | 'itemKind' | 'chairStyle'
+  >[],
+  padding: number = 20
+): FloorViewportBounds {
+  if (items.length === 0) {
+    return { offsetX: 0, offsetY: 0, width: 320, height: 240 };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const item of items) {
+    const dim = getTableDimensions(item);
+    const x = Number(item.x) || 0;
+    const y = Number(item.y) || 0;
+    const cx = x + dim.effWidth / 2;
+    const cy = y + dim.effHeight / 2;
+
+    const isRotatableChair = item.itemKind === 'chair' && item.chairStyle !== 'stool';
+    const rot = isRotatableChair ? normalizeRotation(item.rotation) : 0;
+    const rad = (rot * Math.PI) / 180;
+    const cos = Math.abs(Math.cos(rad));
+    const sin = Math.abs(Math.sin(rad));
+
+    const boundW = dim.effWidth * cos + dim.effHeight * sin;
+    const boundH = dim.effWidth * sin + dim.effHeight * cos;
+
+    const left = cx - boundW / 2;
+    const right = cx + boundW / 2;
+    const top = cy - boundH / 2;
+    const bottom = cy + boundH / 2;
+
+    if (left < minX) minX = left;
+    if (top < minY) minY = top;
+    if (right > maxX) maxX = right;
+    if (bottom > maxY) maxY = bottom;
+  }
+
+  const safePad = Math.max(0, padding);
+  const padBottom = safePad + 8; // Room for 6px 3D drop shadow
+  const offsetX = Math.floor(minX - safePad);
+  const offsetY = Math.floor(minY - safePad);
+  const width = Math.max(120, Math.ceil(maxX + safePad - offsetX));
+  const height = Math.max(120, Math.ceil(maxY + padBottom - offsetY));
+
+  return { offsetX, offsetY, width, height };
 }
 
 /**

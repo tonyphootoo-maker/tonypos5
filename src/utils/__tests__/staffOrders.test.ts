@@ -5,6 +5,7 @@ import { resolveAppMode } from '../../engine/onlineOrdering';
 import {
   buildPublicFloorLayoutPayload,
   buildStaffOrderShareUrl,
+  computeFloorViewportBounds,
   formatStaffOrderNumber,
   resolveStaffOrderTargetTable,
   staffOrderItemsToPosItems,
@@ -179,6 +180,55 @@ describe('Staff Order App routing, floor sync & helpers', () => {
     expect(src).not.toContain('fetchPublicStoreImage');
     expect(src).not.toContain('staffName');
     expect(src).toContain('TableVisual');
+  });
+
+  it('computes tight floor viewport bounds around tables and rotated chairs with shadow padding', () => {
+    // Empty zone fallback
+    expect(computeFloorViewportBounds([])).toEqual({
+      offsetX: 0,
+      offsetY: 0,
+      width: 320,
+      height: 240,
+    });
+
+    // Tight crop removes empty POS 1200x760 margin
+    const bounds = computeFloorViewportBounds(
+      [
+        { x: 300, y: 200, shape: 'rectangle', width: 120, height: 80 },
+        { x: 500, y: 360, shape: 'square', width: 100, height: 80 },
+      ],
+      20
+    );
+    expect(bounds).toEqual({
+      offsetX: 280,
+      offsetY: 180,
+      width: 340, // (500+100+20) - (300-20)
+      height: 288, // (360+80+20+8) - (200-20)
+    });
+
+    // Rotated standalone chair expands bounds accurately around center
+    const rotBounds = computeFloorViewportBounds(
+      [
+        {
+          x: 100,
+          y: 100,
+          shape: 'square',
+          itemKind: 'chair',
+          chairStyle: 'sofa',
+          width: 100,
+          height: 40,
+          rotation: 90,
+        },
+      ],
+      20
+    );
+    // Center is (150, 120); rotated 90deg => width 40 (130..170), height 100 (70..170)
+    expect(rotBounds).toEqual({
+      offsetX: 110,
+      offsetY: 50,
+      width: 80 + 40, // clamped min width 120
+      height: 148, // (170+20+8) - (70-20)
+    });
   });
 
   it('keeps strict staffOrders and public floor layout security rules in firestore.rules', () => {

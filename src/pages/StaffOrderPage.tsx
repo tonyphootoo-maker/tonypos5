@@ -33,11 +33,7 @@ import {
   subscribePublicFloorLayout,
 } from '../data/staffOrdersDb';
 import { TableVisual } from '../components/TableVisual';
-import {
-  FLOOR_CANVAS_MIN_HEIGHT,
-  FLOOR_CANVAS_MIN_WIDTH,
-  getDynamicCanvasSize,
-} from '../utils/tablePresets';
+import { computeFloorViewportBounds } from '../utils/staffOrders';
 
 interface Props {
   lang: Language;
@@ -192,25 +188,21 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
     return floor.tables.filter((t) => t.zoneId === activeZoneId);
   }, [floor?.tables, activeZoneId]);
 
-  const canvasSize = useMemo(
-    () =>
-      getDynamicCanvasSize(
-        zoneFloorItems.map((t) => ({ ...t, chairs: 4, createdAt: '', updatedAt: '', version: 1 })),
-        FLOOR_CANVAS_MIN_WIDTH,
-        FLOOR_CANVAS_MIN_HEIGHT
-      ),
+  const floorBounds = useMemo(
+    () => computeFloorViewportBounds(zoneFloorItems, 20),
     [zoneFloorItems]
   );
 
-  // Auto-scale POS floor plan to fit phone/tablet viewport cleanly
+  // Tightly auto-fit POS zone tables to fill phone/tablet viewport without clipping
   useEffect(() => {
     if (selectedTable || lastOrder) return;
     const updateScale = () => {
       const el = floorViewportRef.current;
       if (!el) return;
-      const availW = Math.max(240, el.clientWidth - 8);
-      const availH = Math.max(240, el.clientHeight - 8);
-      const next = Math.min(1, Math.max(0.28, Math.min(availW / canvasSize.width, availH / canvasSize.height)));
+      const availW = Math.max(200, el.clientWidth - 16);
+      const availH = Math.max(200, el.clientHeight - 16);
+      const fitScale = Math.min(availW / floorBounds.width, availH / floorBounds.height);
+      const next = Math.min(1.4, Math.max(0.2, fitScale));
       setFloorScale(next);
     };
     updateScale();
@@ -221,7 +213,7 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
       ro?.disconnect();
       window.removeEventListener('resize', updateScale);
     };
-  }, [selectedTable, lastOrder, canvasSize.width, canvasSize.height, zoneFloorItems.length]);
+  }, [selectedTable, lastOrder, floorBounds.width, floorBounds.height, zoneFloorItems.length]);
 
   const handleRefreshMenu = async () => {
     if (!storeId || refreshingMenu) return;
@@ -565,10 +557,10 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
           )}
         </div>
 
-        {/* Exact POS Floor Plan View */}
+        {/* Exact POS Floor Plan View (Tight-Fit Auto Zoom) */}
         <main
           ref={floorViewportRef}
-          className="flex-1 min-h-0 overflow-auto p-2 flex items-start sm:items-center justify-center"
+          className="flex-1 min-h-0 overflow-auto p-2 flex"
         >
           {!floor || zoneFloorItems.length === 0 ? (
             <div className="m-auto max-w-xs text-center p-6 bg-white rounded-2xl border border-slate-200 text-xs text-slate-600 leading-relaxed">
@@ -582,16 +574,16 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
             </div>
           ) : (
             <div
-              className="shrink-0"
+              className="m-auto shrink-0"
               style={{
-                width: `${Math.round(canvasSize.width * floorScale)}px`,
-                height: `${Math.round(canvasSize.height * floorScale)}px`,
+                width: `${Math.round(floorBounds.width * floorScale)}px`,
+                height: `${Math.round(floorBounds.height * floorScale)}px`,
               }}
             >
               <div
                 style={{
-                  width: `${canvasSize.width}px`,
-                  height: `${canvasSize.height}px`,
+                  width: `${floorBounds.width}px`,
+                  height: `${floorBounds.height}px`,
                   transform: `scale(${floorScale})`,
                   transformOrigin: 'top left',
                 }}
@@ -616,7 +608,10 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
                           ? `${tbl.name} (${isTh ? 'มีลูกค้า' : 'Occupied'})`
                           : tbl.name
                       }
-                      style={{ left: `${tbl.x}px`, top: `${tbl.y}px` }}
+                      style={{
+                        left: `${tbl.x - floorBounds.offsetX}px`,
+                        top: `${tbl.y - floorBounds.offsetY}px`,
+                      }}
                       className={`absolute p-0 border-0 bg-transparent select-none ${
                         isChair ? 'z-[12] cursor-default' : 'z-10 cursor-pointer active:scale-[0.97]'
                       }`}
