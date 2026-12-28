@@ -21,14 +21,12 @@ import {
 } from 'lucide-react';
 import { Language, SettingsDoc } from '../types';
 import {
-  CashDrawerPin,
   clearReceiptLogoDataUrl,
   connectBluetoothPrinter,
   connectSerialPrinter,
   connectUsbPrinter,
   DEFAULT_RECEIPT_LOGO_FALLBACK_SRC,
   disconnectBluetoothPrinter,
-  openCashDrawerBluetooth,
   printBluetoothTestSlip,
   PrintBottomFeedLines,
   PrinterConnectionTransport,
@@ -64,7 +62,6 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   );
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [isTestingPrint, setIsTestingPrint] = useState(false);
-  const [isTestingDrawer, setIsTestingDrawer] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const isTh = lang === 'th';
 
@@ -92,13 +89,6 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
   const fontSize: PrintFontSize = printer.config.printFontSize ?? 'large';
   const bottomFeedLines: PrintBottomFeedLines = printer.config.bottomFeedLines ?? 2;
   const serialBaudRate = printer.config.serialBaudRate ?? 9600;
-  const openCashDrawerOnCash = printer.config.openCashDrawerOnCash !== false;
-  const cashDrawerPin: CashDrawerPin =
-    printer.config.cashDrawerPin === 'pin2' ||
-    printer.config.cashDrawerPin === 'pin5' ||
-    printer.config.cashDrawerPin === 'both'
-      ? printer.config.cashDrawerPin
-      : 'both';
 
   const handleSelectTab = (tab: PrinterConnectionTransport) => {
     setSelectedTab(tab);
@@ -179,33 +169,6 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
       });
     } finally {
       setIsTestingPrint(false);
-    }
-  };
-
-  const handleTestCashDrawer = async () => {
-    setActionMsg(null);
-    setIsTestingDrawer(true);
-    try {
-      await openCashDrawerBluetooth(cashDrawerPin);
-      const pinLabel =
-        cashDrawerPin === 'pin5'
-          ? 'Pin 5'
-          : cashDrawerPin === 'pin2'
-          ? 'Pin 2'
-          : 'Pin 2 + 5';
-      setActionMsg({
-        type: 'ok',
-        text: isTh
-          ? `ส่งคำสั่งเปิดลิ้นชักเก็บเงิน (${pinLabel}) แล้ว`
-          : `Sent cash drawer kick command (${pinLabel}).`,
-      });
-    } catch (err) {
-      setActionMsg({
-        type: 'err',
-        text: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setIsTestingDrawer(false);
     }
   };
 
@@ -935,100 +898,6 @@ export const BluetoothPrinterModal: React.FC<Props> = ({
                 className="w-4 h-4 accent-orange-600 shrink-0 cursor-pointer"
               />
             </label>
-
-            {/* Cash Drawer (RJ11/RJ12 DK Port / USB-to-RJ11) Settings */}
-            <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900">
-                    {isTh
-                      ? 'เปิดลิ้นชักเก็บเงินอัตโนมัติ (เฉพาะชำระด้วยเงินสด)'
-                      : 'Auto-open cash drawer (Cash payments only)'}
-                  </div>
-                  <div className="text-[11px] text-slate-600 mt-0.5 leading-snug">
-                    {isTh
-                      ? 'รองรับสาย RJ11/RJ12 เสียบพอร์ต DK หลังเครื่องพิมพ์ความร้อน หรือสายแปลง USB-to-RJ11 (แท็บ USB Serial) • QR / Master จะไม่เปิดลิ้นชัก'
-                      : 'Supports RJ11/RJ12 via printer DK port or USB-to-RJ11 (USB Serial tab) • QR / Master stay closed'}
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={openCashDrawerOnCash}
-                  onChange={(e) =>
-                    updateBluetoothPrinterConfig({ openCashDrawerOnCash: e.target.checked })
-                  }
-                  aria-label={
-                    isTh
-                      ? 'เปิดลิ้นชักเก็บเงินอัตโนมัติเมื่อชำระเงินสด'
-                      : 'Auto-open cash drawer on cash payment'
-                  }
-                  className="w-4 h-4 mt-0.5 accent-amber-600 shrink-0 cursor-pointer"
-                />
-              </div>
-
-              <div
-                className={`text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 ${
-                  isConnected
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-white border-amber-300 text-amber-900'
-                }`}
-              >
-                {isConnected ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                    <span>
-                      {isTh
-                        ? `พร้อมสั่งเปิดลิ้นชักผ่าน ${activeTransport === 'usb' ? 'USB' : activeTransport === 'serial' ? 'USB Serial (COM)' : 'Bluetooth'}`
-                        : `Ready to kick drawer via ${activeTransport === 'usb' ? 'USB' : activeTransport === 'serial' ? 'USB Serial (COM)' : 'Bluetooth'}`}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                    <span>
-                      {isTh
-                        ? 'ยังไม่เชื่อมต่อเครื่องพิมพ์ / พอร์ตลิ้นชัก — กรุณาเชื่อมต่อแท็บ USB, Serial หรือ Bluetooth ด้านบน'
-                        : 'Printer / drawer port not connected — connect via USB, Serial, or Bluetooth above'}
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {(
-                    [
-                      { id: 'both' as CashDrawerPin, label: isTh ? 'Pin 2+5 (แนะนำ)' : 'Pin 2+5 (Auto)' },
-                      { id: 'pin2' as CashDrawerPin, label: 'Pin 2' },
-                      { id: 'pin5' as CashDrawerPin, label: 'Pin 5' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updateBluetoothPrinterConfig({ cashDrawerPin: opt.id })}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                        cashDrawerPin === opt.id
-                          ? 'bg-amber-600 text-white border-amber-700'
-                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isTestingDrawer || isConnecting}
-                  onClick={() => void handleTestCashDrawer()}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {isTestingDrawer && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{isTh ? 'ทดสอบเปิดลิ้นชัก' : 'Test Cash Drawer'}</span>
-                </button>
-              </div>
-            </div>
           </div>
 
           {/* Feedback message */}

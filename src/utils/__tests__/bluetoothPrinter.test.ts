@@ -3,7 +3,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildBluetoothTestReceiptLines,
-  buildCashDrawerKickCommand,
   buildDeliveryAddressLabelLines,
   buildKitchenTicketBatchLines,
   buildOnlineOrderReceiptLines,
@@ -19,7 +18,6 @@ import {
   getThermalPaperSpec,
   hasPairedBluetoothPrinter,
   localizeBillForPrint,
-  shouldOpenCashDrawerForPayments,
   THERMAL_PAPER_SPECS,
   updateBluetoothPrinterConfig,
 } from '../bluetoothPrinter';
@@ -623,59 +621,25 @@ describe('Bluetooth Thermal Printer (58mm & 80mm)', () => {
     expect(cssSource).toContain('#printable-thermal-receipt[data-bottom-feed-lines="3"]');
   });
 
-  it('generates standard ESC/POS cash drawer kick pulses and triggers strictly for positive cash payments only', () => {
-    expect(Array.from(buildCashDrawerKickCommand('pin2'))).toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
-    expect(Array.from(buildCashDrawerKickCommand('pin5'))).toEqual([0x1b, 0x70, 0x01, 0x19, 0xfa]);
-    expect(Array.from(buildCashDrawerKickCommand('both'))).toEqual([
-      0x1b, 0x70, 0x00, 0x32, 0xfa,
-      0x1b, 0x70, 0x01, 0x32, 0xfa,
-      0x10, 0x14, 0x01, 0x00, 0x05,
-      0x10, 0x14, 0x01, 0x01, 0x05,
-    ]);
-    expect(Array.from(buildCashDrawerKickCommand())).toEqual(
-      Array.from(buildCashDrawerKickCommand('both'))
-    );
-
-    // Cash opens drawer
-    expect(shouldOpenCashDrawerForPayments([{ method: 'cash', amount: 150 }])).toBe(true);
-    // Split payment containing positive cash opens drawer
-    expect(
-      shouldOpenCashDrawerForPayments([
-        { method: 'qr', amount: 100 },
-        { method: 'cash', amount: 50 },
-      ])
-    ).toBe(true);
-
-    // Non-cash methods MUST NOT open drawer
-    expect(shouldOpenCashDrawerForPayments([{ method: 'qr', amount: 150 }])).toBe(false);
-    expect(shouldOpenCashDrawerForPayments([{ method: 'card', amount: 150 }])).toBe(false);
-    expect(shouldOpenCashDrawerForPayments([{ method: 'transfer', amount: 150 }])).toBe(false);
-    expect(shouldOpenCashDrawerForPayments([{ method: 'ewallet', amount: 150 }])).toBe(false);
-    expect(shouldOpenCashDrawerForPayments([{ method: 'cash', amount: 0 }])).toBe(false);
-    expect(shouldOpenCashDrawerForPayments([])).toBe(false);
-
+  it('keeps cash drawer connection logic fully removed from printer, payment, and POS UI', () => {
     const paymentModalSource = fs.readFileSync(
       path.resolve(__dirname, '../../components/PaymentModal.tsx'),
       'utf-8'
     );
-    expect(paymentModalSource).toContain('shouldOpenCashDrawerForPayments(finalizedPayments)');
-    expect(paymentModalSource).toContain('openCashDrawerBluetooth()');
-    expect(paymentModalSource).toContain('drawerFeedback');
-
     const printerSource = fs.readFileSync(
       path.resolve(__dirname, '../bluetoothPrinter.ts'),
       'utf-8'
     );
-    expect(printerSource).toContain('tryRestoreAnyPairedPrinter');
-
     const printerModalSource = fs.readFileSync(
       path.resolve(__dirname, '../../components/BluetoothPrinterModal.tsx'),
       'utf-8'
     );
-    expect(printerModalSource).toContain('handleTestCashDrawer');
-    expect(printerModalSource).toContain('openCashDrawerOnCash');
-    expect(printerModalSource).toContain('cashDrawerPin');
-    expect(printerModalSource).toContain('Pin 2+5');
+    expect(paymentModalSource).not.toContain('openCashDrawerBluetooth');
+    expect(paymentModalSource).not.toContain('drawerFeedback');
+    expect(printerSource).not.toContain('buildCashDrawerKickCommand');
+    expect(printerSource).not.toContain('openCashDrawerBluetooth');
+    expect(printerModalSource).not.toContain('handleTestCashDrawer');
+    expect(printerModalSource).not.toContain('cashDrawerPin');
   });
 
   it('supports persistent receipt print language (TH/EN) and 4 kitchen ticket copy/language modes with dividers', () => {

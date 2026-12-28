@@ -466,7 +466,7 @@ export const Navigation: React.FC<Props> = ({
                     <Printer className="w-[18px] h-[18px] text-slate-400 shrink-0" />
                   )}
                   <span className="truncate">
-                    {lang === 'th' ? 'เครื่องพิมพ์ & ลิ้นชักเงิน' : 'Printer & Cash Drawer'}
+                    {lang === 'th' ? 'เครื่องพิมพ์ความร้อน' : 'Thermal Printer'}
                   </span>
                 </span>
                 <span
