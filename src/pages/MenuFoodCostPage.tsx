@@ -43,7 +43,7 @@ import {
   needsEnglishReview,
 } from '../hooks/useDebouncedThaiTranslation';
 import { NumericInput } from '../costing/components/common/NumericInput';
-import { QuickCreateOptionGroupForm } from '../components/QuickCreateOptionGroupForm';
+import { OptionGroupEditorModal } from '../components/OptionGroupEditorModal';
 import {
   MenuItem as CostMenuItem,
   MenuVariant as CostMenuVariant,
@@ -164,7 +164,8 @@ export const MenuFoodCostPage: React.FC<Props> = ({
   const [isImportingCostOption, setIsImportingCostOption] = useState(false);
   const [isOptionGroupPickerOpen, setIsOptionGroupPickerOpen] = useState(false);
   const [optionGroupSearch, setOptionGroupSearch] = useState('');
-  const [isQuickCreatingOptionGroup, setIsQuickCreatingOptionGroup] = useState(false);
+  const [isOptionGroupEditorOpen, setIsOptionGroupEditorOpen] = useState(false);
+  const [editingOptionGroupInMenu, setEditingOptionGroupInMenu] = useState<Partial<OptionGroupDoc> | null>(null);
   const [modalPriceOverrides, setModalPriceOverrides] = useState<Record<string, number>>({});
   const [pendingDelete, setPendingDelete] = useState<{
     type: 'dish' | 'category' | 'channel';
@@ -2771,8 +2772,12 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (optionGroups.length === 0) {
+                        setEditingOptionGroupInMenu(null);
+                        setIsOptionGroupEditorOpen(true);
+                        return;
+                      }
                       setOptionGroupSearch('');
-                      setIsQuickCreatingOptionGroup(optionGroups.length === 0);
                       setIsOptionGroupPickerOpen(true);
                     }}
                     className="px-2.5 py-1 bg-white hover:bg-orange-50 border border-orange-300 text-orange-700 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
@@ -3795,7 +3800,8 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setIsOptionGroupPickerOpen(false);
-                  setIsQuickCreatingOptionGroup(false);
+                  setIsOptionGroupEditorOpen(false);
+                  setEditingOptionGroupInMenu(null);
                 }}
                 className="p-1 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
               >
@@ -3816,12 +3822,11 @@ export const MenuFoodCostPage: React.FC<Props> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setIsQuickCreatingOptionGroup((prev) => !prev)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer shrink-0 flex items-center gap-1 ${
-                  isQuickCreatingOptionGroup
-                    ? 'bg-orange-500 text-white border-orange-600'
-                    : 'bg-white text-orange-700 border-orange-300 hover:bg-orange-50'
-                }`}
+                onClick={() => {
+                  setEditingOptionGroupInMenu(null);
+                  setIsOptionGroupEditorOpen(true);
+                }}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer shrink-0 flex items-center gap-1 bg-white text-orange-700 border-orange-300 hover:bg-orange-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{lang === 'th' ? 'สร้างกลุ่มใหม่' : 'New Group'}</span>
@@ -3829,30 +3834,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
             </div>
 
             <div className="modal-body space-y-2">
-              {isQuickCreatingOptionGroup && (
-                <QuickCreateOptionGroupForm
-                  lang={lang}
-                  nextOrder={optionGroups.length + 1}
-                  onCancel={() => setIsQuickCreatingOptionGroup(false)}
-                  onCreated={(created) => {
-                    setOptionGroups((prev) =>
-                      [...prev.filter((g) => g.id !== created.id), created].sort(
-                        (a, b) => (a.order || 0) - (b.order || 0)
-                      )
-                    );
-                    setEditingDish((prev) => {
-                      if (!prev) return prev;
-                      const curr = prev.optionGroupIds || [];
-                      return curr.includes(created.id)
-                        ? prev
-                        : { ...prev, optionGroupIds: [...curr, created.id] };
-                    });
-                    setIsQuickCreatingOptionGroup(false);
-                  }}
-                />
-              )}
-
-              {optionGroups.length === 0 && !isQuickCreatingOptionGroup ? (
+              {optionGroups.length === 0 ? (
                 <div className="p-4 text-center text-xs text-neutral-500">
                   {lang === 'th'
                     ? 'ยังไม่มีกลุ่มตัวเลือกเสริม กดปุ่ม "+ สร้างกลุ่มใหม่" ด้านบนเพื่อสร้างและเพิ่มเข้าเมนูนี้ได้ทันที'
@@ -3871,47 +3853,63 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                   .map((grp) => {
                     const isSelected = (editingDish.optionGroupIds || []).includes(grp.id);
                     return (
-                      <button
+                      <div
                         key={grp.id}
-                        type="button"
-                        onClick={() => {
-                          const curr = editingDish.optionGroupIds || [];
-                          const next = isSelected
-                            ? curr.filter((id) => id !== grp.id)
-                            : [...curr, grp.id];
-                          setEditingDish({ ...editingDish, optionGroupIds: next });
-                        }}
-                        className={`w-full p-3 rounded-2xl border text-left cursor-pointer transition-colors flex items-start justify-between gap-2 ${
+                        className={`w-full p-2.5 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
                           isSelected
                             ? 'bg-orange-50 border-orange-500'
                             : 'bg-white border-neutral-200 hover:bg-neutral-50'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <div className="font-extrabold text-xs text-neutral-900">
-                            {lang === 'th' ? grp.nameTh || grp.name : grp.name || grp.nameTh}
-                            {grp.nameTh && grp.name && grp.name !== grp.nameTh && lang === 'th' && (
-                              <span className="ml-1.5 text-[10px] font-medium text-neutral-400">
-                                ({grp.name})
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-neutral-500 mt-0.5">
-                            {(grp.choices || [])
-                              .map((c) => (lang === 'th' ? c.nameTh || c.name : c.name || c.nameTh))
-                              .join(' • ')}
-                          </div>
-                        </div>
-                        <span
-                          className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
-                            isSelected
-                              ? 'bg-orange-500 border-orange-600 text-white'
-                              : 'bg-white border-neutral-300 text-transparent'
-                          }`}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const curr = editingDish.optionGroupIds || [];
+                            const next = isSelected
+                              ? curr.filter((id) => id !== grp.id)
+                              : [...curr, grp.id];
+                            setEditingDish({ ...editingDish, optionGroupIds: next });
+                          }}
+                          className="flex-1 min-w-0 text-left cursor-pointer flex items-center justify-between gap-2"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                        </span>
-                      </button>
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-xs text-neutral-900">
+                              {lang === 'th' ? grp.nameTh || grp.name : grp.name || grp.nameTh}
+                              {grp.nameTh && grp.name && grp.name !== grp.nameTh && lang === 'th' && (
+                                <span className="ml-1.5 text-[10px] font-medium text-neutral-400">
+                                  ({grp.name})
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-neutral-500 mt-0.5">
+                              {(grp.choices || [])
+                                .map((c) => (lang === 'th' ? c.nameTh || c.name : c.name || c.nameTh))
+                                .join(' • ')}
+                            </div>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
+                              isSelected
+                                ? 'bg-orange-500 border-orange-600 text-white'
+                                : 'bg-white border-neutral-300 text-transparent'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingOptionGroupInMenu(grp);
+                            setIsOptionGroupEditorOpen(true);
+                          }}
+                          className="p-1.5 text-neutral-500 hover:text-orange-600 hover:bg-orange-100/70 rounded-xl cursor-pointer shrink-0"
+                          title={lang === 'th' ? 'แก้ไขกลุ่มตัวเลือกเสริม' : 'Edit option group'}
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     );
                   })
               )}
@@ -3922,7 +3920,8 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setIsOptionGroupPickerOpen(false);
-                  setIsQuickCreatingOptionGroup(false);
+                  setIsOptionGroupEditorOpen(false);
+                  setEditingOptionGroupInMenu(null);
                 }}
                 className="px-5 py-1.5 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl text-xs font-black shadow-md cursor-pointer"
               >
@@ -3934,6 +3933,38 @@ export const MenuFoodCostPage: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* Shared Option Group Editor Modal (identical to Primary Options "ตัวเลือกหลัก") */}
+      <OptionGroupEditorModal
+        isOpen={isOptionGroupEditorOpen}
+        initialGroup={editingOptionGroupInMenu}
+        nextOrder={optionGroups.length + 1}
+        lang={lang}
+        ingredients={ingredients}
+        costMenus={costMenus}
+        costIngredients={costIngredients}
+        onClose={() => {
+          setIsOptionGroupEditorOpen(false);
+          setEditingOptionGroupInMenu(null);
+        }}
+        onSaved={(saved, isNew) => {
+          setOptionGroups((prev) =>
+            [...prev.filter((g) => g.id !== saved.id), saved].sort(
+              (a, b) => (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id)
+            )
+          );
+          if (isNew) {
+            setEditingDish((prev) => {
+              if (!prev) return prev;
+              const curr = prev.optionGroupIds || [];
+              return curr.includes(saved.id)
+                ? prev
+                : { ...prev, optionGroupIds: [...curr, saved.id] };
+            });
+          }
+        }}
+        onOpenCentralRecipe={onOpenCentralRecipe}
+      />
       {/* Delete Confirmation Modal */}
       <ConfirmModal
         isOpen={Boolean(pendingDelete)}

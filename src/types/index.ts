@@ -128,6 +128,7 @@ export interface OptionGroupDoc extends BaseDoc {
   minSelect: number;
   maxSelect: number;
   order: number;
+  costMenuId?: string; // Optional linked Food Cost menu ID (mirrors DishDoc.costMenuId)
   choices: OptionChoice[];
 }
 

@@ -1314,7 +1314,19 @@ export default function App() {
           />
         )}
         {currentPage === 'option_groups' && (
-          <OptionGroupsPage settings={settings} lang={lang} />
+          <OptionGroupsPage
+            settings={settings}
+            lang={lang}
+            onOpenCentralRecipe={(target) => {
+              setCentralRecipeTarget({
+                variantId: target.variantId,
+                menuId: target.menuId,
+                origin: 'menu_cost',
+                nonce: Date.now(),
+              });
+              setCurrentPage('cost_recipes');
+            }}
+          />
         )}
         {currentPage === 'bills' && (
           <BillsHistoryPage

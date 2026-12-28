@@ -127,7 +127,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { SaveOrderModal } from '../components/SaveOrderModal';
 import { PaymentModal } from '../components/PaymentModal';
 import { ReceiptModal } from '../components/ReceiptModal';
-import { QuickCreateOptionGroupForm } from '../components/QuickCreateOptionGroupForm';
+import { OptionGroupEditorModal } from '../components/OptionGroupEditorModal';
 import { BillActionsMenu } from '../components/BillActionsMenu';
 import { CustomerManagerModal } from '../components/CustomerManagerModal';
 import { DeliveryAddressModal } from '../components/DeliveryAddressModal';
@@ -423,7 +423,8 @@ export const TablesPosPage: React.FC<Props> = ({
   const [posModalPriceOverrides, setPosModalPriceOverrides] = useState<Record<string, number>>({});
   const [isPosOptionGroupPickerOpen, setIsPosOptionGroupPickerOpen] = useState(false);
   const [posOptionGroupSearch, setPosOptionGroupSearch] = useState('');
-  const [isQuickCreatingPosOptionGroup, setIsQuickCreatingPosOptionGroup] = useState(false);
+  const [isPosOptionGroupEditorOpen, setIsPosOptionGroupEditorOpen] = useState(false);
+  const [editingPosOptionGroup, setEditingPosOptionGroup] = useState<Partial<OptionGroupDoc> | null>(null);
 
   const serializePosDishDraft = (
     dish: DishDoc | null,
@@ -6459,8 +6460,12 @@ export const TablesPosPage: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (optionGroups.length === 0) {
+                        setEditingPosOptionGroup(null);
+                        setIsPosOptionGroupEditorOpen(true);
+                        return;
+                      }
                       setPosOptionGroupSearch('');
-                      setIsQuickCreatingPosOptionGroup(optionGroups.length === 0);
                       setIsPosOptionGroupPickerOpen(true);
                     }}
                     className="px-2.5 py-1 bg-white hover:bg-orange-50 border border-orange-300 text-orange-700 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
@@ -6948,7 +6953,8 @@ export const TablesPosPage: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setIsPosOptionGroupPickerOpen(false);
-                  setIsQuickCreatingPosOptionGroup(false);
+                  setIsPosOptionGroupEditorOpen(false);
+                  setEditingPosOptionGroup(null);
                 }}
                 className="p-1 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
               >
@@ -6969,12 +6975,11 @@ export const TablesPosPage: React.FC<Props> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setIsQuickCreatingPosOptionGroup((prev) => !prev)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer shrink-0 flex items-center gap-1 ${
-                  isQuickCreatingPosOptionGroup
-                    ? 'bg-orange-500 text-white border-orange-600'
-                    : 'bg-white text-orange-700 border-orange-300 hover:bg-orange-50'
-                }`}
+                onClick={() => {
+                  setEditingPosOptionGroup(null);
+                  setIsPosOptionGroupEditorOpen(true);
+                }}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer shrink-0 flex items-center gap-1 bg-white text-orange-700 border-orange-300 hover:bg-orange-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{lang === 'th' ? 'สร้างกลุ่มใหม่' : 'New Group'}</span>
@@ -6982,30 +6987,7 @@ export const TablesPosPage: React.FC<Props> = ({
             </div>
 
             <div className="modal-body space-y-2">
-              {isQuickCreatingPosOptionGroup && (
-                <QuickCreateOptionGroupForm
-                  lang={lang}
-                  nextOrder={optionGroups.length + 1}
-                  onCancel={() => setIsQuickCreatingPosOptionGroup(false)}
-                  onCreated={(created) => {
-                    setOptionGroups((prev) =>
-                      [...prev.filter((g) => g.id !== created.id), created].sort(
-                        (a, b) => (a.order || 0) - (b.order || 0)
-                      )
-                    );
-                    setEditingDishInPos((prev) => {
-                      if (!prev) return prev;
-                      const curr = prev.optionGroupIds || [];
-                      return curr.includes(created.id)
-                        ? prev
-                        : { ...prev, optionGroupIds: [...curr, created.id] };
-                    });
-                    setIsQuickCreatingPosOptionGroup(false);
-                  }}
-                />
-              )}
-
-              {optionGroups.length === 0 && !isQuickCreatingPosOptionGroup ? (
+              {optionGroups.length === 0 ? (
                 <div className="p-4 text-center text-xs text-neutral-500">
                   {lang === 'th'
                     ? 'ยังไม่มีกลุ่มตัวเลือกเสริม กด "+ สร้างกลุ่มใหม่" ด้านบนเพื่อสร้างและเพิ่มเข้าเมนูนี้ได้ทันที'
@@ -7024,42 +7006,58 @@ export const TablesPosPage: React.FC<Props> = ({
                   .map((grp) => {
                     const isSelected = (editingDishInPos.optionGroupIds || []).includes(grp.id);
                     return (
-                      <button
+                      <div
                         key={grp.id}
-                        type="button"
-                        onClick={() => {
-                          const curr = editingDishInPos.optionGroupIds || [];
-                          const next = isSelected
-                            ? curr.filter((id) => id !== grp.id)
-                            : [...curr, grp.id];
-                          setEditingDishInPos({ ...editingDishInPos, optionGroupIds: next });
-                        }}
-                        className={`w-full p-3 rounded-2xl border text-left cursor-pointer transition-colors flex items-start justify-between gap-2 ${
+                        className={`w-full p-2.5 rounded-2xl border flex items-center justify-between gap-2 transition-colors ${
                           isSelected
                             ? 'bg-orange-50 border-orange-500'
                             : 'bg-white border-neutral-200 hover:bg-neutral-50'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <div className="font-extrabold text-xs text-neutral-900">
-                            {lang === 'th' ? grp.nameTh || grp.name : grp.name || grp.nameTh}
-                          </div>
-                          <div className="text-[11px] text-neutral-500 mt-0.5">
-                            {(grp.choices || [])
-                              .map((c) => (lang === 'th' ? c.nameTh || c.name : c.name || c.nameTh))
-                              .join(' • ')}
-                          </div>
-                        </div>
-                        <span
-                          className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
-                            isSelected
-                              ? 'bg-orange-500 border-orange-600 text-white'
-                              : 'bg-white border-neutral-300 text-transparent'
-                          }`}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const curr = editingDishInPos.optionGroupIds || [];
+                            const next = isSelected
+                              ? curr.filter((id) => id !== grp.id)
+                              : [...curr, grp.id];
+                            setEditingDishInPos({ ...editingDishInPos, optionGroupIds: next });
+                          }}
+                          className="flex-1 min-w-0 text-left cursor-pointer flex items-center justify-between gap-2"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                        </span>
-                      </button>
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-xs text-neutral-900">
+                              {lang === 'th' ? grp.nameTh || grp.name : grp.name || grp.nameTh}
+                            </div>
+                            <div className="text-[11px] text-neutral-500 mt-0.5">
+                              {(grp.choices || [])
+                                .map((c) => (lang === 'th' ? c.nameTh || c.name : c.name || c.nameTh))
+                                .join(' • ')}
+                            </div>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
+                              isSelected
+                                ? 'bg-orange-500 border-orange-600 text-white'
+                                : 'bg-white border-neutral-300 text-transparent'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingPosOptionGroup(grp);
+                            setIsPosOptionGroupEditorOpen(true);
+                          }}
+                          className="p-1.5 text-neutral-500 hover:text-orange-600 hover:bg-orange-100/70 rounded-xl cursor-pointer shrink-0"
+                          title={lang === 'th' ? 'แก้ไขกลุ่มตัวเลือกเสริม' : 'Edit option group'}
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     );
                   })
               )}
@@ -7070,7 +7068,8 @@ export const TablesPosPage: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setIsPosOptionGroupPickerOpen(false);
-                  setIsQuickCreatingPosOptionGroup(false);
+                  setIsPosOptionGroupEditorOpen(false);
+                  setEditingPosOptionGroup(null);
                 }}
                 className="px-5 py-1.5 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl text-xs font-black shadow-md cursor-pointer"
               >
@@ -7082,6 +7081,38 @@ export const TablesPosPage: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      {/* Shared Option Group Editor Modal (identical to Primary Options "ตัวเลือกหลัก") */}
+      <OptionGroupEditorModal
+        isOpen={isPosOptionGroupEditorOpen}
+        initialGroup={editingPosOptionGroup}
+        nextOrder={optionGroups.length + 1}
+        lang={lang}
+        ingredients={ingredients}
+        costMenus={costMenus}
+        costIngredients={costIngredients}
+        onClose={() => {
+          setIsPosOptionGroupEditorOpen(false);
+          setEditingPosOptionGroup(null);
+        }}
+        onSaved={(saved, isNew) => {
+          setOptionGroups((prev) =>
+            [...prev.filter((g) => g.id !== saved.id), saved].sort(
+              (a, b) => (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id)
+            )
+          );
+          if (isNew) {
+            setEditingDishInPos((prev) => {
+              if (!prev) return prev;
+              const curr = prev.optionGroupIds || [];
+              return curr.includes(saved.id)
+                ? prev
+                : { ...prev, optionGroupIds: [...curr, saved.id] };
+            });
+          }
+        }}
+        onOpenCentralRecipe={onOpenCentralRecipe}
+      />
 
       {/* Confirm Delete Dish Modal inside POS */}
       <ConfirmModal
