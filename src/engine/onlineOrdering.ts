@@ -43,6 +43,7 @@ export const ONLINE_CHANNEL_NAMES: Record<string, string> = {
  * Resolve role-based app entry mode from URL search params or path:
  * - ?mode=order or /order -> 'customer'
  * - ?mode=rider or /rider -> 'rider'
+ * - ?mode=staff or /staff -> 'staff'
  * - Default -> 'owner'
  */
 export function resolveAppMode(
@@ -55,6 +56,7 @@ export function resolveAppMode(
     const modeParam = (params.get('mode') || '').trim().toLowerCase();
     if (modeParam === 'order' || modeParam === 'customer') return 'customer';
     if (modeParam === 'rider') return 'rider';
+    if (modeParam === 'staff' || modeParam === 'waiter') return 'staff';
   } catch {
     // Ignore malformed query strings
   }
@@ -67,6 +69,7 @@ export function resolveAppMode(
       const hashMode = (hashParams.get('mode') || '').trim().toLowerCase();
       if (hashMode === 'order' || hashMode === 'customer') return 'customer';
       if (hashMode === 'rider') return 'rider';
+      if (hashMode === 'staff' || hashMode === 'waiter') return 'staff';
     } catch {
       // Ignore malformed hash strings
     }
@@ -88,6 +91,14 @@ export function resolveAppMode(
     normalizedPath.endsWith('/rider.html')
   ) {
     return 'rider';
+  }
+  if (
+    normalizedPath === '/staff' ||
+    normalizedPath.endsWith('/staff') ||
+    normalizedPath === '/staff.html' ||
+    normalizedPath.endsWith('/staff.html')
+  ) {
+    return 'staff';
   }
   return 'owner';
 }

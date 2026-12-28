@@ -9,6 +9,7 @@ import {
   OptionGroupDoc,
   SettingsDoc,
   ShiftDoc,
+  StaffOrderDoc,
 } from './types';
 import { useLanguage } from './contexts/LanguageContext';
 import {
@@ -42,6 +43,11 @@ import {
   updateOnlineOrderByOwner,
 } from './data/onlineDb';
 import {
+  subscribeOwnerStaffOrders,
+  updateStaffOrderStatus,
+} from './data/staffOrdersDb';
+import { staffOrderToKitchenBill } from './utils/staffOrders';
+import {
   buildOnlineOrderNumberingMap,
   getPendingOnlineOrders,
   installOrderAudioUnlockListeners,
@@ -67,8 +73,10 @@ import { ShiftModal } from './components/ShiftModal';
 import { CustomerManagerModal } from './components/CustomerManagerModal';
 import { OrderSoundPickerModal } from './components/OrderSoundPickerModal';
 import { BluetoothPrinterModal } from './components/BluetoothPrinterModal';
+import { StaffOrderAppModal } from './components/StaffOrderAppModal';
 import {
   hasPairedBluetoothPrinter,
+  printKitchenTicketBluetooth,
   printOnlineOrderBluetooth,
   useBluetoothPrinter,
 } from './utils/bluetoothPrinter';
@@ -91,10 +99,13 @@ import {
   Lock,
   Loader2,
   AlertCircle,
+  Printer,
+  X,
 } from 'lucide-react';
 
 import { CustomerOrderPage } from './pages/CustomerOrderPage';
 import { RiderAppPage } from './pages/RiderAppPage';
+import { StaffOrderPage } from './pages/StaffOrderPage';
 
 const FINANCE_HUB_PAGE_TAB_MAP: Partial<Record<AppPage, FinanceHubTab>> = {
   finance_hub: 'overview',
@@ -298,6 +309,9 @@ export default function App() {
   );
   const [isOrderSoundPickerOpen, setIsOrderSoundPickerOpen] = useState(false);
   const [isBluetoothPrinterOpen, setIsBluetoothPrinterOpen] = useState(false);
+  const [isStaffAppModalOpen, setIsStaffAppModalOpen] = useState(false);
+  const [staffOrderAlerts, setStaffOrderAlerts] = useState<StaffOrderDoc[]>([]);
+  const [printingStaffOrderId, setPrintingStaffOrderId] = useState<string | null>(null);
   const btPrinter = useBluetoothPrinter();
   const [acceptingOnlineOrderId, setAcceptingOnlineOrderId] = useState<string | null>(null);
   const [floatingAlertError, setFloatingAlertError] = useState<string | null>(null);
@@ -306,9 +320,15 @@ export default function App() {
   const [autoPrintError, setAutoPrintError] = useState<string | null>(null);
   const onlineSoundEnabledRef = useRef(onlineSoundEnabled);
   onlineSoundEnabledRef.current = onlineSoundEnabled;
+  const settingsRef = useRef<SettingsDoc | null>(settings);
+  settingsRef.current = settings;
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const initialOnlineOrdersLoadedRef = useRef(false);
   const knownOnlineOrderIdsRef = useRef<Set<string>>(new Set());
   const prevOnlineOrderStatusMapRef = useRef<Map<string, OnlineOrderStatus>>(new Map());
+  const initialStaffOrdersLoadedRef = useRef(false);
+  const printingStaffIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (appMode !== 'owner') return;
@@ -406,6 +426,7 @@ export default function App() {
     let unsubShifts: (() => void) | null = null;
     let unsubCustomers: (() => void) | null = null;
     let unsubOnlineOrders: (() => void) | null = null;
+    let unsubStaffOrders: (() => void) | null = null;
     let unsubGlossaryCloud: (() => void) | null = null;
     let unsubGlossaryLocal: (() => void) | null = null;
     let glossarySaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -441,9 +462,16 @@ export default function App() {
         unsubOnlineOrders();
         unsubOnlineOrders = null;
       }
+      if (unsubStaffOrders) {
+        unsubStaffOrders();
+        unsubStaffOrders = null;
+      }
       initialOnlineOrdersLoadedRef.current = false;
       knownOnlineOrderIdsRef.current.clear();
       prevOnlineOrderStatusMapRef.current.clear();
+      initialStaffOrdersLoadedRef.current = false;
+      printingStaffIdsRef.current.clear();
+      setStaffOrderAlerts([]);
       hasMergedInitialCloudGlossary = false;
     };
 
@@ -572,6 +600,72 @@ export default function App() {
           }
         );
 
+        unsubStaffOrders = subscribeOwnerStaffOrders(
+          ownerUser.uid,
+          (list) => {
+            if (!isMounted) return;
+            const pendingList = list.filter((o) => o.status === 'pending');
+            setStaffOrderAlerts(pendingList);
+
+            const isFirstLoad = !initialStaffOrdersLoadedRef.current;
+            initialStaffOrdersLoadedRef.current = true;
+            const nowMs = Date.now();
+
+            for (const ord of pendingList) {
+              if (printingStaffIdsRef.current.has(ord.id)) continue;
+
+              const rawCreated = ord.createdAt as unknown;
+              let createdMs = 0;
+              if (typeof rawCreated === 'string') {
+                createdMs = Date.parse(rawCreated) || 0;
+              } else if (rawCreated && typeof rawCreated === 'object') {
+                const ts = rawCreated as { toMillis?: () => number; seconds?: number };
+                createdMs =
+                  typeof ts.toMillis === 'function'
+                    ? ts.toMillis()
+                    : typeof ts.seconds === 'number'
+                    ? ts.seconds * 1000
+                    : 0;
+              }
+
+              // Avoid auto-printing stale orders older than 10 minutes on initial POS login
+              if (isFirstLoad && createdMs > 0 && nowMs - createdMs > 10 * 60 * 1000) {
+                printingStaffIdsRef.current.add(ord.id);
+                continue;
+              }
+
+              // If settings are not ready yet, wait until the next snapshot update
+              if (!settingsRef.current) continue;
+
+              printingStaffIdsRef.current.add(ord.id);
+              if (onlineSoundEnabledRef.current) {
+                playIncomingOrderChime('order');
+              }
+
+              if (hasPairedBluetoothPrinter()) {
+                printKitchenTicketBluetooth(
+                  staffOrderToKitchenBill(ord),
+                  settingsRef.current,
+                  langRef.current
+                )
+                  .then(() => updateStaffOrderStatus(ord.id, 'printed'))
+                  .catch((btErr) => {
+                    const msg =
+                      btErr instanceof Error
+                        ? btErr.message
+                        : langRef.current === 'th'
+                        ? 'ส่งพิมพ์ไม่สำเร็จ'
+                        : 'Thermal print failed';
+                    updateStaffOrderStatus(ord.id, 'pending', msg).catch(() => {});
+                  });
+              }
+            }
+          },
+          (err) => {
+            console.warn('Error subscribing owner staffOrders:', err);
+          }
+        );
+
         unsubGlossaryLocal = subscribeShopTranslationGlossary((nextEntries) => {
           if (!isMounted || isApplyingCloudGlossary) return;
           if (glossarySaveTimer) clearTimeout(glossarySaveTimer);
@@ -629,6 +723,7 @@ export default function App() {
         setSettings(null);
         setActiveShift(null);
         setOnlineOrders([]);
+        setStaffOrderAlerts([]);
         setCancelledOrderAlerts([]);
         clearTimeout(timer);
         setAuthLoading(false);
@@ -705,6 +800,42 @@ export default function App() {
     }
   };
 
+  const handleManualPrintStaffOrder = async (order: StaffOrderDoc) => {
+    if (!settingsRef.current) return;
+    setPrintingStaffOrderId(order.id);
+    try {
+      await printKitchenTicketBluetooth(
+        staffOrderToKitchenBill(order),
+        settingsRef.current,
+        langRef.current
+      );
+      await updateStaffOrderStatus(order.id, 'printed');
+      setStaffOrderAlerts((prev) => prev.filter((o) => o.id !== order.id));
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : langRef.current === 'th'
+          ? 'ส่งพิมพ์ไม่สำเร็จ'
+          : 'Thermal print failed';
+      updateStaffOrderStatus(order.id, 'pending', msg).catch(() => {});
+      setStaffOrderAlerts((prev) =>
+        prev.map((o) => (o.id === order.id ? { ...o, printError: msg } : o))
+      );
+    } finally {
+      setPrintingStaffOrderId(null);
+    }
+  };
+
+  const handleDismissStaffOrder = async (orderId: string) => {
+    try {
+      await updateStaffOrderStatus(orderId, 'dismissed');
+      setStaffOrderAlerts((prev) => prev.filter((o) => o.id !== orderId));
+    } catch (err) {
+      console.warn('Failed to dismiss staff order:', err);
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setLoginError(null);
     try {
@@ -759,6 +890,10 @@ export default function App() {
         <RiderAppPage lang={lang} />
       </>
     );
+  }
+
+  if (appMode === 'staff') {
+    return <StaffOrderPage lang={lang} onToggleLang={handleToggleLanguage} />;
   }
 
   // 1. Initial Loading Screen
@@ -925,6 +1060,7 @@ export default function App() {
         onToggleOnlineSound={handleToggleOnlineSound}
         onOpenOrderSoundPicker={() => setIsOrderSoundPickerOpen(true)}
         onOpenBluetoothPrinter={() => setIsBluetoothPrinterOpen(true)}
+        onOpenStaffOrderApp={() => setIsStaffAppModalOpen(true)}
         onOpenAddressPrint={() => {
           setCurrentPage('pos');
           setOpenPosAddressPrintNonce((n) => n + 1);
@@ -1127,6 +1263,91 @@ export default function App() {
         theme="light"
       />
 
+      {/* Incoming Staff Mobile Orders Waiting for Thermal Print */}
+      {staffOrderAlerts.length > 0 && (
+        <div
+          className="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-[360px] z-[60] space-y-2 pointer-events-auto"
+          role="status"
+          aria-live="polite"
+        >
+          {staffOrderAlerts.slice(0, 3).map((ord) => {
+            const itemCount = (ord.items || []).reduce((sum, it) => sum + (it.quantity || 1), 0);
+            const isBusy = printingStaffOrderId === ord.id;
+            const isPrinterReady =
+              btPrinter.status === 'connected' || btPrinter.status === 'printing';
+            return (
+              <div
+                key={ord.id}
+                className="bg-white rounded-2xl border border-orange-200 shadow-xl p-3.5 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                      <Printer className="w-4 h-4 text-orange-600 shrink-0" />
+                      <span className="truncate">
+                        {lang === 'th'
+                          ? `ออเดอร์พนักงาน · ${ord.tableLabel}`
+                          : `Staff Order · ${ord.tableLabel}`}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                      {ord.orderNumber} · {itemCount}{' '}
+                      {lang === 'th' ? 'รายการ' : 'items'}
+                      {ord.staffName ? ` · ${ord.staffName}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDismissStaffOrder(ord.id)}
+                    aria-label={lang === 'th' ? 'ปิดแจ้งเตือน' : 'Dismiss'}
+                    className="w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {ord.printError ? (
+                  <div className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    {ord.printError}
+                  </div>
+                ) : !isPrinterReady ? (
+                  <div className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    {lang === 'th'
+                      ? 'ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ความร้อน Bluetooth/USB'
+                      : 'Thermal printer is not connected yet.'}
+                  </div>
+                ) : null}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleManualPrintStaffOrder(ord)}
+                    className="flex-1 h-9 px-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Printer className="w-3.5 h-3.5" />
+                    )}
+                    <span>{lang === 'th' ? 'พิมพ์ใบออเดอร์' : 'Print Ticket'}</span>
+                  </button>
+                  {!isPrinterReady && (
+                    <button
+                      type="button"
+                      onClick={() => setIsBluetoothPrinterOpen(true)}
+                      className="h-9 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      {lang === 'th' ? 'เชื่อมต่อเครื่องพิมพ์' : 'Connect Printer'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Global Bluetooth Thermal Printer Modal (58mm / 80mm) */}
       {settings && (
         <BluetoothPrinterModal
@@ -1136,6 +1357,18 @@ export default function App() {
           lang={lang}
         />
       )}
+
+      {/* Mobile Staff Order App QR & Share Link Modal */}
+      <StaffOrderAppModal
+        isOpen={isStaffAppModalOpen}
+        onClose={() => setIsStaffAppModalOpen(false)}
+        storeId={user.uid}
+        shopName={settings.shopName}
+        lang={lang}
+        isPrinterConnected={
+          btPrinter.status === 'connected' || btPrinter.status === 'printing'
+        }
+      />
 
       <OfflineIndicator lang={lang} />
     </div>

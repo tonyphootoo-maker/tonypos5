@@ -176,6 +176,52 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
+    function isValidStaffOrderCreate(orderId) {
+      let data = request.resource.data;
+      return data.keys().hasAll([
+          'id', 'orderNumber', 'storeId', 'staffUid',
+          'tableLabel', 'items', 'subtotal', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderNumber', 'storeId', 'staffUid',
+          'staffName', 'tableLabel', 'orderNote',
+          'items', 'subtotal', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == orderId
+        && isValidId(data.storeId)
+        && exists(/databases/$(database)/documents/publicStores/$(data.storeId))
+        && isAuthorizedOrderCreator(data.staffUid, orderId)
+        && data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 48
+        && data.tableLabel is string && data.tableLabel.size() >= 1 && data.tableLabel.size() <= 40
+        && isOptionalString(data.get('staffName', null), 60)
+        && isOptionalString(data.get('orderNote', null), 300)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000
+        && data.status == 'pending'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidOwnerStaffOrderUpdate() {
+      let d = request.resource.data;
+      let o = resource.data;
+      let changed = d.diff(o).affectedKeys();
+      return isOwner(o.storeId)
+        && d.id == o.id
+        && d.orderNumber == o.orderNumber
+        && d.storeId == o.storeId
+        && d.staffUid == o.staffUid
+        && d.tableLabel == o.tableLabel
+        && d.items == o.items
+        && d.subtotal == o.subtotal
+        && d.createdAt == o.createdAt
+        && d.status in ['pending', 'printed', 'dismissed']
+        && changed.hasOnly(['status', 'printedAt', 'printError', 'updatedAt'])
+        && isOptionalString(d.get('printError', null), 300)
+        && d.updatedAt == request.time;
+    }
+
     // Default deny all other paths
     match /{document=**} {
       allow read, write: if false;
@@ -245,6 +291,19 @@ service cloud.firestore {
         || (resource.data.orderMode == 'delivery' && isValidId(resource.data.storeId));
       allow create: if isValidId(orderId) && isValidOnlineOrderCreate(orderId);
       allow update: if isValidOwnerOrderUpdate() || isValidRiderOrderUpdate() || isValidCustomerOrderCancel(orderId);
+      allow delete: if isOwner(resource.data.storeId);
+    }
+
+    // Mobile waiter/host orders routed straight to the POS Bluetooth/USB kitchen thermal printer
+    match /staffOrders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isOwner(resource.data.storeId)
+        || (isSignedIn() && resource.data.staffUid == request.auth.uid)
+        || (isValidGuestUid(resource.data.staffUid) && orderId.size() >= 16)
+      );
+      allow list: if isOwner(resource.data.storeId);
+      allow create: if isValidId(orderId) && isValidStaffOrderCreate(orderId);
+      allow update: if isValidOwnerStaffOrderUpdate();
       allow delete: if isOwner(resource.data.storeId);
     }
   }

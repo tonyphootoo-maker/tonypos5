@@ -530,6 +530,24 @@
         "totalAmount": { "type": "number" },
         "status": { "type": "string" }
       }
+    },
+    "StaffOrder": {
+      "title": "StaffOrder",
+      "description": "Mobile waiter table order sent directly to the POS Bluetooth/USB kitchen thermal printer",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 48 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffName": { "type": "string", "maxLength": 60 },
+        "tableLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "orderNote": { "type": "string", "maxLength": 300 },
+        "subtotal": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "printed", "dismissed"] },
+        "printError": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "orderNumber", "storeId", "staffUid", "tableLabel", "subtotal", "status"]
     }
   },
   "firestore": {
@@ -571,6 +589,7 @@
     "/publicStoreIndex/{indexId}": { "schema": "PublicStoreIndex", "description": "Default public storefront mapping" },
     "/publicStores/{storeId}": { "schema": "PublicStore", "description": "Published public storefront menu and config" },
     "/publicStores/{storeId}/images/{imageId}": { "schema": "PublicStoreImage", "description": "Published public storefront dish and QR images" },
-    "/onlineOrders/{orderId}": { "schema": "OnlineOrder", "description": "Customer pickup and delivery online orders" }
+    "/onlineOrders/{orderId}": { "schema": "OnlineOrder", "description": "Customer pickup and delivery online orders" },
+    "/staffOrders/{orderId}": { "schema": "StaffOrder", "description": "Staff mobile orders routed directly to the POS kitchen thermal printer" }
   }
 }

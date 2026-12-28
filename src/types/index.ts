@@ -393,7 +393,7 @@ export interface CounterDoc extends BaseDoc {
 // Online Ordering, Public Storefront & Rider
 // ==========================================
 
-export type AppEntryMode = 'owner' | 'customer' | 'rider';
+export type AppEntryMode = 'owner' | 'customer' | 'rider' | 'staff';
 export type OnlineOrderMode = 'pickup' | 'delivery';
 export type OnlinePaymentMethod = 'cash' | 'qr_payment';
 export type OnlineOrderStatus =
@@ -538,5 +538,51 @@ export interface OnlineOrderDoc {
   pickedUpAt?: unknown;
   completedAt?: unknown;
   cancelledAt?: unknown;
+}
+
+// ==========================================
+// Staff Mobile Order-Taking -> Thermal Printer
+// ==========================================
+
+export type StaffOrderStatus = 'pending' | 'printed' | 'dismissed';
+
+export interface StaffOrderItemOption {
+  groupId: string;
+  groupName: string;
+  choiceId: string;
+  choiceName: string;
+  choiceNameTh?: string;
+  price: number;
+  quantity?: number;
+}
+
+export interface StaffOrderItem {
+  dishId: string;
+  dishName: string;
+  dishNameTh?: string;
+  variantId: string;
+  variantName: string;
+  variantNameTh?: string;
+  unitPrice: number;
+  quantity: number;
+  notes?: string;
+  options: StaffOrderItemOption[];
+}
+
+export interface StaffOrderDoc {
+  id: string;
+  orderNumber: string;
+  storeId: string;
+  staffUid: string;
+  staffName?: string;
+  tableLabel: string;
+  orderNote?: string;
+  items: StaffOrderItem[];
+  subtotal: number;
+  status: StaffOrderStatus;
+  printError?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  printedAt?: unknown;
 }
 

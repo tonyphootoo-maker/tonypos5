@@ -30,6 +30,7 @@ import {
   ChevronUp,
   Check,
   Wifi,
+  Smartphone,
 } from 'lucide-react';
 import {
   KitchenTicketPrintMode,
@@ -122,6 +123,7 @@ interface Props {
   onToggleOnlineSound?: () => void;
   onOpenOrderSoundPicker?: () => void;
   onOpenBluetoothPrinter?: () => void;
+  onOpenStaffOrderApp?: () => void;
   onOpenAddressPrint?: () => void;
   isAddressPrintActive?: boolean;
 }
@@ -158,6 +160,7 @@ export const Navigation: React.FC<Props> = ({
   onToggleOnlineSound,
   onOpenOrderSoundPicker,
   onOpenBluetoothPrinter,
+  onOpenStaffOrderApp,
   onOpenAddressPrint,
   isAddressPrintActive = false,
 }) => {
@@ -474,6 +477,28 @@ export const Navigation: React.FC<Props> = ({
                   {isBtConnected
                     ? `${printerTransportShort} · ${printer.config.paperWidth}`
                     : `${lang === 'th' ? 'ยังไม่ต่อ' : 'Offline'} · ${printer.config.paperWidth}`}
+                </span>
+              </button>
+            )}
+
+            {/* Mobile Staff Order App (QR & Direct Link) */}
+            {onOpenStaffOrderApp && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  onOpenStaffOrderApp();
+                }}
+                className="w-full h-10 px-3 rounded-lg flex items-center justify-between gap-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Smartphone className="w-[18px] h-[18px] text-slate-400 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'th' ? 'แอปพนักงานรับออเดอร์ (มือถือ)' : 'Staff Order App'}
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-slate-400 shrink-0 whitespace-nowrap">
+                  {lang === 'th' ? 'QR / มือถือ' : 'QR / Link'}
                 </span>
               </button>
             )}

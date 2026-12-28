@@ -14,6 +14,9 @@ const LazyCustomerOrderPage = lazyWithRetry(() =>
 const LazyRiderAppPage = lazyWithRetry(() =>
   import('./pages/RiderAppPage.tsx').then((m) => ({ default: m.RiderAppPage }))
 );
+const LazyStaffOrderPage = lazyWithRetry(() =>
+  import('./pages/StaffOrderPage.tsx').then((m) => ({ default: m.StaffOrderPage }))
+);
 
 const entryMode =
   typeof window !== 'undefined'
@@ -49,7 +52,7 @@ if (
   }
 }
 
-function BootFallback({ mode }: { mode: 'customer' | 'rider' | 'owner' }) {
+function BootFallback({ mode }: { mode: 'customer' | 'rider' | 'staff' | 'owner' }) {
   const { lang } = useLanguage();
   const isDark = mode === 'rider';
   const label =
@@ -61,6 +64,10 @@ function BootFallback({ mode }: { mode: 'customer' | 'rider' | 'owner' }) {
       ? lang === 'th'
         ? 'กำลังโหลดแอป Rider...'
         : 'Loading Rider App...'
+      : mode === 'staff'
+      ? lang === 'th'
+        ? 'กำลังโหลดแอปรับออเดอร์พนักงาน...'
+        : 'Loading Staff Order App...'
       : lang === 'th'
       ? 'กำลังโหลดระบบ...'
       : 'Loading...';
@@ -116,6 +123,11 @@ function RiderEntryShell() {
   );
 }
 
+function StaffEntryShell() {
+  const { lang, toggleLang } = useLanguage();
+  return <LazyStaffOrderPage lang={lang} onToggleLang={toggleLang} />;
+}
+
 function RootEntry() {
   return (
     <Suspense fallback={<BootFallback mode={entryMode} />}>
@@ -123,6 +135,8 @@ function RootEntry() {
         <LazyCustomerOrderPage />
       ) : entryMode === 'rider' ? (
         <RiderEntryShell />
+      ) : entryMode === 'staff' ? (
+        <StaffEntryShell />
       ) : (
         <LazyOwnerApp />
       )}
