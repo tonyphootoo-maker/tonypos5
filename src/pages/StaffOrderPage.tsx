@@ -84,7 +84,7 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
   const [floorScale, setFloorScale] = useState<number>(0.5);
 
   // Lightweight menu & cart state
-  const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
+  const [activeCategoryId, setActiveCategoryId] = useState<string>('');
   const [dishImages, setDishImages] = useState<Record<string, string>>({});
   const loadedImageIdsRef = useRef<Set<string>>(new Set());
   const [cart, setCart] = useState<StaffCartLine[]>([]);
@@ -242,10 +242,17 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
     [store?.categories]
   );
 
+  const selectedCategoryId = useMemo(() => {
+    if (categories.length === 0) return '';
+    return activeCategoryId && categories.some((c) => c.id === activeCategoryId)
+      ? activeCategoryId
+      : categories[0].id;
+  }, [categories, activeCategoryId]);
+
   const visibleDishes = useMemo(() => {
     const all = [...(store?.dishes || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    return activeCategoryId === 'all' ? all : all.filter((d) => d.categoryId === activeCategoryId);
-  }, [store?.dishes, activeCategoryId]);
+    return selectedCategoryId ? all.filter((d) => d.categoryId === selectedCategoryId) : all;
+  }, [store?.dishes, selectedCategoryId]);
 
   // Lazily fetch & cache small dish photos only for visible items after a table is selected
   useEffect(() => {
@@ -514,7 +521,7 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
             onClick={() => {
               setLastOrder(null);
               setSelectedTable(null);
-              setActiveCategoryId('all');
+              setActiveCategoryId(categories[0]?.id || '');
             }}
             className="w-full h-12 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold cursor-pointer active:scale-[0.99]"
           >
@@ -626,7 +633,7 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
                         setSelectedTable(tbl);
                         setCart([]);
                         setOrderNote('');
-                        setActiveCategoryId('all');
+                        setActiveCategoryId(categories[0]?.id || '');
                       }}
                       disabled={isChair}
                       aria-label={
@@ -661,7 +668,7 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
     );
   }
 
-  // SCREEN 2: LIGHTWEIGHT MENU FOR SELECTED TABLE (ZERO IMAGE DOWNLOADS)
+  // SCREEN 2: LIGHTWEIGHT MENU FOR SELECTED TABLE
   return (
     <div className="min-h-[100dvh] bg-slate-50 flex flex-col">
       <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-3 flex items-center justify-between gap-2">
@@ -698,33 +705,24 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-3 pt-3 pb-24 space-y-3">
         {/* Category Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
-          <button
-            type="button"
-            onClick={() => setActiveCategoryId('all')}
-            className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-              activeCategoryId === 'all'
-                ? 'bg-slate-900 text-white'
-                : 'bg-white text-slate-600 border border-slate-200'
-            }`}
-          >
-            {isTh ? 'ทั้งหมด' : 'All'}
-          </button>
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setActiveCategoryId(cat.id)}
-              className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                activeCategoryId === cat.id
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white text-slate-600 border border-slate-200'
-              }`}
-            >
-              {getLabel(cat.name, cat.nameTh, lang)}
-            </button>
-          ))}
-        </div>
+        {categories.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveCategoryId(cat.id)}
+                className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  selectedCategoryId === cat.id
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                {getLabel(cat.name, cat.nameTh, lang)}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Single-Column Dish List with Small Left Thumbnail & Larger Title (No Price on Card) */}
         {visibleDishes.length === 0 ? (
