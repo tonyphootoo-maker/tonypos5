@@ -174,12 +174,14 @@ describe('Staff Order App routing, floor sync & helpers', () => {
     ).toBe(true);
   });
 
-  it('keeps StaffOrderPage lightweight with no Bluetooth printer bundle or dish photo downloads', () => {
+  it('keeps StaffOrderPage lightweight with no Bluetooth printer bundle and lazy single-column dish cards', () => {
     const src = readFileSync(resolve(process.cwd(), 'src/pages/StaffOrderPage.tsx'), 'utf8');
     expect(src).not.toContain('bluetoothPrinter');
-    expect(src).not.toContain('fetchPublicStoreImage');
     expect(src).not.toContain('staffName');
     expect(src).toContain('TableVisual');
+    expect(src).toContain('grid-cols-1');
+    expect(src).toContain('fetchPublicStoreImage');
+    expect(src).toContain('loadedImageIdsRef');
   });
 
   it('computes tight floor viewport bounds around tables and rotated chairs with shadow padding', () => {

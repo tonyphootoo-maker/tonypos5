@@ -10,6 +10,7 @@ import {
   Send,
   ShoppingBag,
   Trash2,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +26,7 @@ import {
   StaffOrderItemOption,
 } from '../types';
 import {
+  fetchPublicStoreImage,
   fetchPublicStoreOnce,
   resolvePublicStoreId,
 } from '../data/onlineDb';
@@ -83,6 +85,8 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
 
   // Lightweight menu & cart state
   const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
+  const [dishImages, setDishImages] = useState<Record<string, string>>({});
+  const loadedImageIdsRef = useRef<Set<string>>(new Set());
   const [cart, setCart] = useState<StaffCartLine[]>([]);
   const [orderNote, setOrderNote] = useState('');
   const [activeDish, setActiveDish] = useState<PublicDish | null>(null);
@@ -242,6 +246,28 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
     const all = [...(store?.dishes || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     return activeCategoryId === 'all' ? all : all.filter((d) => d.categoryId === activeCategoryId);
   }, [store?.dishes, activeCategoryId]);
+
+  // Lazily fetch & cache small dish photos only for visible items after a table is selected
+  useEffect(() => {
+    if (!storeId || !selectedTable || visibleDishes.length === 0) return;
+    let active = true;
+    for (const dish of visibleDishes) {
+      const imageId = dish.imageId;
+      if (!imageId || loadedImageIdsRef.current.has(imageId)) continue;
+      loadedImageIdsRef.current.add(imageId);
+      fetchPublicStoreImage(storeId, imageId)
+        .then((url) => {
+          if (!active || !url) return;
+          setDishImages((prev) => (prev[imageId] === url ? prev : { ...prev, [imageId]: url }));
+        })
+        .catch(() => {
+          // Keep placeholder icon on error
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [storeId, selectedTable, visibleDishes]);
 
   const cartItemCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -700,47 +726,55 @@ export const StaffOrderPage: React.FC<Props> = ({ lang, onToggleLang }) => {
           ))}
         </div>
 
-        {/* Ultra-Light Typographic Dish Grid */}
+        {/* Single-Column Dish List with Small Left Thumbnail & Larger Title (No Price on Card) */}
         {visibleDishes.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
             {isTh ? 'ไม่มีรายการอาหารในหมวดนี้' : 'No items in this category.'}
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+          <div className="grid grid-cols-1 gap-2.5">
             {visibleDishes.map((dish) => {
               const title = getLabel(dish.name, dish.nameTh, lang);
-              const minPrice = Math.min(
-                ...(dish.variants?.length ? dish.variants.map((v) => Number(v.price) || 0) : [0])
-              );
+              const photoUrl = dish.imageId ? dishImages[dish.imageId] : undefined;
               const qtyAdded = dishQtyInCart.get(dish.id) || 0;
               return (
                 <button
                   key={dish.id}
                   type="button"
                   onClick={() => openDishPicker(dish)}
-                  className={`min-h-[82px] p-3 rounded-xl border text-left flex flex-col justify-between gap-2 cursor-pointer active:scale-[0.98] transition-transform ${
+                  className={`w-full min-h-[76px] p-2.5 pr-3.5 rounded-2xl border text-left flex items-center gap-3.5 cursor-pointer active:scale-[0.99] transition-transform ${
                     qtyAdded > 0
                       ? 'bg-orange-50 border-orange-400'
                       : 'bg-white border-slate-200 hover:border-orange-300'
                   }`}
                 >
-                  <div className="text-[13px] font-semibold text-slate-900 leading-snug line-clamp-2">
+                  {photoUrl ? (
+                    <img
+                      src={photoUrl}
+                      alt={title}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-14 h-14 rounded-xl object-cover shrink-0 bg-slate-100 border border-slate-200/70"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl shrink-0 bg-slate-100 border border-slate-200/70 flex items-center justify-center text-slate-400">
+                      <UtensilsCrossed className="w-5 h-5" />
+                    </div>
+                  )}
+
+                  <span className="flex-1 min-w-0 text-base sm:text-lg font-bold text-slate-900 leading-snug line-clamp-2">
                     {title}
-                  </div>
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-sm font-bold text-orange-700 tabular-nums">
-                      ฿{formatPrice(minPrice)}
-                    </span>
-                    <span
-                      className={`min-w-[26px] h-6 px-1.5 rounded-md flex items-center justify-center text-xs font-bold tabular-nums ${
-                        qtyAdded > 0
-                          ? 'bg-orange-600 text-white'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {qtyAdded > 0 ? qtyAdded : <Plus className="w-3.5 h-3.5" />}
-                    </span>
-                  </div>
+                  </span>
+
+                  <span
+                    className={`min-w-[34px] h-[34px] px-2 rounded-xl flex items-center justify-center text-sm font-bold tabular-nums shrink-0 ${
+                      qtyAdded > 0
+                        ? 'bg-orange-600 text-white'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {qtyAdded > 0 ? qtyAdded : <Plus className="w-4 h-4" />}
+                  </span>
                 </button>
               );
             })}
