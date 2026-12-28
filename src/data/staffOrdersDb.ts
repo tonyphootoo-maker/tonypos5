@@ -18,14 +18,18 @@ import {
 } from './db';
 import { resolveCustomerOrRiderSession } from './onlineDb';
 import {
+  PublicFloorLayoutDoc,
   StaffOrderDoc,
   StaffOrderItem,
   StaffOrderStatus,
+  TableDoc,
+  ZoneDoc,
 } from '../types';
 import { toDateSafe } from '../engine/onlineOrdering';
-import { formatStaffOrderNumber } from '../utils/staffOrders';
-
-const STAFF_NAME_STORAGE_KEY = 'kinpos_staff_display_name';
+import {
+  buildPublicFloorLayoutPayload,
+  formatStaffOrderNumber,
+} from '../utils/staffOrders';
 
 function generateStaffOrderId(): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -44,26 +48,54 @@ function generateStaffOrderId(): string {
   return `stf_${Date.now()}_${rand}`;
 }
 
-export function loadSavedStaffName(): string {
+/**
+ * Publishes a tiny sanitized snapshot of POS floor zones, table shapes/positions,
+ * and live occupancy flags so the mobile staff app matches the POS layout 1:1.
+ */
+export async function publishPublicFloorLayout(params: {
+  storeId: string;
+  zones: ZoneDoc[];
+  tables: TableDoc[];
+  openBillIds: Set<string>;
+}): Promise<void> {
+  if (!db || !params.storeId) return;
+  const payload = buildPublicFloorLayoutPayload(
+    params.storeId,
+    params.zones,
+    params.tables,
+    params.openBillIds
+  );
+  const path = `publicStores/${params.storeId}/floor/layout`;
   try {
-    return localStorage.getItem(STAFF_NAME_STORAGE_KEY) || '';
-  } catch {
-    return '';
+    await setDoc(doc(db, 'publicStores', params.storeId, 'floor', 'layout'), stripUndefined(payload));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
-export function saveStaffName(name: string): void {
-  try {
-    localStorage.setItem(STAFF_NAME_STORAGE_KEY, name.trim().slice(0, 60));
-  } catch {
-    // Ignore storage quota errors
-  }
+export function subscribePublicFloorLayout(
+  storeId: string,
+  onData: (layout: PublicFloorLayoutDoc | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (!db || !storeId) return () => {};
+  return onSnapshot(
+    doc(db, 'publicStores', storeId, 'floor', 'layout'),
+    (snap) => {
+      onData(snap.exists() ? (snap.data() as PublicFloorLayoutDoc) : null);
+    },
+    (err) => {
+      console.error('Public floor layout listener error:', err);
+      onError?.(err);
+    }
+  );
 }
 
 export async function createStaffOrder(input: {
   storeId: string;
+  tableId?: string;
+  zoneId?: string;
   tableLabel: string;
-  staffName?: string;
   orderNote?: string;
   items: StaffOrderItem[];
   subtotal: number;
@@ -72,8 +104,7 @@ export async function createStaffOrder(input: {
   const session = await resolveCustomerOrRiderSession();
   const orderId = generateStaffOrderId();
   const orderNumber = formatStaffOrderNumber();
-  const cleanTable = input.tableLabel.trim().slice(0, 40) || 'Takeaway';
-  const cleanStaffName = (input.staffName || '').trim().slice(0, 60);
+  const cleanTable = input.tableLabel.trim().slice(0, 40) || 'Table';
   const cleanOrderNote = (input.orderNote || '').trim().slice(0, 300);
   const boundedItems = input.items.slice(0, 50);
 
@@ -82,8 +113,9 @@ export async function createStaffOrder(input: {
     orderNumber,
     storeId: input.storeId,
     staffUid: session.uid,
+    ...(input.tableId ? { tableId: input.tableId.slice(0, 128) } : {}),
+    ...(input.zoneId ? { zoneId: input.zoneId.slice(0, 128) } : {}),
     tableLabel: cleanTable,
-    ...(cleanStaffName ? { staffName: cleanStaffName } : {}),
     ...(cleanOrderNote ? { orderNote: cleanOrderNote } : {}),
     items: boundedItems,
     subtotal: Math.max(0, Math.min(1000000, Number(input.subtotal) || 0)),
@@ -134,30 +166,14 @@ export function subscribeOwnerStaffOrders(
   );
 }
 
-export function subscribeStaffOrderById(
-  orderId: string,
-  onData: (order: StaffOrderDoc | null) => void,
-  onError?: (err: Error) => void
-): Unsubscribe {
-  if (!db || !orderId) return () => {};
-  return onSnapshot(
-    doc(db, 'staffOrders', orderId),
-    (snap) => {
-      onData(snap.exists() ? ({ ...snap.data(), id: snap.id } as StaffOrderDoc) : null);
-    },
-    (err) => {
-      console.error('Staff order status listener error:', err);
-      onError?.(err);
-    }
-  );
-}
-
 export async function updateStaffOrderStatus(
   orderId: string,
   status: StaffOrderStatus,
-  printError?: string
+  options?: string | { printError?: string; syncedBillId?: string }
 ): Promise<void> {
   if (!db) throw new Error('Firestore is not initialized.');
+  const printError = typeof options === 'string' ? options : options?.printError;
+  const syncedBillId = typeof options === 'object' ? options?.syncedBillId : undefined;
   const patch: Record<string, unknown> = {
     status,
     updatedAt: serverTimestamp(),
@@ -167,6 +183,9 @@ export async function updateStaffOrderStatus(
     patch.printError = '';
   } else if (printError !== undefined) {
     patch.printError = printError.slice(0, 300);
+  }
+  if (syncedBillId) {
+    patch.syncedBillId = syncedBillId.slice(0, 128);
   }
   try {
     await updateDoc(doc(db, 'staffOrders', orderId), patch);

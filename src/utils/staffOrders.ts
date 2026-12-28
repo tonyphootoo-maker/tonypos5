@@ -1,4 +1,13 @@
-import { BillDoc, OrderItem, StaffOrderDoc } from '../types';
+import {
+  BillDoc,
+  OrderItem,
+  PublicFloorLayoutDoc,
+  PublicFloorTable,
+  PublicFloorZone,
+  StaffOrderDoc,
+  TableDoc,
+  ZoneDoc,
+} from '../types';
 import { toDateSafe } from '../engine/onlineOrdering';
 
 /**
@@ -36,16 +45,75 @@ export function formatStaffOrderNumber(now: Date = new Date()): string {
 }
 
 /**
- * Converts a StaffOrderDoc into a BillDoc shape compatible with
- * buildKitchenTicketLines / printKitchenTicketBluetooth so kitchen slips
- * automatically preserve all store settings (30px text, boxed qty, divider,
- * circled 100px table number, 2 blank lines top/bottom, TH/EN copy mode).
+ * Builds a minimal, sanitized floor-plan snapshot with zero financial/PII fields
+ * for the lightweight mobile staff order app.
  */
-export function staffOrderToKitchenBill(order: StaffOrderDoc): BillDoc {
-  const createdDate = toDateSafe(order.createdAt) ?? new Date();
-  const iso = createdDate.toISOString();
+export function buildPublicFloorLayoutPayload(
+  storeId: string,
+  zones: ZoneDoc[],
+  tables: TableDoc[],
+  openBillIds: Set<string>,
+  updatedAt: string = new Date().toISOString()
+): PublicFloorLayoutDoc {
+  const cleanZones: PublicFloorZone[] = [...zones]
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .slice(0, 50)
+    .map((z) => ({
+      id: z.id,
+      name: z.name,
+      ...(z.nameTh ? { nameTh: z.nameTh } : {}),
+      order: Number(z.order) || 0,
+    }));
 
-  const items: OrderItem[] = (order.items || []).map((item) => {
+  const cleanTables: PublicFloorTable[] = tables.slice(0, 200).map((t) => ({
+    id: t.id,
+    name: t.name,
+    zoneId: t.zoneId,
+    shape: t.shape,
+    x: Number(t.x) || 0,
+    y: Number(t.y) || 0,
+    ...(typeof t.width === 'number' ? { width: t.width } : {}),
+    ...(typeof t.height === 'number' ? { height: t.height } : {}),
+    ...(typeof t.scale === 'number' ? { scale: t.scale } : {}),
+    ...(typeof t.rotation === 'number' ? { rotation: t.rotation } : {}),
+    ...(t.tableStyle ? { tableStyle: t.tableStyle } : {}),
+    ...(t.itemKind ? { itemKind: t.itemKind } : {}),
+    ...(t.chairStyle ? { chairStyle: t.chairStyle } : {}),
+    isOccupied: Boolean(t.currentBillId && openBillIds.has(t.currentBillId)),
+  }));
+
+  return {
+    id: 'layout',
+    storeId,
+    zones: cleanZones,
+    tables: cleanTables,
+    updatedAt,
+  };
+}
+
+/**
+ * Matches a staff order to its exact POS TableDoc by tableId first, then by name.
+ */
+export function resolveStaffOrderTargetTable(
+  order: Pick<StaffOrderDoc, 'tableId' | 'tableLabel'>,
+  tables: TableDoc[]
+): TableDoc | undefined {
+  if (order.tableId) {
+    const byId = tables.find((t) => t.id === order.tableId);
+    if (byId) return byId;
+  }
+  const norm = (order.tableLabel || '').trim().toLowerCase();
+  if (!norm) return undefined;
+  return tables.find((t) => t.name.trim().toLowerCase() === norm);
+}
+
+/**
+ * Converts a StaffOrderDoc's line items into POS OrderItem[] snapshots.
+ * NOTE: Staff order unitPrice is the base variant price; POS OrderItem.unitPrice
+ * stores variant price + selected option prices per unit.
+ */
+export function staffOrderItemsToPosItems(order: StaffOrderDoc): OrderItem[] {
+  return (order.items || []).map((item) => {
     const options = (item.options || []).map((opt) => ({
       groupId: opt.groupId,
       groupName: opt.groupName,
@@ -54,10 +122,14 @@ export function staffOrderToKitchenBill(order: StaffOrderDoc): BillDoc {
       choiceNameTh: opt.choiceNameTh || opt.choiceName,
       choiceNameEn: opt.choiceName || opt.choiceNameTh,
       price: Number(opt.price) || 0,
-      quantity: opt.quantity && opt.quantity > 1 ? opt.quantity : undefined,
+      ...(opt.quantity && opt.quantity > 1 ? { quantity: opt.quantity } : {}),
       cost: 0,
     }));
-    const unitPrice = Number(item.unitPrice) || 0;
+    const optionsPricePerUnit = options.reduce(
+      (sum, opt) => sum + (Number(opt.price) || 0) * (opt.quantity || 1),
+      0
+    );
+    const unitPrice = (Number(item.unitPrice) || 0) + optionsPricePerUnit;
     const quantity = Math.max(1, Number(item.quantity) || 1);
 
     return {
@@ -79,11 +151,20 @@ export function staffOrderToKitchenBill(order: StaffOrderDoc): BillDoc {
       ...(item.notes?.trim() ? { notes: item.notes.trim() } : {}),
     };
   });
+}
+
+/**
+ * Converts a StaffOrderDoc into a BillDoc shape compatible with
+ * buildKitchenTicketLines / printKitchenTicketBluetooth so kitchen slips
+ * automatically preserve all store settings (30px text, boxed qty, divider,
+ * circled 100px table number, 2 blank lines top/bottom, TH/EN copy mode).
+ */
+export function staffOrderToKitchenBill(order: StaffOrderDoc): BillDoc {
+  const createdDate = toDateSafe(order.createdAt) ?? new Date();
+  const iso = createdDate.toISOString();
+  const items = staffOrderItemsToPosItems(order);
 
   const combinedNoteParts: string[] = [];
-  if (order.staffName?.trim()) {
-    combinedNoteParts.push(`พนักงาน: ${order.staffName.trim()}`);
-  }
   if (order.orderNote?.trim()) {
     combinedNoteParts.push(order.orderNote.trim());
   }
@@ -92,6 +173,7 @@ export function staffOrderToKitchenBill(order: StaffOrderDoc): BillDoc {
     id: order.id,
     billNumber: order.orderNumber,
     workDate: iso.slice(0, 10),
+    ...(order.tableId ? { tableId: order.tableId } : {}),
     tableName: order.tableLabel,
     channelId: 'dine_in',
     channelName: order.tableLabel,

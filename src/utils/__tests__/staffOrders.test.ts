@@ -3,17 +3,20 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { resolveAppMode } from '../../engine/onlineOrdering';
 import {
+  buildPublicFloorLayoutPayload,
   buildStaffOrderShareUrl,
   formatStaffOrderNumber,
+  resolveStaffOrderTargetTable,
+  staffOrderItemsToPosItems,
   staffOrderToKitchenBill,
 } from '../staffOrders';
 import {
   buildKitchenTicketBatchLines,
   localizeBillForPrint,
 } from '../bluetoothPrinter';
-import type { StaffOrderDoc } from '../../types';
+import type { StaffOrderDoc, TableDoc, ZoneDoc } from '../../types';
 
-describe('Staff Order App routing & helpers', () => {
+describe('Staff Order App routing, floor sync & helpers', () => {
   it('resolves staff mode from query, hash, and pathname routes', () => {
     expect(resolveAppMode('?mode=staff&store=abc', '/', '')).toBe('staff');
     expect(resolveAppMode('?mode=waiter&store=abc', '/', '')).toBe('staff');
@@ -39,14 +42,74 @@ describe('Staff Order App routing & helpers', () => {
     expect(num).toMatch(/^ST-090507-[A-Z0-9]{3}$/);
   });
 
-  it('converts a StaffOrderDoc into a bilingual kitchen ticket using POS formatting', () => {
+  it('builds a minimal sanitized public floor layout matching POS zones and occupancy', () => {
+    const zones: ZoneDoc[] = [
+      { id: 'z2', name: 'Outdoor', nameTh: 'โซนด้านนอก', order: 2, createdAt: '', updatedAt: '', version: 1 },
+      { id: 'z1', name: 'Indoor', nameTh: 'โซนด้านใน', order: 1, createdAt: '', updatedAt: '', version: 1 },
+    ];
+    const tables: TableDoc[] = [
+      {
+        id: 't1',
+        name: 'โต๊ะ 1',
+        zoneId: 'z1',
+        shape: 'round',
+        chairs: 4,
+        x: 100,
+        y: 120,
+        currentBillId: 'bill_open_1',
+        createdAt: '',
+        updatedAt: '',
+        version: 1,
+      },
+      {
+        id: 't2',
+        name: 'โต๊ะ 2',
+        zoneId: 'z2',
+        shape: 'rectangle',
+        chairs: 4,
+        x: 300,
+        y: 120,
+        currentBillId: 'bill_paid_old',
+        createdAt: '',
+        updatedAt: '',
+        version: 1,
+      },
+    ];
+
+    const payload = buildPublicFloorLayoutPayload(
+      'store_1',
+      zones,
+      tables,
+      new Set(['bill_open_1']),
+      '2026-12-28T00:00:00.000Z'
+    );
+
+    expect(payload.id).toBe('layout');
+    expect(payload.zones.map((z) => z.id)).toEqual(['z1', 'z2']);
+    expect(payload.tables[0].isOccupied).toBe(true);
+    expect(payload.tables[1].isOccupied).toBe(false);
+    // Does not leak internal bill IDs or financial data
+    expect('currentBillId' in payload.tables[0]).toBe(false);
+  });
+
+  it('matches staff order to exact POS table by tableId first, then by name', () => {
+    const tables: TableDoc[] = [
+      { id: 't1', name: 'โต๊ะ 1', zoneId: 'z1', shape: 'rectangle', chairs: 4, x: 0, y: 0, createdAt: '', updatedAt: '', version: 1 },
+      { id: 't2', name: 'โต๊ะ 2', zoneId: 'z1', shape: 'rectangle', chairs: 4, x: 100, y: 0, createdAt: '', updatedAt: '', version: 1 },
+    ];
+    expect(resolveStaffOrderTargetTable({ tableId: 't2', tableLabel: 'โต๊ะ 1' }, tables)?.id).toBe('t2');
+    expect(resolveStaffOrderTargetTable({ tableLabel: 'โต๊ะ 1' }, tables)?.id).toBe('t1');
+  });
+
+  it('converts a StaffOrderDoc into POS OrderItems (option prices rolled into unitPrice) and bilingual kitchen tickets', () => {
     const staffOrder: StaffOrderDoc = {
       id: 'stf_test_1',
       orderNumber: 'ST-120000-ABC',
       storeId: 'store_1',
       staffUid: 'guest_abcdefghijklmnopqrstuvwxyz',
+      tableId: 't5',
+      zoneId: 'z1',
       tableLabel: 'โต๊ะ 5',
-      staffName: 'เอ',
       orderNote: 'เสิร์ฟพร้อมกัน',
       items: [
         {
@@ -77,14 +140,17 @@ describe('Staff Order App routing & helpers', () => {
       updatedAt: '2026-12-28T12:00:00.000Z',
     };
 
+    const posItems = staffOrderItemsToPosItems(staffOrder);
+    expect(posItems[0].unitPrice).toBe(95); // 80 base + 15 fried egg
+
     const bill = staffOrderToKitchenBill(staffOrder);
+    expect(bill.tableId).toBe('t5');
     expect(bill.tableName).toBe('โต๊ะ 5');
     expect(bill.items[0].dishNameTh).toBe('ผัดกะเพราหมูกรอบ');
     expect(bill.items[0].dishNameEn).toBe('Pad Kra Pao');
     expect(bill.items[0].options[0].choiceNameTh).toBe('ไข่ดาว');
     expect(bill.items[0].notes).toBe('ไม่เผ็ด');
-    expect(bill.notes).toContain('พนักงาน: เอ');
-    expect(bill.notes).toContain('เสิร์ฟพร้อมกัน');
+    expect(bill.notes).toBe('เสิร์ฟพร้อมกัน');
 
     const thLines = buildKitchenTicketBatchLines(bill, 'th_1', (l) =>
       localizeBillForPrint(bill, l)
@@ -95,16 +161,10 @@ describe('Staff Order App routing & helpers', () => {
     const lineText = (lines: typeof thLines) =>
       lines.map((l) => ('text' in l && typeof l.text === 'string' ? l.text : '')).join('\n');
 
-    const thText = lineText(thLines);
-    const enText = lineText(enLines);
-
-    expect(thText).toContain('ผัดกะเพราหมูกรอบ');
-    expect(thText).toContain('ไข่ดาว');
-    expect(thText).toContain('ไม่เผ็ด');
-    expect(enText).toContain('Pad Kra Pao');
-    expect(enText).toContain('Fried Egg');
-
-    // Preserves 30px item text and 100px circled table number at bottom
+    expect(lineText(thLines)).toContain('ผัดกะเพราหมูกรอบ');
+    expect(lineText(thLines)).toContain('ไข่ดาว');
+    expect(lineText(enLines)).toContain('Pad Kra Pao');
+    expect(lineText(enLines)).toContain('Fried Egg');
     expect(thLines.some((l) => l.type === 'kitchen_item' && l.fontSizePx === 30)).toBe(true);
     expect(
       thLines.some(
@@ -113,11 +173,20 @@ describe('Staff Order App routing & helpers', () => {
     ).toBe(true);
   });
 
-  it('keeps strict staffOrders security rules deployed in firestore.rules', () => {
+  it('keeps StaffOrderPage lightweight with no Bluetooth printer bundle or dish photo downloads', () => {
+    const src = readFileSync(resolve(process.cwd(), 'src/pages/StaffOrderPage.tsx'), 'utf8');
+    expect(src).not.toContain('bluetoothPrinter');
+    expect(src).not.toContain('fetchPublicStoreImage');
+    expect(src).not.toContain('staffName');
+    expect(src).toContain('TableVisual');
+  });
+
+  it('keeps strict staffOrders and public floor layout security rules in firestore.rules', () => {
     const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
     expect(rules).toContain('match /staffOrders/{orderId}');
     expect(rules).toContain('isValidStaffOrderCreate(orderId)');
     expect(rules).toContain('isValidOwnerStaffOrderUpdate()');
-    expect(rules).toContain("exists(/databases/$(database)/documents/publicStores/$(data.storeId))");
+    expect(rules).toContain('match /floor/{docId}');
+    expect(rules).toContain('isValidPublicFloorLayout(storeId)');
   });
 });

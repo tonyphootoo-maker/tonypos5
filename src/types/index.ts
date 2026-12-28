@@ -575,14 +575,48 @@ export interface StaffOrderDoc {
   storeId: string;
   staffUid: string;
   staffName?: string;
+  tableId?: string;
+  zoneId?: string;
   tableLabel: string;
   orderNote?: string;
   items: StaffOrderItem[];
   subtotal: number;
   status: StaffOrderStatus;
+  syncedBillId?: string;
   printError?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   printedAt?: unknown;
 }
 
+export interface PublicFloorZone {
+  id: string;
+  name: string;
+  nameTh?: string;
+  order: number;
+}
+
+export interface PublicFloorTable {
+  id: string;
+  name: string;
+  zoneId: string;
+  shape: TableShape;
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  scale?: number;
+  rotation?: number;
+  tableStyle?: TableStylePreset;
+  itemKind?: 'table' | 'chair';
+  chairStyle?: ChairStylePreset;
+  isOccupied: boolean;
+}
+
+export interface PublicFloorLayoutDoc {
+  id: 'layout';
+  storeId: string;
+  zones: PublicFloorZone[];
+  tables: PublicFloorTable[];
+  updatedAt: string;
+}

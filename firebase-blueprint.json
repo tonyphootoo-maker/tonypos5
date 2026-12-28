@@ -533,7 +533,7 @@
     },
     "StaffOrder": {
       "title": "StaffOrder",
-      "description": "Mobile waiter table order sent directly to the POS Bluetooth/USB kitchen thermal printer",
+      "description": "Mobile waiter table order synced to the POS table bill and Bluetooth/USB kitchen thermal printer",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -541,13 +541,27 @@
         "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "staffUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "staffName": { "type": "string", "maxLength": 60 },
+        "tableId": { "type": "string", "maxLength": 128 },
+        "zoneId": { "type": "string", "maxLength": 128 },
         "tableLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
         "orderNote": { "type": "string", "maxLength": 300 },
         "subtotal": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "printed", "dismissed"] },
+        "syncedBillId": { "type": "string", "maxLength": 128 },
         "printError": { "type": "string", "maxLength": 300 }
       },
       "required": ["id", "orderNumber", "storeId", "staffUid", "tableLabel", "subtotal", "status"]
+    },
+    "PublicFloorLayout": {
+      "title": "PublicFloorLayout",
+      "description": "Sanitized live floor plan zones, table geometry, and occupancy flags synced from POS for the lightweight staff order app",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["layout"] },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "storeId", "updatedAt"]
     }
   },
   "firestore": {
@@ -589,7 +603,8 @@
     "/publicStoreIndex/{indexId}": { "schema": "PublicStoreIndex", "description": "Default public storefront mapping" },
     "/publicStores/{storeId}": { "schema": "PublicStore", "description": "Published public storefront menu and config" },
     "/publicStores/{storeId}/images/{imageId}": { "schema": "PublicStoreImage", "description": "Published public storefront dish and QR images" },
+    "/publicStores/{storeId}/floor/{docId}": { "schema": "PublicFloorLayout", "description": "Published live POS table zones, coordinates, and occupancy status" },
     "/onlineOrders/{orderId}": { "schema": "OnlineOrder", "description": "Customer pickup and delivery online orders" },
-    "/staffOrders/{orderId}": { "schema": "StaffOrder", "description": "Staff mobile orders routed directly to the POS kitchen thermal printer" }
+    "/staffOrders/{orderId}": { "schema": "StaffOrder", "description": "Staff mobile orders synced to POS tables and kitchen thermal printer" }
   }
 }

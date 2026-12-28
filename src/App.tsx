@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { User } from 'firebase/auth';
 import {
+  BillDoc,
   CategoryDoc,
   CustomerDoc,
   DishDoc,
@@ -10,6 +11,8 @@ import {
   SettingsDoc,
   ShiftDoc,
   StaffOrderDoc,
+  TableDoc,
+  ZoneDoc,
 } from './types';
 import { useLanguage } from './contexts/LanguageContext';
 import {
@@ -17,6 +20,8 @@ import {
   signInWithGoogle,
   subscribeSettings,
   subscribeCollection,
+  subscribeOpenBills,
+  subscribeTables,
   subscribeTranslationGlossary,
   saveTranslationGlossaryToCloud,
   getImageDoc,
@@ -43,9 +48,11 @@ import {
   updateOnlineOrderByOwner,
 } from './data/onlineDb';
 import {
+  publishPublicFloorLayout,
   subscribeOwnerStaffOrders,
   updateStaffOrderStatus,
 } from './data/staffOrdersDb';
+import { syncStaffOrderToPosTable } from './data/staffOrderPosSync';
 import { staffOrderToKitchenBill } from './utils/staffOrders';
 import {
   buildOnlineOrderNumberingMap,
@@ -261,6 +268,98 @@ const OwnerPublicMenuAutoSync: React.FC<{ user: User; settings: SettingsDoc }> =
   return null;
 };
 
+const OwnerPublicFloorAutoSync: React.FC<{
+  user: User;
+  onFloorSnapshot?: (tables: TableDoc[], openBills: BillDoc[], ready: boolean) => void;
+}> = ({ user, onFloorSnapshot }) => {
+  const [zones, setZones] = useState<ZoneDoc[]>([]);
+  const [tables, setTables] = useState<TableDoc[]>([]);
+  const [openBills, setOpenBills] = useState<BillDoc[]>([]);
+  const [readyFlags, setReadyFlags] = useState({ zones: false, tables: false, bills: false });
+  const lastFloorSigRef = useRef<string>('');
+  const onSnapshotRef = useRef(onFloorSnapshot);
+  onSnapshotRef.current = onFloorSnapshot;
+
+  useEffect(() => {
+    const unsubZones = subscribeCollection<ZoneDoc>(
+      'zones',
+      (data) => {
+        setZones([...data].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)));
+        setReadyFlags((prev) => (prev.zones ? prev : { ...prev, zones: true }));
+      },
+      (err) => console.warn('AutoSync zones warning:', err)
+    );
+    const unsubTables = subscribeTables(
+      (data) => {
+        setTables(data);
+        setReadyFlags((prev) => (prev.tables ? prev : { ...prev, tables: true }));
+      },
+      (err) => console.warn('AutoSync tables warning:', err)
+    );
+    const unsubBills = subscribeOpenBills(
+      (data) => {
+        setOpenBills(data);
+        setReadyFlags((prev) => (prev.bills ? prev : { ...prev, bills: true }));
+      },
+      (err) => console.warn('AutoSync openBills warning:', err)
+    );
+
+    return () => {
+      unsubZones();
+      unsubTables();
+      unsubBills();
+    };
+  }, [user.uid]);
+
+  useEffect(() => {
+    const ready = readyFlags.zones && readyFlags.tables && readyFlags.bills;
+    onSnapshotRef.current?.(tables, openBills, ready);
+    if (!ready) return;
+
+    const openBillIds = new Set(openBills.filter((b) => b.status === 'saved').map((b) => b.id));
+    const sig = JSON.stringify({
+      z: zones.map((z) => [z.id, z.name, z.nameTh || '', z.order ?? 0]),
+      t: tables.map((t) => [
+        t.id,
+        t.name,
+        t.zoneId,
+        t.shape,
+        t.x,
+        t.y,
+        t.width ?? null,
+        t.height ?? null,
+        t.scale ?? 1,
+        t.rotation ?? 0,
+        t.tableStyle ?? '',
+        t.itemKind ?? 'table',
+        t.chairStyle ?? '',
+        Boolean(t.currentBillId && openBillIds.has(t.currentBillId)),
+      ]),
+    });
+
+    if (sig === lastFloorSigRef.current) return;
+
+    const timer = setTimeout(async () => {
+      if (isQuotaModeActive()) return;
+      try {
+        await publishPublicFloorLayout({
+          storeId: user.uid,
+          zones,
+          tables,
+          openBillIds,
+        });
+        lastFloorSigRef.current = sig;
+      } catch (err) {
+        console.warn('AutoSync public floor layout warning:', err);
+      }
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [user.uid, zones, tables, openBills, readyFlags]);
+
+  return null;
+};
+
 export default function App() {
   const [appMode] = useState(() =>
     typeof window !== 'undefined'
@@ -329,6 +428,12 @@ export default function App() {
   const prevOnlineOrderStatusMapRef = useRef<Map<string, OnlineOrderStatus>>(new Map());
   const initialStaffOrdersLoadedRef = useRef(false);
   const printingStaffIdsRef = useRef<Set<string>>(new Set());
+  const syncingStaffIdsRef = useRef<Set<string>>(new Set());
+  const posFloorSnapshotRef = useRef<{
+    tables: TableDoc[];
+    openBills: BillDoc[];
+    ready: boolean;
+  }>({ tables: [], openBills: [], ready: false });
 
   useEffect(() => {
     if (appMode !== 'owner') return;
@@ -471,6 +576,7 @@ export default function App() {
       prevOnlineOrderStatusMapRef.current.clear();
       initialStaffOrdersLoadedRef.current = false;
       printingStaffIdsRef.current.clear();
+      syncingStaffIdsRef.current.clear();
       setStaffOrderAlerts([]);
       hasMergedInitialCloudGlossary = false;
     };
@@ -636,6 +742,32 @@ export default function App() {
 
               // If settings are not ready yet, wait until the next snapshot update
               if (!settingsRef.current) continue;
+
+              // 1. Sync ordered items straight into the matching POS table bill (e.g. Table 1)
+              if (
+                !ord.syncedBillId &&
+                !syncingStaffIdsRef.current.has(ord.id) &&
+                posFloorSnapshotRef.current.ready
+              ) {
+                syncingStaffIdsRef.current.add(ord.id);
+                syncStaffOrderToPosTable({
+                  order: ord,
+                  settings: settingsRef.current,
+                  tables: posFloorSnapshotRef.current.tables,
+                  openBills: posFloorSnapshotRef.current.openBills,
+                })
+                  .then((savedBill) => {
+                    if (savedBill?.id) {
+                      updateStaffOrderStatus(ord.id, ord.status, {
+                        syncedBillId: savedBill.id,
+                      }).catch(() => {});
+                    }
+                  })
+                  .catch((syncErr) => {
+                    console.warn('Staff order -> POS table sync error:', syncErr);
+                    syncingStaffIdsRef.current.delete(ord.id);
+                  });
+              }
 
               printingStaffIdsRef.current.add(ord.id);
               if (onlineSoundEnabledRef.current) {
@@ -804,12 +936,33 @@ export default function App() {
     if (!settingsRef.current) return;
     setPrintingStaffOrderId(order.id);
     try {
+      let syncedBillId = order.syncedBillId;
+      if (
+        !syncedBillId &&
+        !syncingStaffIdsRef.current.has(order.id) &&
+        posFloorSnapshotRef.current.ready
+      ) {
+        syncingStaffIdsRef.current.add(order.id);
+        const savedBill = await syncStaffOrderToPosTable({
+          order,
+          settings: settingsRef.current,
+          tables: posFloorSnapshotRef.current.tables,
+          openBills: posFloorSnapshotRef.current.openBills,
+        });
+        if (savedBill?.id) {
+          syncedBillId = savedBill.id;
+        }
+      }
       await printKitchenTicketBluetooth(
         staffOrderToKitchenBill(order),
         settingsRef.current,
         langRef.current
       );
-      await updateStaffOrderStatus(order.id, 'printed');
+      await updateStaffOrderStatus(
+        order.id,
+        'printed',
+        syncedBillId ? { syncedBillId } : undefined
+      );
       setStaffOrderAlerts((prev) => prev.filter((o) => o.id !== order.id));
     } catch (err) {
       const msg =
@@ -1189,6 +1342,36 @@ export default function App() {
       {/* Auto-sync POS Categories, Dishes & Sort Order to Customer Online Storefront */}
       <OwnerPublicMenuAutoSync user={user} settings={settings} />
 
+      {/* Auto-sync POS Table Zones, Coordinates & Occupancy to Mobile Staff Order App */}
+      <OwnerPublicFloorAutoSync
+        user={user}
+        onFloorSnapshot={(tables, openBills, ready) => {
+          posFloorSnapshotRef.current = { tables, openBills, ready };
+          if (!ready || !settingsRef.current) return;
+          for (const ord of staffOrderAlerts) {
+            if (ord.syncedBillId || syncingStaffIdsRef.current.has(ord.id)) continue;
+            syncingStaffIdsRef.current.add(ord.id);
+            syncStaffOrderToPosTable({
+              order: ord,
+              settings: settingsRef.current,
+              tables,
+              openBills,
+            })
+              .then((savedBill) => {
+                if (savedBill?.id) {
+                  updateStaffOrderStatus(ord.id, ord.status, {
+                    syncedBillId: savedBill.id,
+                  }).catch(() => {});
+                }
+              })
+              .catch((err) => {
+                console.warn('Deferred staff order -> POS table sync error:', err);
+                syncingStaffIdsRef.current.delete(ord.id);
+              });
+          }
+        }}
+      />
+
       {/* Persistent Floating Incoming Online Order Alert across POS and all other Owner pages */}
       <OnlineOrderFloatingAlert
         pendingOrders={pendingOnlineOrders}
@@ -1293,7 +1476,11 @@ export default function App() {
                     <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
                       {ord.orderNumber} · {itemCount}{' '}
                       {lang === 'th' ? 'รายการ' : 'items'}
-                      {ord.staffName ? ` · ${ord.staffName}` : ''}
+                      {ord.syncedBillId
+                        ? lang === 'th'
+                          ? ' · บันทึกเข้าโต๊ะแล้ว'
+                          : ' · Synced to table'
+                        : ''}
                     </div>
                   </div>
                   <button

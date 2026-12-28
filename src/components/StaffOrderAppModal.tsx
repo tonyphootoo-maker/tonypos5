@@ -152,11 +152,11 @@ export const StaffOrderAppModal: React.FC<Props> = ({
             <span className="leading-snug">
               {isPrinterConnected
                 ? isTh
-                  ? 'เครื่องพิมพ์ความร้อนบน POS เชื่อมต่อแล้ว — ออเดอร์จากมือถือพนักงานจะถูกพิมพ์เข้าครัวอัตโนมัติ'
-                  : 'POS thermal printer connected — incoming staff orders will auto-print to the kitchen.'
+                  ? 'เครื่องพิมพ์ความร้อนบน POS เชื่อมต่อแล้ว — ออเดอร์จะซิงค์เข้าโต๊ะบน POS และพิมพ์เข้าครัวอัตโนมัติ'
+                  : 'POS thermal printer connected — orders sync straight to the POS table and auto-print.'
                 : isTh
-                ? 'กรุณาเชื่อมต่อเครื่องพิมพ์ความร้อน Bluetooth/USB ที่เครื่อง POS หรือให้มือถือพนักงาน (Android) กดเชื่อมต่อ Bluetooth เองในหน้าแอป'
-                : 'Connect a Bluetooth/USB thermal printer on this POS, or pair directly from an Android staff phone inside the app.'}
+                ? 'ออเดอร์จะซิงค์เข้าโต๊ะบน POS ทันที กรุณาเชื่อมต่อเครื่องพิมพ์ความร้อนที่เครื่อง POS เพื่อพิมพ์ใบออเดอร์อัตโนมัติ'
+                : 'Orders sync straight to the POS table. Connect a thermal printer on this POS to auto-print kitchen tickets.'}
             </span>
           </div>
 

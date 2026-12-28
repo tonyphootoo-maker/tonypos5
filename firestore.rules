@@ -176,6 +176,17 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
+    function isValidPublicFloorLayout(storeId) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['id', 'storeId', 'zones', 'tables', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'storeId', 'zones', 'tables', 'updatedAt'])
+        && data.id == 'layout'
+        && data.storeId == storeId
+        && data.zones is list && data.zones.size() <= 50
+        && data.tables is list && data.tables.size() <= 200
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     function isValidStaffOrderCreate(orderId) {
       let data = request.resource.data;
       return data.keys().hasAll([
@@ -185,7 +196,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'orderNumber', 'storeId', 'staffUid',
-          'staffName', 'tableLabel', 'orderNote',
+          'staffName', 'tableId', 'zoneId', 'tableLabel', 'orderNote',
           'items', 'subtotal', 'status', 'createdAt', 'updatedAt'
         ])
         && data.id == orderId
@@ -195,6 +206,8 @@ service cloud.firestore {
         && data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 48
         && data.tableLabel is string && data.tableLabel.size() >= 1 && data.tableLabel.size() <= 40
         && isOptionalString(data.get('staffName', null), 60)
+        && isOptionalString(data.get('tableId', null), 128)
+        && isOptionalString(data.get('zoneId', null), 128)
         && isOptionalString(data.get('orderNote', null), 300)
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
         && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000
@@ -217,8 +230,9 @@ service cloud.firestore {
         && d.subtotal == o.subtotal
         && d.createdAt == o.createdAt
         && d.status in ['pending', 'printed', 'dismissed']
-        && changed.hasOnly(['status', 'printedAt', 'printError', 'updatedAt'])
+        && changed.hasOnly(['status', 'printedAt', 'printError', 'syncedBillId', 'updatedAt'])
         && isOptionalString(d.get('printError', null), 300)
+        && isOptionalString(d.get('syncedBillId', null), 128)
         && d.updatedAt == request.time;
     }
 
@@ -275,6 +289,13 @@ service cloud.firestore {
           && request.resource.data.sizeBytes >= 0
           && request.resource.data.updatedAt == request.time;
         allow delete: if isOwner(storeId);
+      }
+
+      match /floor/{docId} {
+        allow get: if isValidId(storeId) && docId == 'layout';
+        allow list: if false;
+        allow create, update: if isOwner(storeId) && docId == 'layout' && isValidPublicFloorLayout(storeId);
+        allow delete: if isOwner(storeId) && docId == 'layout';
       }
     }
 
