@@ -43,6 +43,7 @@ import {
   needsEnglishReview,
 } from '../hooks/useDebouncedThaiTranslation';
 import { NumericInput } from '../costing/components/common/NumericInput';
+import { QuickCreateOptionGroupForm } from '../components/QuickCreateOptionGroupForm';
 import {
   MenuItem as CostMenuItem,
   MenuVariant as CostMenuVariant,
@@ -163,6 +164,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
   const [isImportingCostOption, setIsImportingCostOption] = useState(false);
   const [isOptionGroupPickerOpen, setIsOptionGroupPickerOpen] = useState(false);
   const [optionGroupSearch, setOptionGroupSearch] = useState('');
+  const [isQuickCreatingOptionGroup, setIsQuickCreatingOptionGroup] = useState(false);
   const [modalPriceOverrides, setModalPriceOverrides] = useState<Record<string, number>>({});
   const [pendingDelete, setPendingDelete] = useState<{
     type: 'dish' | 'category' | 'channel';
@@ -2758,19 +2760,25 @@ export const MenuFoodCostPage: React.FC<Props> = ({
               {/* Selected Sub-Option Groups Only + Picker Button */}
               <div className="p-3 bg-neutral-50 rounded-2xl border border-neutral-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-neutral-800">
-                    {t.menuCost.attachedOptionGroups}
-                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-xs font-bold text-neutral-800">
+                      {lang === 'th' ? 'ตัวเลือกเสริมที่ใช้งาน' : t.menuCost.attachedOptionGroups}
+                    </label>
+                    <span className="px-1.5 py-0.5 rounded-md bg-orange-100 text-orange-800 text-[10px] font-black">
+                      {(editingDish.optionGroupIds || []).length}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
                       setOptionGroupSearch('');
+                      setIsQuickCreatingOptionGroup(optionGroups.length === 0);
                       setIsOptionGroupPickerOpen(true);
                     }}
                     className="px-2.5 py-1 bg-white hover:bg-orange-50 border border-orange-300 text-orange-700 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>{lang === 'th' ? 'เพิ่มตัวเลือกย่อย' : 'Add Sub-Options'}</span>
+                    <span>{lang === 'th' ? 'เพิ่มตัวเลือกเสริม' : 'Add Extra Options'}</span>
                   </button>
                 </div>
 
@@ -2782,8 +2790,8 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                     return (
                       <div className="p-2.5 bg-white rounded-xl border border-dashed border-neutral-300 text-[11px] text-neutral-500 text-center">
                         {lang === 'th'
-                          ? 'ยังไม่ได้เลือกตัวเลือกย่อย กดปุ่ม "+ เพิ่มตัวเลือกย่อย" เพื่อเลือกจากกลุ่มที่สร้างไว้'
-                          : 'No sub-options attached yet. Click "+ Add Sub-Options" to choose from existing groups.'}
+                          ? 'ยังไม่ได้เลือกตัวเลือกเสริม กดปุ่ม "+ เพิ่มตัวเลือกเสริม" เพื่อเลือกหรือสร้างใหม่ได้ทันที'
+                          : 'No extra options attached yet. Click "+ Add Extra Options" to select or create a new group.'}
                       </div>
                     );
                   }
@@ -3780,38 +3788,75 @@ export const MenuFoodCostPage: React.FC<Props> = ({
               <div className="flex items-center gap-2">
                 <Sliders className="w-5 h-5" />
                 <h3 className="font-extrabold text-base">
-                  {lang === 'th' ? 'เลือกตัวเลือกย่อยที่ใช้งาน' : 'Select Active Sub-Option Groups'}
+                  {lang === 'th' ? 'เลือก / สร้างตัวเลือกเสริม' : 'Select / Create Extra Options'}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setIsOptionGroupPickerOpen(false)}
+                onClick={() => {
+                  setIsOptionGroupPickerOpen(false);
+                  setIsQuickCreatingOptionGroup(false);
+                }}
                 className="p-1 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="shrink-0 p-3 border-b border-neutral-200 bg-neutral-50">
-              <div className="relative">
+            <div className="shrink-0 p-3 border-b border-neutral-200 bg-neutral-50 flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
-                  autoFocus
                   value={optionGroupSearch}
                   onChange={(e) => setOptionGroupSearch(e.target.value)}
-                  placeholder={lang === 'th' ? 'ค้นหากลุ่มตัวเลือกย่อย...' : 'Search sub-option groups...'}
+                  placeholder={lang === 'th' ? 'ค้นหากลุ่มตัวเลือกเสริม...' : 'Search extra option groups...'}
                   className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-neutral-300 rounded-xl"
                 />
               </div>
+              <button
+                type="button"
+                onClick={() => setIsQuickCreatingOptionGroup((prev) => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer shrink-0 flex items-center gap-1 ${
+                  isQuickCreatingOptionGroup
+                    ? 'bg-orange-500 text-white border-orange-600'
+                    : 'bg-white text-orange-700 border-orange-300 hover:bg-orange-50'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{lang === 'th' ? 'สร้างกลุ่มใหม่' : 'New Group'}</span>
+              </button>
             </div>
 
             <div className="modal-body space-y-2">
-              {optionGroups.length === 0 ? (
+              {isQuickCreatingOptionGroup && (
+                <QuickCreateOptionGroupForm
+                  lang={lang}
+                  nextOrder={optionGroups.length + 1}
+                  onCancel={() => setIsQuickCreatingOptionGroup(false)}
+                  onCreated={(created) => {
+                    setOptionGroups((prev) =>
+                      [...prev.filter((g) => g.id !== created.id), created].sort(
+                        (a, b) => (a.order || 0) - (b.order || 0)
+                      )
+                    );
+                    setEditingDish((prev) => {
+                      if (!prev) return prev;
+                      const curr = prev.optionGroupIds || [];
+                      return curr.includes(created.id)
+                        ? prev
+                        : { ...prev, optionGroupIds: [...curr, created.id] };
+                    });
+                    setIsQuickCreatingOptionGroup(false);
+                  }}
+                />
+              )}
+
+              {optionGroups.length === 0 && !isQuickCreatingOptionGroup ? (
                 <div className="p-4 text-center text-xs text-neutral-500">
                   {lang === 'th'
-                    ? 'ยังไม่มีกลุ่มตัวเลือกย่อย กรุณาสร้างในเมนู "กลุ่มตัวเลือกเสริม" ก่อน'
-                    : 'No sub-option groups yet. Create one in Option Groups first.'}
+                    ? 'ยังไม่มีกลุ่มตัวเลือกเสริม กดปุ่ม "+ สร้างกลุ่มใหม่" ด้านบนเพื่อสร้างและเพิ่มเข้าเมนูนี้ได้ทันที'
+                    : 'No extra option groups yet. Click "+ New Group" above to create one.'}
                 </div>
               ) : (
                 optionGroups
@@ -3819,8 +3864,8 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                     const q = optionGroupSearch.trim().toLowerCase();
                     if (!q) return true;
                     return (
-                      grp.name.toLowerCase().includes(q) ||
-                      (grp.nameTh && grp.nameTh.toLowerCase().includes(q))
+                      (grp.name || '').toLowerCase().includes(q) ||
+                      (grp.nameTh || '').toLowerCase().includes(q)
                     );
                   })
                   .map((grp) => {
@@ -3852,7 +3897,7 @@ export const MenuFoodCostPage: React.FC<Props> = ({
                             )}
                           </div>
                           <div className="text-[11px] text-neutral-500 mt-0.5">
-                            {grp.choices
+                            {(grp.choices || [])
                               .map((c) => (lang === 'th' ? c.nameTh || c.name : c.name || c.nameTh))
                               .join(' • ')}
                           </div>
@@ -3875,7 +3920,10 @@ export const MenuFoodCostPage: React.FC<Props> = ({
             <div className="modal-footer bg-neutral-100 border-t border-neutral-200 flex justify-end">
               <button
                 type="button"
-                onClick={() => setIsOptionGroupPickerOpen(false)}
+                onClick={() => {
+                  setIsOptionGroupPickerOpen(false);
+                  setIsQuickCreatingOptionGroup(false);
+                }}
                 className="px-5 py-1.5 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-xl text-xs font-black shadow-md cursor-pointer"
               >
                 {lang === 'th'

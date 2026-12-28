@@ -113,6 +113,11 @@ export interface OptionChoice {
   price: number; // Additional price
   hasQuantity?: boolean; // Whether this choice uses a quantity multiplier
   quantity?: number; // Default quantity when hasQuantity is true (default: 1)
+  cost?: number; // Direct manual or snapshot food cost per 1x choice (THB)
+  costMenuId?: string; // Optional linked Food Cost menu ID
+  costVariantId?: string; // Optional linked Food Cost variant ID
+  costIngredientId?: string; // Optional linked Food Cost ingredient ID
+  costIngredientQty?: number; // Quantity of linked Food Cost ingredient (in usageUnit/baseUnit)
   ingredients?: RecipeIngredientItem[]; // Cost lines for choice
 }
 

@@ -14,6 +14,7 @@ import {
 } from '../onlineOrdering';
 import {
   calculateSpreadsheetRowMetrics,
+  resolveOptionChoiceLiveCost,
 } from '../../costing/services/spreadsheetCostHelper';
 import {
   calculateVariantCostBreakdown,
@@ -916,4 +917,278 @@ describe('Dual-Ingredient Variant Costing & Option Choice Quantity', () => {
       expect(seafoodMetrics.centralCost).toBe(10);
     });
   });
+
+  describe('Option Choice Food Cost (Manual, Linked Menu Variant, Linked Ingredient & Online COGS)', () => {
+    const eggDoc: IngredientDoc = {
+      id: 'ing_egg_doc',
+      name: 'Egg',
+      purchaseUnit: 'piece',
+      purchasePrice: 5,
+      purchaseQuantity: 1,
+      yieldPercent: 100,
+      baseUnit: 'piece',
+      costPerBaseUnit: 5,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+    };
+    const posIngMap = new Map<string, IngredientDoc>([[eggDoc.id, eggDoc]]);
+
+    it('calculates manual choice.cost with default qty, explicit qty, override qty, and disabled hasQuantity', () => {
+      const manualChoice: OptionChoice = {
+        id: 'ch_manual',
+        name: 'Fried Egg',
+        nameTh: 'ไข่ดาว',
+        price: 15,
+        cost: 5.5,
+      };
+      expect(calculateOptionChoiceCost(manualChoice, posIngMap)).toEqual({
+        cost: 5.5,
+        hasMissing: false,
+      });
+      expect(calculateOptionChoiceCost({ ...manualChoice, hasQuantity: true, quantity: 3 }, posIngMap)).toEqual({
+        cost: 16.5,
+        hasMissing: false,
+      });
+      expect(calculateOptionChoiceCost(manualChoice, posIngMap, 4)).toEqual({
+        cost: 22,
+        hasMissing: false,
+      });
+      expect(
+        calculateOptionChoiceCost({ ...manualChoice, hasQuantity: false, quantity: 3 }, posIngMap)
+      ).toEqual({
+        cost: 5.5,
+        hasMissing: false,
+      });
+    });
+
+    it('prioritizes POS ingredient recipe lines over manual choice.cost when both exist', () => {
+      const bothChoice: OptionChoice = {
+        id: 'ch_both',
+        name: 'Special Egg',
+        price: 20,
+        cost: 99,
+        ingredients: [{ ingredientId: 'ing_egg_doc', quantity: 2 }],
+      };
+      expect(calculateOptionChoiceCost(bothChoice, posIngMap)).toEqual({
+        cost: 10,
+        hasMissing: false,
+      });
+    });
+
+    it('resolves live cost from linked Food Cost menu variant, linked Food Cost ingredient, and falls back to saved snapshot when link is missing', () => {
+      const costEgg = makeCostIngredient({
+        id: 'cost_egg',
+        name: 'ไข่ไก่',
+        thaiName: 'ไข่ไก่',
+        purchaseUnit: 'ฟอง',
+        purchaseQuantity: 1,
+        purchasePrice: 6,
+        actualQuantity: 1,
+        actualUnit: 'ฟอง',
+        actualCost: 6,
+        baseUnit: 'ฟอง',
+        costPerBaseUnit: 6,
+        usageUnit: 'ฟอง',
+      });
+      const costIngMap = new Map<string, Ingredient>([[costEgg.id, costEgg]]);
+
+      const addonVar: MenuVariant = {
+        id: 'cvar_egg',
+        menuId: 'cmenu_addon',
+        name: 'ไข่ดาว',
+        thaiName: 'ไข่ดาว',
+        proteinType: 'ทั่วไป',
+        sellingPrice: 15,
+        takeawayPrice: 15,
+        deliveryPrice: 20,
+        active: true,
+        overheadCost: 5,
+        packagingCost: 0,
+        recipeItems: [
+          {
+            id: 'primary_1_egg',
+            ingredientType: 'INGREDIENT',
+            ingredientId: 'cost_egg',
+            name: 'ไข่ไก่',
+            quantity: 1,
+            unit: 'ฟอง',
+            calculatedUnitCost: 6,
+            calculatedLineCost: 6,
+          },
+          {
+            id: 'oil_line',
+            ingredientType: 'INGREDIENT',
+            ingredientId: 'ing_oil',
+            name: 'น้ำมันทอด',
+            quantity: 1,
+            unit: 'ช้อน',
+            calculatedUnitCost: 2,
+            calculatedLineCost: 2,
+          },
+        ],
+      };
+      const addonMenu: MenuItem = {
+        id: 'cmenu_addon',
+        name: 'ไข่ดาว',
+        thaiName: 'ไข่ดาว',
+        category: 'ท็อปปิ้ง',
+        active: true,
+        variants: [addonVar],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const linkedMenuChoice: OptionChoice = {
+        id: 'ch_link_menu',
+        name: 'Fried Egg',
+        nameTh: 'ไข่ดาว',
+        price: 15,
+        cost: 4, // older snapshot
+        costMenuId: 'cmenu_addon',
+        costVariantId: 'cvar_egg',
+      };
+      const menuRes = resolveOptionChoiceLiveCost(linkedMenuChoice, {
+        costMenus: [addonMenu],
+        costIngredientsMap: costIngMap,
+        ingredientsMap: posIngMap,
+        quantityOverride: 2,
+      });
+      expect(menuRes.source).toBe('food_cost_menu');
+      expect(menuRes.unitCost).toBe(8); // 6 (live egg) + 2 (oil)
+      expect(menuRes.cost).toBe(16);
+
+      const linkedIngChoice: OptionChoice = {
+        id: 'ch_link_ing',
+        name: 'Extra Egg',
+        nameTh: 'เพิ่มไข่',
+        price: 15,
+        cost: 4,
+        costIngredientId: 'cost_egg',
+        costIngredientQty: 2,
+      };
+      const ingRes = resolveOptionChoiceLiveCost(linkedIngChoice, {
+        costMenus: [],
+        costIngredientsMap: costIngMap,
+        ingredientsMap: posIngMap,
+        quantityOverride: 2,
+      });
+      expect(ingRes.source).toBe('food_cost_ingredient');
+      expect(ingRes.unitCost).toBe(12); // 2 * 6 THB
+      expect(ingRes.cost).toBe(24);
+
+      // Deleted link gracefully falls back to saved snapshot cost
+      const orphanRes = resolveOptionChoiceLiveCost(linkedIngChoice, {
+        costMenus: [],
+        costIngredientsMap: new Map(),
+        ingredientsMap: posIngMap,
+      });
+      expect(orphanRes.source).toBe('manual');
+      expect(orphanRes.unitCost).toBe(4);
+      expect(orphanRes.cost).toBe(4);
+    });
+
+    it('includes manual choice.cost in online order COGS while stripping all cost fields from PublicOptionGroup', () => {
+      const settings: SettingsDoc = {
+        id: 'main',
+        shopName: 'Kin POS',
+        shopAddress: '123',
+        shopPhone: '02-000-0000',
+        taxId: '',
+        receiptHeader: '',
+        receiptFooter: '',
+        targetFoodCostPercent: 35,
+        vatPercent: 7,
+        serviceChargePercent: 0,
+        dailyClosingTime: '04:00',
+        pointsEarnUnitThb: 100,
+        pointsRedeemValueThb: 1,
+        pricesIncludeVat: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        version: 1,
+      };
+      const dish: DishDoc = {
+        id: 'd1',
+        name: 'Pad Kaprow',
+        categoryId: 'c1',
+        order: 1,
+        optionGroupIds: ['og1'],
+        variants: [{ id: 'v1', name: 'Pork', price: 65, ingredients: [], subRecipes: [], packaging: [] }],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        version: 1,
+      };
+      const optionGroup: OptionGroupDoc = {
+        id: 'og1',
+        name: 'Toppings',
+        minSelect: 0,
+        maxSelect: 2,
+        order: 1,
+        choices: [
+          {
+            id: 'ch_manual_egg',
+            name: 'Fried Egg',
+            nameTh: 'ไข่ดาว',
+            price: 15,
+            hasQuantity: true,
+            quantity: 1,
+            cost: 6.5,
+            costMenuId: 'secret_menu',
+            costVariantId: 'secret_var',
+            costIngredientId: 'secret_ing',
+            costIngredientQty: 1,
+          },
+        ],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        version: 1,
+      };
+
+      const snapshot = calculateOnlineOrderCostSnapshot({
+        items: [
+          {
+            dishId: 'd1',
+            dishName: 'Pad Kaprow',
+            variantId: 'v1',
+            variantName: 'Pork',
+            quantity: 2,
+            unitPrice: 95,
+            options: [
+              {
+                groupId: 'og1',
+                groupName: 'Toppings',
+                choiceId: 'ch_manual_egg',
+                choiceName: 'ไข่ดาว ×2',
+                price: 30,
+                quantity: 2,
+              },
+            ],
+          },
+        ],
+        dishesMap: new Map([[dish.id, dish]]),
+        optionGroupsMap: new Map([[optionGroup.id, optionGroup]]),
+        ingredientsMap: posIngMap,
+        subRecipesMap: new Map(),
+        packagingMap: new Map(),
+      });
+      expect(snapshot.foodCost).toBe(26); // 2 items * (2 eggs * 6.5)
+
+      const { publicStore } = sanitizeMenuForPublicStore({
+        storeId: 's1',
+        settings,
+        categories: [{ id: 'c1', name: 'Main', order: 1, createdAt: nowIso, updatedAt: nowIso, version: 1 }],
+        dishes: [dish],
+        optionGroups: [optionGroup],
+      });
+      const pubChoice = publicStore.optionGroups[0].choices[0] as unknown as Record<string, unknown>;
+      expect(pubChoice.cost).toBeUndefined();
+      expect(pubChoice.costMenuId).toBeUndefined();
+      expect(pubChoice.costVariantId).toBeUndefined();
+      expect(pubChoice.costIngredientId).toBeUndefined();
+      expect(pubChoice.costIngredientQty).toBeUndefined();
+      expect(pubChoice.ingredients).toBeUndefined();
+    });
+  });
 });
+

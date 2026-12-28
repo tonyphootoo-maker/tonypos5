@@ -406,33 +406,39 @@ export function updateOptionChoiceQuantityMap(
 }
 
 /**
- * Calculates additional cost of an option choice from its ingredient lines.
+ * Calculates additional food cost of an option choice from its ingredient lines,
+ * or falls back to direct manual/snapshot choice.cost when no ingredient lines exist.
  */
 export function calculateOptionChoiceCost(
   choice: OptionChoice,
   ingredientsMap: Map<string, IngredientDoc>,
   quantityOverride?: number
 ): { cost: number; hasMissing: boolean } {
-  let cost = 0;
   let hasMissing = false;
   const choiceQty =
     typeof quantityOverride === 'number' && quantityOverride > 0
       ? Math.max(1, Math.round(quantityOverride))
       : getOptionChoiceEffectiveQuantity(choice);
 
-  if (Array.isArray(choice.ingredients)) {
+  if (Array.isArray(choice.ingredients) && choice.ingredients.length > 0) {
+    let unitCost = 0;
     for (const line of choice.ingredients) {
       const ing = ingredientsMap.get(line.ingredientId);
       const effectiveCost = ing ? calculateIngredientEffectiveCost(ing) : 0;
       if (!ing || isMissingCost(effectiveCost)) {
         hasMissing = true;
       } else {
-        cost += line.quantity * effectiveCost * choiceQty;
+        unitCost += (Number(line.quantity) || 0) * effectiveCost;
       }
     }
+    return { cost: roundTo2(unitCost * choiceQty), hasMissing };
   }
 
-  return { cost, hasMissing };
+  if (typeof choice.cost === 'number' && Number.isFinite(choice.cost) && choice.cost >= 0) {
+    return { cost: roundTo2(choice.cost * choiceQty), hasMissing: false };
+  }
+
+  return { cost: 0, hasMissing: false };
 }
 
 /**

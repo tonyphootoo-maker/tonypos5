@@ -1,7 +1,12 @@
 import { Ingredient, MenuItem, MenuVariant, RecipeItem } from '../types';
-import { DishDoc, DishVariant } from '../../types';
+import { DishDoc, DishVariant, IngredientDoc, OptionChoice } from '../../types';
 import { resolveEntityEnglishName } from '../../utils/thaiToEnglish';
 import { convertUnit } from '../engine/units';
+import {
+  calculateOptionChoiceCost,
+  getOptionChoiceEffectiveQuantity,
+  roundTo2,
+} from '../../engine/calculations';
 
 export type SpreadsheetServingMode = 'ON_RICE' | 'A_LA_CARTE';
 
@@ -576,3 +581,139 @@ export function calculateSpreadsheetRowMetrics(params: {
     takeawayProfit,
   };
 }
+
+export type OptionChoiceCostSource =
+  | 'food_cost_menu'
+  | 'food_cost_ingredient'
+  | 'ingredients'
+  | 'manual'
+  | 'none';
+
+export interface OptionChoiceLiveCostResult {
+  unitCost: number;
+  cost: number;
+  hasMissing: boolean;
+  source: OptionChoiceCostSource;
+  matchedLabel?: string;
+  matchedSubLabel?: string;
+}
+
+/**
+ * Resolves live food cost for an OptionChoice in priority order:
+ * 1. Linked Food Cost menu + variant (live raw material food cost)
+ * 2. Linked Food Cost ingredient + quantity (live unit cost * qty)
+ * 3. POS ingredient recipe lines (choice.ingredients)
+ * 4. Direct manual / saved snapshot food cost (choice.cost)
+ */
+export function resolveOptionChoiceLiveCost(
+  choice: OptionChoice,
+  ctx: {
+    ingredientsMap?: Map<string, IngredientDoc>;
+    costMenus?: MenuItem[];
+    costIngredientsMap?: Map<string, Ingredient>;
+    quantityOverride?: number;
+  }
+): OptionChoiceLiveCostResult {
+  const choiceQty =
+    typeof ctx.quantityOverride === 'number' && ctx.quantityOverride > 0
+      ? Math.max(1, Math.round(ctx.quantityOverride))
+      : getOptionChoiceEffectiveQuantity(choice);
+
+  const costMenus = ctx.costMenus || [];
+  const costIngMap = ctx.costIngredientsMap || new Map<string, Ingredient>();
+  const posIngMap = ctx.ingredientsMap || new Map<string, IngredientDoc>();
+
+  // 1. Linked Food Cost menu + variant
+  if (choice.costVariantId && costMenus.length > 0) {
+    let matchedMenu: MenuItem | undefined;
+    let matchedVariant: MenuVariant | undefined;
+
+    if (choice.costMenuId) {
+      matchedMenu = costMenus.find((m) => m.id === choice.costMenuId);
+      matchedVariant = matchedMenu?.variants?.find((v) => v.id === choice.costVariantId);
+    }
+    if (!matchedVariant) {
+      for (const m of costMenus) {
+        const found = (m.variants || []).find((v) => v.id === choice.costVariantId);
+        if (found) {
+          matchedMenu = m;
+          matchedVariant = found;
+          break;
+        }
+      }
+    }
+
+    if (matchedMenu && matchedVariant) {
+      const bd = calculateSpreadsheetRowMetrics({
+        menu: matchedMenu,
+        variant: matchedVariant,
+        ingredientsMap: costIngMap,
+        servingMode: 'ON_RICE',
+      });
+      const unitCost = roundTo2(Math.max(0, bd.totalRawMaterialCost || 0));
+      return {
+        unitCost,
+        cost: roundTo2(unitCost * choiceQty),
+        hasMissing: false,
+        source: 'food_cost_menu',
+        matchedLabel: matchedMenu.thaiName || matchedMenu.name,
+        matchedSubLabel: resolveCostVariantLabel(matchedVariant),
+      };
+    }
+  }
+
+  // 2. Linked Food Cost ingredient + qty
+  if (choice.costIngredientId && costIngMap.size > 0) {
+    const ing = costIngMap.get(choice.costIngredientId);
+    if (ing) {
+      const baseUnitCost =
+        ing.costPerBaseUnit > 0
+          ? ing.costPerBaseUnit
+          : ing.purchaseQuantity > 0
+          ? ing.purchasePrice / (ing.purchaseQuantity * ((ing.yieldPercent || 100) / 100))
+          : 0;
+      const qty = Math.max(0, Number(choice.costIngredientQty ?? 1) || 0);
+      const unitCost = roundTo2(Math.max(0, baseUnitCost * qty));
+      const hasMissing = baseUnitCost <= 0;
+      return {
+        unitCost,
+        cost: roundTo2(unitCost * choiceQty),
+        hasMissing,
+        source: 'food_cost_ingredient',
+        matchedLabel: ing.thaiName || ing.name,
+        matchedSubLabel: `${qty} ${ing.usageUnit || ing.baseUnit || ''}`.trim(),
+      };
+    }
+  }
+
+  // 3. POS ingredient recipe lines
+  if (Array.isArray(choice.ingredients) && choice.ingredients.length > 0) {
+    const unitCalc = calculateOptionChoiceCost(choice, posIngMap, 1);
+    return {
+      unitCost: roundTo2(unitCalc.cost),
+      cost: roundTo2(unitCalc.cost * choiceQty),
+      hasMissing: unitCalc.hasMissing,
+      source: 'ingredients',
+      matchedLabel: `${choice.ingredients.length}`,
+    };
+  }
+
+  // 4. Direct manual / saved snapshot cost
+  if (typeof choice.cost === 'number' && Number.isFinite(choice.cost) && choice.cost >= 0) {
+    const unitCost = roundTo2(choice.cost);
+    return {
+      unitCost,
+      cost: roundTo2(unitCost * choiceQty),
+      hasMissing: false,
+      source: unitCost > 0 || choice.cost === 0 ? 'manual' : 'none',
+    };
+  }
+
+  return {
+    unitCost: 0,
+    cost: 0,
+    hasMissing: false,
+    source: 'none',
+  };
+}
+

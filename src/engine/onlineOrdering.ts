@@ -21,7 +21,7 @@ import { resolveCostVariantDisplayNames } from '../costing/services/spreadsheetC
 import { resolveBilingualDescriptionFields } from '../utils/thaiToEnglish';
 import {
   calculateDishVariantCost,
-  calculateIngredientEffectiveCost,
+  calculateOptionChoiceCost,
   getOptionChoiceEffectiveQuantity,
   isOptionChoiceQuantityEnabled,
   roundTo2,
@@ -428,17 +428,12 @@ export function calculateOnlineOrderCostSnapshot(params: {
     for (const opt of item.options || []) {
       const group = optionGroupsMap.get(opt.groupId);
       const choice = group?.choices?.find((c) => c.id === opt.choiceId);
-      if (choice && Array.isArray(choice.ingredients)) {
+      if (choice) {
         const choiceQty =
           typeof opt.quantity === 'number' && opt.quantity > 0
             ? Math.max(1, Math.round(opt.quantity))
             : getOptionChoiceEffectiveQuantity(choice);
-        for (const ingLine of choice.ingredients) {
-          const ing = ingredientsMap.get(ingLine.ingredientId);
-          if (ing) {
-            unitFoodCost += ingLine.quantity * calculateIngredientEffectiveCost(ing) * choiceQty;
-          }
-        }
+        unitFoodCost += calculateOptionChoiceCost(choice, ingredientsMap, choiceQty).cost;
       }
     }
 
