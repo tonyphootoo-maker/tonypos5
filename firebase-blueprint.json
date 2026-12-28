@@ -140,6 +140,7 @@
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
+        "zoneType": { "type": "string", "enum": ["dine_in", "takeaway"] },
         "version": { "type": "number" }
       }
     },

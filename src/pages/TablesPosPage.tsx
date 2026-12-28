@@ -910,10 +910,13 @@ export const TablesPosPage: React.FC<Props> = ({
       }
     }
 
-    // Fresh bill for this table (Delivery zone defaults to Delivery; all other zones default to Dine-In)
+    // Fresh bill for this table (Delivery zone defaults to Delivery; TakeAway zone defaults to Takeaway; all others default to Dine-In)
+    const inTakeawayZone = tableZone?.zoneType === 'takeaway';
     const workDate = getBusinessWorkDate(new Date(), settings.dailyClosingTime);
     const activeCh = inDeliveryZone
       ? zoneChannels[0]
+      : inTakeawayZone
+      ? zoneChannels.find((c) => c.type === 'takeaway' || c.id === 'takeaway') || zoneChannels[0]
       : zoneChannels.find((c) => c.type === 'dine_in' || c.id === 'dine_in') || zoneChannels[0];
     if (activeCh?.id) {
       setSelectedChannelId(activeCh.id);
@@ -925,9 +928,10 @@ export const TablesPosPage: React.FC<Props> = ({
       workDate,
       tableId: table.id,
       tableName: table.name,
-      channelId: activeCh?.id || 'dine_in',
-      channelName: activeCh?.name || 'Dine-In',
-      orderType: activeCh?.type || 'dine_in',
+      zoneType: inTakeawayZone ? 'takeaway' : 'dine_in',
+      channelId: activeCh?.id || (inTakeawayZone ? 'takeaway' : 'dine_in'),
+      channelName: activeCh?.name || (inTakeawayZone ? 'Takeaway' : 'Dine-In'),
+      orderType: activeCh?.type || (inTakeawayZone ? 'takeaway' : 'dine_in'),
       items: [],
       subtotal: 0,
       discountAmount: 0,
@@ -1348,8 +1352,17 @@ export const TablesPosPage: React.FC<Props> = ({
 
   const buildCurrentBillSnapshot = (): BillDoc | null => {
     if (!activeBill) return null;
+    const billTable = activeBill.tableId
+      ? tables.find((t) => t.id === activeBill.tableId)
+      : undefined;
+    const billZone = billTable
+      ? zones.find((z) => z.id === billTable.zoneId)
+      : activeOrderZone;
+    const resolvedZoneType =
+      billZone?.zoneType === 'takeaway' ? 'takeaway' : 'dine_in';
     return {
       ...activeBill,
+      zoneType: resolvedZoneType,
       channelId: currentChannel?.id || selectedChannelId,
       channelName: currentChannel?.name || activeBill.channelName,
       orderType: currentChannel?.type || activeBill.orderType,
@@ -3546,7 +3559,9 @@ export const TablesPosPage: React.FC<Props> = ({
                       : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 shadow-[0_2px_0_#e2e8f0]'
                   }`}
                 >
-                  {lang === 'th' && z.nameTh ? z.nameTh : z.name} {countInZone > 0 && `(${countInZone})`}
+                  {lang === 'th' && z.nameTh ? z.nameTh : z.name}
+                  {z.zoneType === 'takeaway' ? ' [TA]' : ''}
+                  {countInZone > 0 && ` (${countInZone})`}
                 </button>
               );
             })}

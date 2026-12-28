@@ -88,7 +88,8 @@ export type ReceiptLine =
   | { type: 'kv'; left: string; right: string; bold?: boolean; large?: boolean }
   | { type: 'subitem'; text: string; italic?: boolean; fontSizePx?: number }
   | { type: 'kitchen_item'; qty: number; text: string; fontSizePx?: number }
-  | { type: 'circled_number'; text: string; fontSizePx?: number };
+  | { type: 'circled_number'; text: string; fontSizePx?: number }
+  | { type: 'boxed_label'; text: string; fontSizePx?: number };
 
 interface BleCharacteristicLike {
   properties?: {
@@ -1736,6 +1737,75 @@ export function renderReceiptLinesToEscPos(
       continue;
     }
 
+    if (line.type === 'boxed_label') {
+      const px = line.fontSizePx ?? 72;
+      const strokeWidth = Math.max(4, Math.round(5 * scale));
+      const padTop = Math.round(14 * scale);
+      const padBottom = Math.round(10 * scale);
+      const padX = Math.round(px * 0.45);
+      const padY = Math.round(px * 0.24);
+      const maxBoxW = contentWidth - strokeWidth * 2;
+
+      let fittedPx = px;
+      let boxFont = `700 ${fittedPx}px ${fontFamily}`;
+      mctx.font = boxFont;
+      while (
+        fittedPx > 32 &&
+        Math.ceil(mctx.measureText(line.text).width + padX * 2) > maxBoxW
+      ) {
+        fittedPx -= 4;
+        boxFont = `700 ${fittedPx}px ${fontFamily}`;
+        mctx.font = boxFont;
+      }
+
+      const textW = mctx.measureText(line.text).width;
+      const boxW = Math.min(
+        maxBoxW,
+        Math.max(Math.round(fittedPx * 2.4), Math.ceil(textW + padX * 2))
+      );
+      const boxH = Math.round(fittedPx * 1.25 + padY * 2);
+      const boxX = Math.round((width - boxW) / 2);
+      const boxY = cursorY + padTop;
+      const radius = Math.round(10 * scale);
+
+      ops.push({
+        y: boxY + boxH / 2,
+        draw: (ctx) => {
+          ctx.save();
+          ctx.strokeStyle = '#000000';
+          ctx.fillStyle = '#000000';
+          ctx.lineWidth = strokeWidth;
+          if (typeof ctx.roundRect === 'function') {
+            ctx.beginPath();
+            ctx.roundRect(
+              boxX + strokeWidth / 2,
+              boxY + strokeWidth / 2,
+              boxW - strokeWidth,
+              boxH - strokeWidth,
+              radius
+            );
+            ctx.stroke();
+          } else {
+            ctx.strokeRect(
+              boxX + strokeWidth / 2,
+              boxY + strokeWidth / 2,
+              boxW - strokeWidth,
+              boxH - strokeWidth
+            );
+          }
+
+          ctx.font = boxFont;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(line.text, width / 2, boxY + boxH / 2 + Math.round(fittedPx * 0.04));
+          ctx.restore();
+        },
+      });
+
+      cursorY += padTop + boxH + padBottom;
+      continue;
+    }
+
     if (line.type === 'text' || line.type === 'subitem') {
       const indent = line.type === 'subitem' ? Math.round(12 * scale) : 0;
       const px =
@@ -2883,6 +2953,31 @@ export function extractTableNumberOnly(tableName?: string | null): string {
   return matches && matches.length > 0 ? matches[matches.length - 1] : '';
 }
 
+export function extractBillSequenceOnly(
+  bill: Pick<BillDoc, 'billNumber' | 'order'>
+): string {
+  const raw = String(bill.billNumber || '').trim();
+  if (raw) {
+    const parts = raw.split('-').filter(Boolean);
+    // e.g. TA-691228-5 or D2-691228-05
+    if (parts.length >= 3 && /^\d+$/.test(parts[parts.length - 1])) {
+      return parts[parts.length - 1].replace(/^0+(?=\d)/, '');
+    }
+    // e.g. TA-5 or B-0005
+    if (parts.length >= 2 && /^\d{1,5}$/.test(parts[parts.length - 1])) {
+      return parts[parts.length - 1].replace(/^0+(?=\d)/, '');
+    }
+    // e.g. TA-691228 (first bill of the day for that table/code)
+    if (parts.length === 2 && /^\d{6}$/.test(parts[1])) {
+      return typeof bill.order === 'number' && bill.order > 0 ? String(bill.order) : '1';
+    }
+  }
+  if (typeof bill.order === 'number' && bill.order > 0) {
+    return String(bill.order);
+  }
+  return '';
+}
+
 export function buildKitchenTicketLines(
   bill: BillDoc,
   lang: Language
@@ -2995,13 +3090,24 @@ export function buildKitchenTicketLines(
     large: true,
   });
 
-  const tableNumberOnly = extractTableNumberOnly(bill.tableName);
-  if (tableNumberOnly) {
-    lines.push({
-      type: 'circled_number',
-      text: tableNumberOnly,
-      fontSizePx: 100,
-    });
+  if (bill.zoneType === 'takeaway') {
+    const seq = extractBillSequenceOnly(bill);
+    if (seq) {
+      lines.push({
+        type: 'boxed_label',
+        text: `TA-${seq}`,
+        fontSizePx: 72,
+      });
+    }
+  } else {
+    const tableNumberOnly = extractTableNumberOnly(bill.tableName);
+    if (tableNumberOnly) {
+      lines.push({
+        type: 'boxed_label',
+        text: `โต๊ะ-${tableNumberOnly}`,
+        fontSizePx: 72,
+      });
+    }
   }
 
   return lines;

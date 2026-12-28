@@ -6,7 +6,11 @@ import {
   formatBillElapsedDuration,
   formatBillStartDateTime,
 } from '../billActionMenu';
-import { buildKitchenTicketLines, extractTableNumberOnly } from '../bluetoothPrinter';
+import {
+  buildKitchenTicketLines,
+  extractBillSequenceOnly,
+  extractTableNumberOnly,
+} from '../bluetoothPrinter';
 
 describe('billActionMenu helpers', () => {
   it('formats bill start time in Thai BE and English CE formats', () => {
@@ -157,23 +161,49 @@ describe('buildKitchenTicketLines', () => {
     expect(serialized).not.toContain('278');
     expect(serialized).not.toContain('15');
     expect(lines[lines.length - 1]).toEqual({
-      type: 'circled_number',
-      text: '2',
-      fontSizePx: 100,
+      type: 'boxed_label',
+      text: 'โต๊ะ-2',
+      fontSizePx: 72,
     });
   });
 
-  it('extracts digits only for circled table number and omits circle when unnumbered', () => {
+  it('prints boxed โต๊ะ-<num> for dine-in zones and boxed TA-<seq> for takeaway zones', () => {
     expect(extractTableNumberOnly('D2')).toBe('2');
     expect(extractTableNumberOnly('โต๊ะ 12')).toBe('12');
     expect(extractTableNumberOnly('ชั้น 2 โต๊ะ 05')).toBe('05');
     expect(extractTableNumberOnly('Takeaway')).toBe('');
 
-    const unnumberedLines = buildKitchenTicketLines(
-      { ...sampleBill, tableName: 'Takeaway' },
+    expect(extractBillSequenceOnly({ billNumber: 'TA-691228-5', order: 2 })).toBe('5');
+    expect(extractBillSequenceOnly({ billNumber: 'B-20261112-0005' })).toBe('5');
+    expect(extractBillSequenceOnly({ billNumber: 'TA-691228', order: 3 })).toBe('3');
+    expect(extractBillSequenceOnly({ billNumber: 'TA-691228' })).toBe('1');
+    expect(extractBillSequenceOnly({ billNumber: '', order: 7 })).toBe('7');
+
+    const dineInLines = buildKitchenTicketLines(
+      { ...sampleBill, tableName: 'โต๊ะ 7', zoneType: 'dine_in' },
       'th'
     );
-    expect(unnumberedLines.some((l) => l.type === 'circled_number')).toBe(false);
+    expect(dineInLines[dineInLines.length - 1]).toEqual({
+      type: 'boxed_label',
+      text: 'โต๊ะ-7',
+      fontSizePx: 72,
+    });
+
+    const takeawayLines = buildKitchenTicketLines(
+      { ...sampleBill, tableName: 'TakeAway', zoneType: 'takeaway', billNumber: 'TA-691228-5' },
+      'th'
+    );
+    expect(takeawayLines[takeawayLines.length - 1]).toEqual({
+      type: 'boxed_label',
+      text: 'TA-5',
+      fontSizePx: 72,
+    });
+
+    const unnumberedLines = buildKitchenTicketLines(
+      { ...sampleBill, tableName: 'Takeaway', zoneType: 'dine_in' },
+      'th'
+    );
+    expect(unnumberedLines.some((l) => l.type === 'boxed_label')).toBe(false);
   });
 });
 

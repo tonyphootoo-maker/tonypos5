@@ -45,8 +45,8 @@ describe('Staff Order App routing, floor sync & helpers', () => {
 
   it('builds a minimal sanitized public floor layout matching POS zones and occupancy', () => {
     const zones: ZoneDoc[] = [
-      { id: 'z2', name: 'Outdoor', nameTh: 'โซนด้านนอก', order: 2, createdAt: '', updatedAt: '', version: 1 },
-      { id: 'z1', name: 'Indoor', nameTh: 'โซนด้านใน', order: 1, createdAt: '', updatedAt: '', version: 1 },
+      { id: 'z2', name: 'Outdoor', nameTh: 'โซนด้านนอก', order: 2, zoneType: 'takeaway', createdAt: '', updatedAt: '', version: 1 },
+      { id: 'z1', name: 'Indoor', nameTh: 'โซนด้านใน', order: 1, zoneType: 'dine_in', createdAt: '', updatedAt: '', version: 1 },
     ];
     const tables: TableDoc[] = [
       {
@@ -87,6 +87,7 @@ describe('Staff Order App routing, floor sync & helpers', () => {
 
     expect(payload.id).toBe('layout');
     expect(payload.zones.map((z) => z.id)).toEqual(['z1', 'z2']);
+    expect(payload.zones.map((z) => z.zoneType)).toEqual(['dine_in', 'takeaway']);
     expect(payload.tables[0].isOccupied).toBe(true);
     expect(payload.tables[1].isOccupied).toBe(false);
     // Does not leak internal bill IDs or financial data
@@ -169,7 +170,18 @@ describe('Staff Order App routing, floor sync & helpers', () => {
     expect(thLines.some((l) => l.type === 'kitchen_item' && l.fontSizePx === 30)).toBe(true);
     expect(
       thLines.some(
-        (l) => l.type === 'circled_number' && l.fontSizePx === 100 && l.text === '5'
+        (l) => l.type === 'boxed_label' && l.fontSizePx === 72 && l.text === 'โต๊ะ-5'
+      )
+    ).toBe(true);
+
+    const taBill = staffOrderToKitchenBill(staffOrder, 'takeaway');
+    taBill.billNumber = 'TA-691228-5';
+    const taLines = buildKitchenTicketBatchLines(taBill, 'th_1', (l) =>
+      localizeBillForPrint(taBill, l)
+    );
+    expect(
+      taLines.some(
+        (l) => l.type === 'boxed_label' && l.fontSizePx === 72 && l.text === 'TA-5'
       )
     ).toBe(true);
   });

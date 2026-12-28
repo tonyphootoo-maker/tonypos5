@@ -270,7 +270,7 @@ const OwnerPublicMenuAutoSync: React.FC<{ user: User; settings: SettingsDoc }> =
 
 const OwnerPublicFloorAutoSync: React.FC<{
   user: User;
-  onFloorSnapshot?: (tables: TableDoc[], openBills: BillDoc[], ready: boolean) => void;
+  onFloorSnapshot?: (zones: ZoneDoc[], tables: TableDoc[], openBills: BillDoc[], ready: boolean) => void;
 }> = ({ user, onFloorSnapshot }) => {
   const [zones, setZones] = useState<ZoneDoc[]>([]);
   const [tables, setTables] = useState<TableDoc[]>([]);
@@ -313,12 +313,12 @@ const OwnerPublicFloorAutoSync: React.FC<{
 
   useEffect(() => {
     const ready = readyFlags.zones && readyFlags.tables && readyFlags.bills;
-    onSnapshotRef.current?.(tables, openBills, ready);
+    onSnapshotRef.current?.(zones, tables, openBills, ready);
     if (!ready) return;
 
     const openBillIds = new Set(openBills.filter((b) => b.status === 'saved').map((b) => b.id));
     const sig = JSON.stringify({
-      z: zones.map((z) => [z.id, z.name, z.nameTh || '', z.order ?? 0]),
+      z: zones.map((z) => [z.id, z.name, z.nameTh || '', z.order ?? 0, z.zoneType || 'dine_in']),
       t: tables.map((t) => [
         t.id,
         t.name,
@@ -430,10 +430,11 @@ export default function App() {
   const printingStaffIdsRef = useRef<Set<string>>(new Set());
   const syncingStaffIdsRef = useRef<Set<string>>(new Set());
   const posFloorSnapshotRef = useRef<{
+    zones: ZoneDoc[];
     tables: TableDoc[];
     openBills: BillDoc[];
     ready: boolean;
-  }>({ tables: [], openBills: [], ready: false });
+  }>({ zones: [], tables: [], openBills: [], ready: false });
 
   useEffect(() => {
     if (appMode !== 'owner') return;
@@ -775,8 +776,15 @@ export default function App() {
               }
 
               if (hasPairedBluetoothPrinter()) {
+                const matchedTable = ord.tableId
+                  ? posFloorSnapshotRef.current.tables.find((t) => t.id === ord.tableId)
+                  : undefined;
+                const matchedZoneId = ord.zoneId || matchedTable?.zoneId;
+                const matchedZoneType = matchedZoneId
+                  ? posFloorSnapshotRef.current.zones.find((z) => z.id === matchedZoneId)?.zoneType
+                  : undefined;
                 printKitchenTicketBluetooth(
-                  staffOrderToKitchenBill(ord),
+                  staffOrderToKitchenBill(ord, matchedZoneType),
                   settingsRef.current,
                   langRef.current
                 )
@@ -953,8 +961,22 @@ export default function App() {
           syncedBillId = savedBill.id;
         }
       }
+      const matchedTable = order.tableId
+        ? posFloorSnapshotRef.current.tables.find((t) => t.id === order.tableId)
+        : undefined;
+      const matchedZoneId = order.zoneId || matchedTable?.zoneId;
+      const matchedZoneType = matchedZoneId
+        ? posFloorSnapshotRef.current.zones.find((z) => z.id === matchedZoneId)?.zoneType
+        : undefined;
+      const matchedBill = syncedBillId
+        ? posFloorSnapshotRef.current.openBills.find((b) => b.id === syncedBillId)
+        : undefined;
+      const kitchenBill = staffOrderToKitchenBill(order, matchedZoneType);
+      if (matchedBill?.billNumber) {
+        kitchenBill.billNumber = matchedBill.billNumber;
+      }
       await printKitchenTicketBluetooth(
-        staffOrderToKitchenBill(order),
+        kitchenBill,
         settingsRef.current,
         langRef.current
       );
@@ -1345,8 +1367,8 @@ export default function App() {
       {/* Auto-sync POS Table Zones, Coordinates & Occupancy to Mobile Staff Order App */}
       <OwnerPublicFloorAutoSync
         user={user}
-        onFloorSnapshot={(tables, openBills, ready) => {
-          posFloorSnapshotRef.current = { tables, openBills, ready };
+        onFloorSnapshot={(zones, tables, openBills, ready) => {
+          posFloorSnapshotRef.current = { zones, tables, openBills, ready };
           if (!ready || !settingsRef.current) return;
           for (const ord of staffOrderAlerts) {
             if (ord.syncedBillId || syncingStaffIdsRef.current.has(ord.id)) continue;

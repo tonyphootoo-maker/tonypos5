@@ -195,10 +195,13 @@ export interface TableDoc extends BaseDoc {
   currentBillId?: string | null;
 }
 
+export type ZoneType = 'dine_in' | 'takeaway';
+
 export interface ZoneDoc extends BaseDoc {
   name: string;
   nameTh?: string;
   order: number;
+  zoneType?: ZoneType;
 }
 
 export interface OrderItemOption {
@@ -248,6 +251,7 @@ export interface BillDoc extends BaseDoc {
   workDate: string; // YYYY-MM-DD following daily closing time
   tableId?: string | null;
   tableName?: string;
+  zoneType?: ZoneType;
   channelId: string;
   channelName: string;
   orderType: OrderType;
@@ -594,6 +598,7 @@ export interface PublicFloorZone {
   name: string;
   nameTh?: string;
   order: number;
+  zoneType?: ZoneType;
 }
 
 export interface PublicFloorTable {

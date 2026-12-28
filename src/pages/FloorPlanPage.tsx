@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   TableDoc,
   ZoneDoc,
+  ZoneType,
   Language,
   TableShape,
   TableStylePreset,
@@ -92,8 +93,10 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
   // Zone management UI
   const [isAddingZone, setIsAddingZone] = useState(false);
   const [newZoneName, setNewZoneName] = useState('');
+  const [newZoneType, setNewZoneType] = useState<ZoneType>('dine_in');
   const [isRenamingZone, setIsRenamingZone] = useState(false);
   const [renameZoneText, setRenameZoneText] = useState('');
+  const [renameZoneType, setRenameZoneType] = useState<ZoneType>('dine_in');
 
   // Double-click Edit Mode / Add Table modal state
   const [editingTable, setEditingTable] = useState<TableDoc | null>(null);
@@ -704,6 +707,7 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
       name: trimmed,
       nameTh: trimmed,
       order: zones.length + 1,
+      zoneType: newZoneType,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       version: 1,
@@ -715,6 +719,7 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
     );
     setActiveZoneId(newZone.id);
     setNewZoneName('');
+    setNewZoneType('dine_in');
     setIsAddingZone(false);
     await saveDocument('zones', newZone, true);
   };
@@ -725,6 +730,7 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
       ...activeZone,
       name: renameZoneText.trim(),
       nameTh: renameZoneText.trim(),
+      zoneType: renameZoneType,
     };
     await saveDocument('zones', updated, false);
     setIsRenamingZone(false);
@@ -918,6 +924,17 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
                 }`}
               >
                 <span>{isTh && z.nameTh ? z.nameTh : z.name}</span>
+                {z.zoneType === 'takeaway' && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-md font-black ${
+                      isActive
+                        ? 'bg-white/30 text-white'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    TA
+                  </span>
+                )}
                 <span
                   className={`text-[10px] px-1.5 py-0.2 rounded-md font-bold ${
                     isActive ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-500'
@@ -943,6 +960,15 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
                 }}
                 className="px-2.5 py-1 text-xs w-32 bg-slate-50 rounded-lg border border-slate-300 focus:outline-hidden"
               />
+              <select
+                value={newZoneType}
+                onChange={(e) => setNewZoneType(e.target.value as ZoneType)}
+                aria-label={isTh ? 'ประเภทโซน' : 'Zone type'}
+                className="px-2 py-1 text-xs font-bold bg-slate-50 rounded-lg border border-slate-300 text-slate-700 focus:outline-hidden focus:border-orange-500 cursor-pointer"
+              >
+                <option value="dine_in">{isTh ? 'โต๊ะนั่ง' : 'Dine-In'}</option>
+                <option value="takeaway">TakeAway</option>
+              </select>
               <button
                 type="button"
                 onClick={handleCreateZone}
@@ -952,7 +978,10 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
               </button>
               <button
                 type="button"
-                onClick={() => setIsAddingZone(false)}
+                onClick={() => {
+                  setIsAddingZone(false);
+                  setNewZoneType('dine_in');
+                }}
                 className="p-1.5 text-slate-500 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
@@ -996,6 +1025,15 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
                   }}
                   className="px-2 py-1 text-xs w-28 bg-slate-50 rounded-lg border border-slate-300 focus:outline-hidden"
                 />
+                <select
+                  value={renameZoneType}
+                  onChange={(e) => setRenameZoneType(e.target.value as ZoneType)}
+                  aria-label={isTh ? 'ประเภทโซน' : 'Zone type'}
+                  className="px-2 py-1 text-xs font-bold bg-slate-50 rounded-lg border border-slate-300 text-slate-700 focus:outline-hidden focus:border-orange-500 cursor-pointer"
+                >
+                  <option value="dine_in">{isTh ? 'โต๊ะนั่ง' : 'Dine-In'}</option>
+                  <option value="takeaway">TakeAway</option>
+                </select>
                 <button
                   type="button"
                   onClick={handleRenameZone}
@@ -1017,13 +1055,14 @@ export const FloorPlanPage: React.FC<Props> = ({ lang, onNavigateToPos }) => {
                   type="button"
                   onClick={() => {
                     setRenameZoneText(isTh && activeZone.nameTh ? activeZone.nameTh : activeZone.name);
+                    setRenameZoneType(activeZone.zoneType === 'takeaway' ? 'takeaway' : 'dine_in');
                     setIsRenamingZone(true);
                   }}
                   className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer flex items-center gap-1"
-                  title={isTh ? 'เปลี่ยนชื่อโซน' : 'Rename zone'}
+                  title={isTh ? 'แก้ไขโซน' : 'Edit zone'}
                 >
                   <Edit3 className="w-3 h-3" />
-                  <span className="hidden sm:inline">{isTh ? 'แก้ชื่อโซน' : 'Rename'}</span>
+                  <span className="hidden sm:inline">{isTh ? 'แก้ไขโซน' : 'Edit'}</span>
                 </button>
                 <button
                   type="button"

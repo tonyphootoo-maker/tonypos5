@@ -64,6 +64,7 @@ export function buildPublicFloorLayoutPayload(
       name: z.name,
       ...(z.nameTh ? { nameTh: z.nameTh } : {}),
       order: Number(z.order) || 0,
+      ...(z.zoneType ? { zoneType: z.zoneType } : {}),
     }));
 
   const cleanTables: PublicFloorTable[] = tables.slice(0, 200).map((t) => ({
@@ -225,7 +226,10 @@ export function staffOrderItemsToPosItems(order: StaffOrderDoc): OrderItem[] {
  * automatically preserve all store settings (30px text, boxed qty, divider,
  * circled 100px table number, 2 blank lines top/bottom, TH/EN copy mode).
  */
-export function staffOrderToKitchenBill(order: StaffOrderDoc): BillDoc {
+export function staffOrderToKitchenBill(
+  order: StaffOrderDoc,
+  zoneType?: ZoneDoc['zoneType']
+): BillDoc {
   const createdDate = toDateSafe(order.createdAt) ?? new Date();
   const iso = createdDate.toISOString();
   const items = staffOrderItemsToPosItems(order);
@@ -241,9 +245,10 @@ export function staffOrderToKitchenBill(order: StaffOrderDoc): BillDoc {
     workDate: iso.slice(0, 10),
     ...(order.tableId ? { tableId: order.tableId } : {}),
     tableName: order.tableLabel,
-    channelId: 'dine_in',
+    ...(zoneType ? { zoneType } : {}),
+    channelId: zoneType === 'takeaway' ? 'takeaway' : 'dine_in',
     channelName: order.tableLabel,
-    orderType: 'dine_in',
+    orderType: zoneType === 'takeaway' ? 'takeaway' : 'dine_in',
     items,
     subtotal: Number(order.subtotal) || 0,
     discountAmount: 0,
