@@ -1451,7 +1451,7 @@ export const IngredientsView: React.FC<IngredientsViewProps> = ({
                         const currentActual = editingIngredient.actualQuantity;
                         const newYield =
                           newPQty > 0 && currentActual !== undefined && currentActual > 0
-                            ? Number(((currentActual / newPQty) * 100).toFixed(1))
+                            ? Number(((currentActual / newPQty) * 100).toFixed(2))
                             : (editingIngredient.yieldPercent ?? 100);
                         setEditingIngredient({
                           ...editingIngredient,
@@ -1598,7 +1598,7 @@ export const IngredientsView: React.FC<IngredientsViewProps> = ({
                       onChange={(e) => {
                         const newActual = parseFloat(e.target.value) || 0;
                         const pQty = Number(editingIngredient.purchaseQuantity) || 0;
-                        const newYield = pQty > 0 ? Number(((newActual / pQty) * 100).toFixed(1)) : 100;
+                        const newYield = pQty > 0 ? Number(((newActual / pQty) * 100).toFixed(2)) : 100;
                         setEditingIngredient({
                           ...editingIngredient,
                           actualQuantity: newActual,
@@ -1628,13 +1628,30 @@ export const IngredientsView: React.FC<IngredientsViewProps> = ({
                       <span className="font-bold text-emerald-400 text-sm">
                         {editingIngredient.yieldPercent ?? 100}%
                       </span>
-                      {editingIngredient.purchaseQuantity && editingIngredient.actualQuantity !== undefined && (
-                        <span className="text-[10px] text-rose-300">
-                          {Number(editingIngredient.purchaseQuantity) > Number(editingIngredient.actualQuantity)
-                            ? `${lang === 'th' ? 'สูญเสีย' : 'Loss'} -${(Number(editingIngredient.purchaseQuantity) - Number(editingIngredient.actualQuantity)).toFixed(1)} ${localizeUnit(editingIngredient.purchaseUnit || 'g', lang)}`
-                            : 'Yield 100%'}
-                        </span>
-                      )}
+                      {editingIngredient.purchaseQuantity && editingIngredient.actualQuantity !== undefined && (() => {
+                        const pQty = Number(editingIngredient.purchaseQuantity);
+                        const aQty = Number(editingIngredient.actualQuantity);
+                        const unitLabel = localizeUnit(editingIngredient.purchaseUnit || 'g', lang);
+                        if (pQty > aQty) {
+                          return (
+                            <span className="text-[10px] text-rose-300">
+                              {`${lang === 'th' ? 'สูญเสีย' : 'Loss'} -${(pQty - aQty).toFixed(1)} ${unitLabel}`}
+                            </span>
+                          );
+                        }
+                        if (aQty > pQty) {
+                          return (
+                            <span className="text-[10px] text-emerald-400">
+                              {`${lang === 'th' ? 'เพิ่มขึ้น' : 'Gain'} +${(aQty - pQty).toFixed(1)} ${unitLabel}`}
+                            </span>
+                          );
+                        }
+                        return (
+                          <span className="text-[10px] text-emerald-400">
+                            {lang === 'th' ? 'เต็ม 100%' : 'Yield 100%'}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -1653,13 +1670,15 @@ export const IngredientsView: React.FC<IngredientsViewProps> = ({
                     <NumericInput
                       type="number"
                       step="any"
-                      min="1"
-                      max="200"
-                      value={editingIngredient.yieldPercent ?? 100}
+                      value={editingIngredient.yieldPercent ?? ''}
                       onChange={(e) => {
-                        const newYield = parseFloat(e.target.value) || 100;
+                        const parsed = parseFloat(e.target.value);
+                        const newYield = Number.isFinite(parsed) ? parsed : 0;
                         const pQty = Number(editingIngredient.purchaseQuantity) || 0;
-                        const newActual = pQty > 0 ? Number(((pQty * newYield) / 100).toFixed(1)) : (editingIngredient.actualQuantity || 0);
+                        const newActual =
+                          pQty > 0 && newYield > 0
+                            ? Number(((pQty * newYield) / 100).toFixed(2))
+                            : (editingIngredient.actualQuantity || 0);
                         setEditingIngredient({
                           ...editingIngredient,
                           yieldPercent: newYield,
@@ -1712,7 +1731,6 @@ export const IngredientsView: React.FC<IngredientsViewProps> = ({
                         <NumericInput
                           type="number"
                           step="any"
-                          min="0"
                           value={editingIngredient.piecesPerPurchaseUnit ?? ''}
                           onChange={(e) => {
                             const val = parseFloat(e.target.value);

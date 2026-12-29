@@ -979,8 +979,6 @@ export const QuickCostCalculatorView: React.FC<QuickCostCalculatorViewProps> = (
                         <div className="inline-flex items-center gap-0.5 justify-center">
                           <NumericInput
                             value={row.yieldPercent}
-                            min={1}
-                            max={100}
                             onValueChange={(val) => handleUpdateItem(row.id, 'yieldPercent', val)}
                             className={`w-12 text-center rounded-lg px-1 py-0.5 font-mono text-xs font-bold border ${
                               row.yieldPercent < 70
@@ -1171,8 +1169,6 @@ export const QuickCostCalculatorView: React.FC<QuickCostCalculatorViewProps> = (
                             <div className="inline-flex items-center gap-0.5 justify-center">
                               <NumericInput
                                 value={row.yieldPercent}
-                                min={1}
-                                max={100}
                                 onValueChange={(val) => handleUpdatePackagingItem(row.id, 'yieldPercent', val)}
                                 className="w-12 text-center rounded-lg px-1 py-0.5 font-mono text-xs font-bold border bg-white border-[#D6CEBE] text-stone-900"
                               />
@@ -1296,8 +1292,6 @@ export const QuickCostCalculatorView: React.FC<QuickCostCalculatorViewProps> = (
                             <div className="inline-flex items-center gap-0.5 justify-center">
                               <NumericInput
                                 value={row.yieldPercent}
-                                min={1}
-                                max={100}
                                 onValueChange={(val) => handleUpdateQFactorItem(row.id, 'yieldPercent', val)}
                                 className="w-12 text-center rounded-lg px-1 py-0.5 font-mono text-xs font-bold border bg-white border-[#D6CEBE] text-stone-900"
                               />
