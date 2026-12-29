@@ -128,6 +128,7 @@ interface RecipeBuilderViewProps {
   onDeletePrepRecipe?: (prepRecipeId: string) => void;
   onSaveCentralRecipe?: (recipe: CentralRecipe) => void;
   onDeleteCentralRecipe?: (recipeId: string) => void;
+  onSaveSettings?: (updated: RestaurantSettings) => void;
 }
 
 export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
@@ -158,6 +159,7 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   onDeletePrepRecipe,
   onSaveCentralRecipe,
   onDeleteCentralRecipe,
+  onSaveSettings,
 }) => {
   void calculateVariantCostBreakdown;
   void onSaveVariantRecipe;
@@ -1574,14 +1576,14 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
         <div className="space-y-4">
           {/* Switcher between New Excel-style Central Recipe System & Legacy Base Recipes */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex bg-black/40 border border-white/15 p-1 rounded-xl">
+            <div className="inline-flex bg-[#FAF6EF] border border-[#D6CEBE] p-1 rounded-xl gap-1">
               <button
                 type="button"
                 onClick={() => setFoodViewMode('SHEET')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
                   foodViewMode === 'SHEET'
-                    ? 'bg-[#F27D26] text-black shadow'
-                    : 'text-white/65 hover:text-white'
+                    ? 'bg-[#F27D26] text-stone-950 shadow'
+                    : 'bg-white text-stone-700 hover:bg-orange-50 hover:text-stone-950 border border-transparent'
                 }`}
               >
                 {lang === 'en'
@@ -1593,8 +1595,8 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
                 onClick={() => setFoodViewMode('LEGACY')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
                   foodViewMode === 'LEGACY'
-                    ? 'bg-[#F27D26] text-black shadow'
-                    : 'text-white/65 hover:text-white'
+                    ? 'bg-[#F27D26] text-stone-950 shadow'
+                    : 'bg-white text-stone-700 hover:bg-orange-50 hover:text-stone-950 border border-transparent'
                 }`}
               >
                 {lang === 'en'
@@ -1612,6 +1614,7 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
               lang={lang}
               onSaveRecipe={handleSaveCentralRecipeInternal}
               onDeleteRecipe={handleDeleteCentralRecipeInternal}
+              onSaveSettings={onSaveSettings}
             />
           ) : (
             <>

@@ -1396,6 +1396,7 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             onDeletePrepRecipe={handleDeletePrepRecipe}
             onSaveCentralRecipe={handleSaveCentralRecipe}
             onDeleteCentralRecipe={handleDeleteCentralRecipe}
+            onSaveSettings={(updated) => handleSaveSettings(updated, false)}
           />
         )}
 

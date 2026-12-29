@@ -172,6 +172,7 @@ export interface CentralRecipe {
   id: string;
   orderNumber: number;
   type: CentralRecipeType;
+  categoryKey?: string;
   thaiName: string;
   englishName?: string;
   date: string;
@@ -195,6 +196,7 @@ export interface CentralRecipeTabConfig {
   key: 'ALL' | CentralRecipeType | string;
   label: string;
   builtInType?: CentralRecipeType;
+  defaultCalcMode?: CentralRecipeType;
   isSystem?: boolean;
   order: number;
 }
@@ -464,6 +466,7 @@ export interface RestaurantSettings {
   primaryLanguage?: 'th' | 'en';
   customPurchaseUnits?: string[];
   centralRecipeDefaults?: CentralRecipeDefaults;
+  centralRecipeTabs?: CentralRecipeTabConfig[];
 }
 
 export interface InventoryItem {

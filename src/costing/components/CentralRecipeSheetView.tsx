@@ -52,12 +52,14 @@ interface CentralRecipeSheetViewProps {
   lang?: 'th' | 'en';
   onSaveRecipe: (recipe: CentralRecipe) => void;
   onDeleteRecipe: (recipeId: string) => void;
+  onSaveSettings?: (updated: RestaurantSettings) => void;
 }
 
 function createEmptyCentralRecipe(
   type: CentralRecipeType,
   nextOrder: number,
-  settings: RestaurantSettings
+  settings: RestaurantSettings,
+  categoryKey?: string
 ): CentralRecipe {
   const defaults = resolveCentralRecipeDefaults(settings);
   const now = new Date().toISOString();
@@ -65,6 +67,7 @@ function createEmptyCentralRecipe(
     id: `cr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     orderNumber: nextOrder,
     type,
+    ...(categoryKey && categoryKey !== type ? { categoryKey } : {}),
     thaiName: '',
     englishName: '',
     date: now.slice(0, 10),
@@ -90,19 +93,19 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   lang = 'th',
   onSaveRecipe,
   onDeleteRecipe,
+  onSaveSettings,
 }) => {
   const defaults = useMemo(() => resolveCentralRecipeDefaults(settings), [settings]);
   const ingredientsMap = useMemo(
     () => new Map<string, Ingredient>(ingredients.map((i) => [i.id, i])),
     [ingredients]
   );
-  const recipesMap = useMemo(
-    () => new Map<string, CentralRecipe>(recipes.map((r) => [r.id, r])),
-    [recipes]
-  );
 
-  // Category tabs (matching IngredientsView style: label only, edit/delete/reorder on active or hover)
+  // Category tabs (3 built-in + user-created custom categories, synced locally & via settings)
   const [tabs, setTabs] = useState<CentralRecipeTabConfig[]>(() => {
+    if (settings.centralRecipeTabs && settings.centralRecipeTabs.length > 0) {
+      return settings.centralRecipeTabs;
+    }
     const saved = StorageService.getCentralRecipeTabs();
     return saved && saved.length > 0 ? saved : DEFAULT_CENTRAL_RECIPE_TABS;
   });
@@ -110,10 +113,34 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
   const [editingTab, setEditingTab] = useState<CentralRecipeTabConfig | null>(null);
+  const [isAddTabModalOpen, setIsAddTabModalOpen] = useState(false);
+  const [newTabLabel, setNewTabLabel] = useState('');
+  const [newTabCalcMode, setNewTabCalcMode] = useState<CentralRecipeType>('PREP');
+  const [newTabError, setNewTabError] = useState<string | null>(null);
+  const [deleteTabTarget, setDeleteTabTarget] = useState<CentralRecipeTabConfig | null>(null);
 
+  // Keep tabs synced when Firestore settings load/update from another device
   useEffect(() => {
-    StorageService.saveCentralRecipeTabs(tabs);
-  }, [tabs]);
+    const cloudTabs = settings.centralRecipeTabs;
+    if (!cloudTabs || cloudTabs.length === 0) return;
+    setTabs((prev) => {
+      if (JSON.stringify(prev) === JSON.stringify(cloudTabs)) return prev;
+      StorageService.saveCentralRecipeTabs(cloudTabs);
+      return cloudTabs;
+    });
+  }, [settings.centralRecipeTabs]);
+
+  const persistTabs = (nextTabs: CentralRecipeTabConfig[]) => {
+    const ordered = nextTabs.map((t, i) => ({ ...t, order: i }));
+    setTabs(ordered);
+    StorageService.saveCentralRecipeTabs(ordered);
+    if (onSaveSettings) {
+      onSaveSettings({
+        ...settings,
+        centralRecipeTabs: ordered,
+      });
+    }
+  };
 
   // Search & sorting
   const [searchTerm, setSearchTerm] = useState('');
@@ -157,38 +184,64 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     [allRecipesWithDraft]
   );
 
+  const categoryTabs = useMemo(
+    () => tabs.filter((t) => t.key !== 'ALL'),
+    [tabs]
+  );
+
+  const tabsByKey = useMemo(
+    () => new Map<string, CentralRecipeTabConfig>(tabs.map((t) => [t.key, t])),
+    [tabs]
+  );
+
+  const getRecipeCategoryKey = (r: CentralRecipe): string => {
+    if (r.categoryKey && tabsByKey.has(r.categoryKey)) return r.categoryKey;
+    return r.type;
+  };
+
+  const getCategoryLabel = (r: CentralRecipe): string => {
+    const key = getRecipeCategoryKey(r);
+    return tabsByKey.get(key)?.label || CENTRAL_RECIPE_TYPE_LABELS[r.type] || r.type;
+  };
+
   const activeTabObj = useMemo(
     () => tabs.find((t) => t.key === activeTabKey) || tabs[0],
     [tabs, activeTabKey]
   );
 
-  const activeFilterType: CentralRecipeType | 'ALL' =
-    activeTabObj?.builtInType ?? (activeTabObj?.key === 'ALL' ? 'ALL' : 'ALL');
+  const activeFilterKey = activeTabObj?.key || 'ALL';
+  const activeIsMenuView =
+    activeTabObj?.builtInType === 'MENU' || activeTabObj?.defaultCalcMode === 'MENU';
 
   // Tab counts
   const tabCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: recipes.length, SAUCE: 0, PREP: 0, MENU: 0 };
+    const counts: Record<string, number> = { ALL: recipes.length };
+    tabs.forEach((t) => {
+      if (t.key !== 'ALL') counts[t.key] = 0;
+    });
     recipes.forEach((r) => {
-      counts[r.type] = (counts[r.type] || 0) + 1;
+      const key = getRecipeCategoryKey(r);
+      counts[key] = (counts[key] || 0) + 1;
     });
     return counts;
-  }, [recipes]);
+  }, [recipes, tabs, tabsByKey]);
 
   // Filtered & sorted rows for summary table
   const visibleSummaryRecipes = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     const filtered = recipes.filter((r) => {
-      const matchesType = activeFilterType === 'ALL' || r.type === activeFilterType;
+      const matchesCategory =
+        activeFilterKey === 'ALL' || getRecipeCategoryKey(r) === activeFilterKey;
       const matchesQuery =
         !q ||
         (r.thaiName || '').toLowerCase().includes(q) ||
         (r.englishName || '').toLowerCase().includes(q) ||
         String(r.orderNumber).includes(q) ||
         (r.notes || '').toLowerCase().includes(q);
-      return matchesType && matchesQuery;
+      return matchesCategory && matchesQuery;
     });
 
-    if (activeFilterType === 'MENU' && fcSortDir !== 'none') {
+    if (activeIsMenuView && fcSortDir !== 'none') {
       return [...filtered].sort((a, b) => {
         const fcA = computedMap.get(a.id)?.foodCostPercent ?? (fcSortDir === 'asc' ? Infinity : -Infinity);
         const fcB = computedMap.get(b.id)?.foodCostPercent ?? (fcSortDir === 'asc' ? Infinity : -Infinity);
@@ -199,20 +252,18 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     return [...filtered].sort(
       (a, b) => (Number(a.orderNumber) || 0) - (Number(b.orderNumber) || 0)
     );
-  }, [recipes, activeFilterType, searchTerm, fcSortDir, computedMap]);
+  }, [recipes, activeFilterKey, activeIsMenuView, searchTerm, fcSortDir, computedMap, tabsByKey]);
 
-  // Tab actions (matching IngredientsView UX)
+  // Tab actions (matching IngredientsView UX + custom tab add/delete)
   const handleMoveTab = (tabId: string, dir: 'left' | 'right') => {
-    setTabs((prev) => {
-      const idx = prev.findIndex((t) => t.id === tabId);
-      if (idx < 0) return prev;
-      const target = dir === 'left' ? idx - 1 : idx + 1;
-      if (target < 0 || target >= prev.length) return prev;
-      const copy = [...prev];
-      const [moved] = copy.splice(idx, 1);
-      copy.splice(target, 0, moved);
-      return copy.map((t, i) => ({ ...t, order: i }));
-    });
+    const idx = tabs.findIndex((t) => t.id === tabId);
+    if (idx < 0) return;
+    const target = dir === 'left' ? idx - 1 : idx + 1;
+    if (target < 0 || target >= tabs.length) return;
+    const copy = [...tabs];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(target, 0, moved);
+    persistTabs(copy);
   };
 
   const handleTabDrop = (targetId: string) => {
@@ -221,34 +272,107 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       setDragOverTabId(null);
       return;
     }
-    setTabs((prev) => {
-      const from = prev.findIndex((t) => t.id === draggedTabId);
-      const to = prev.findIndex((t) => t.id === targetId);
-      if (from < 0 || to < 0) return prev;
-      const copy = [...prev];
-      const [moved] = copy.splice(from, 1);
-      copy.splice(to, 0, moved);
-      return copy.map((t, i) => ({ ...t, order: i }));
-    });
+    const from = tabs.findIndex((t) => t.id === draggedTabId);
+    const to = tabs.findIndex((t) => t.id === targetId);
+    if (from < 0 || to < 0) {
+      setDraggedTabId(null);
+      setDragOverTabId(null);
+      return;
+    }
+    const copy = [...tabs];
+    const [moved] = copy.splice(from, 1);
+    copy.splice(to, 0, moved);
+    persistTabs(copy);
     setDraggedTabId(null);
     setDragOverTabId(null);
   };
 
   const handleSaveTabRename = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingTab || !editingTab.label.trim()) return;
-    setTabs((prev) =>
-      prev.map((t) => (t.id === editingTab.id ? { ...t, label: editingTab.label.trim() } : t))
+    if (!editingTab) return;
+    const trimmed = editingTab.label.trim();
+    if (!trimmed) return;
+    const duplicate = tabs.some(
+      (t) => t.id !== editingTab.id && t.label.trim().toLowerCase() === trimmed.toLowerCase()
     );
+    if (duplicate) return;
+    persistTabs(tabs.map((t) => (t.id === editingTab.id ? { ...t, label: trimmed } : t)));
     setEditingTab(null);
+  };
+
+  const handleCreateCustomTab = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newTabLabel.trim();
+    if (!trimmed) {
+      setNewTabError('กรุณากรอกชื่อหมวดหมู่');
+      return;
+    }
+    const duplicate = tabs.some(
+      (t) => t.label.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (duplicate) {
+      setNewTabError('มีชื่อหมวดหมู่นี้อยู่แล้ว');
+      return;
+    }
+    const key = `cat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newTab: CentralRecipeTabConfig = {
+      id: `tab_${key}`,
+      key,
+      label: trimmed,
+      defaultCalcMode: newTabCalcMode,
+      isSystem: false,
+      order: tabs.length,
+    };
+    persistTabs([...tabs, newTab]);
+    setActiveTabKey(key);
+    setFcSortDir('none');
+    setNewTabLabel('');
+    setNewTabCalcMode('PREP');
+    setNewTabError(null);
+    setIsAddTabModalOpen(false);
+  };
+
+  const affectedRecipesForDeleteTab = useMemo(() => {
+    if (!deleteTabTarget) return [];
+    return recipes.filter((r) => r.categoryKey === deleteTabTarget.key);
+  }, [deleteTabTarget, recipes]);
+
+  const handleConfirmDeleteTab = () => {
+    if (!deleteTabTarget || deleteTabTarget.isSystem) return;
+    // Non-destructive: move recipes in this category back to their underlying built-in type tab
+    affectedRecipesForDeleteTab.forEach((r) => {
+      onSaveRecipe({
+        ...r,
+        categoryKey: undefined,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+    if (draft && draft.categoryKey === deleteTabTarget.key) {
+      setDraft({ ...draft, categoryKey: undefined });
+    }
+    const nextTabs = tabs.filter((t) => t.id !== deleteTabTarget.id);
+    persistTabs(nextTabs);
+    if (activeTabKey === deleteTabTarget.key) {
+      setActiveTabKey('ALL');
+      setFcSortDir('none');
+    }
+    setDeleteTabTarget(null);
   };
 
   // Recipe CRUD actions
   const handleOpenNewRecipe = (preferredType?: CentralRecipeType) => {
+    const selectedCustom =
+      activeTabObj && activeTabObj.key !== 'ALL' && !activeTabObj.builtInType
+        ? activeTabObj
+        : null;
     const type: CentralRecipeType =
-      preferredType ?? (activeFilterType !== 'ALL' ? activeFilterType : 'PREP');
+      preferredType ??
+      activeTabObj?.builtInType ??
+      selectedCustom?.defaultCalcMode ??
+      'PREP';
+    const categoryKey = !preferredType && selectedCustom ? selectedCustom.key : undefined;
     const nextOrder = recipes.reduce((max, r) => Math.max(max, Number(r.orderNumber) || 0), 0) + 1;
-    setDraft(createEmptyCentralRecipe(type, nextOrder, settings));
+    setDraft(createEmptyCentralRecipe(type, nextOrder, settings, categoryKey));
     setIsNewDraft(true);
     setFormError(null);
   };
@@ -486,7 +610,8 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       .filter((g) => g.items.length > 0);
   }, [draft, draftGroups]);
 
-  const getTypeBadgeClass = (type: CentralRecipeType) => {
+  const getTypeBadgeClass = (type: CentralRecipeType, isCustom?: boolean) => {
+    if (isCustom) return 'bg-indigo-100 text-indigo-900 border-indigo-300';
     if (type === 'SAUCE') return 'bg-amber-100 text-amber-900 border-amber-300';
     if (type === 'PREP') return 'bg-sky-100 text-sky-900 border-sky-300';
     return 'bg-emerald-100 text-emerald-900 border-emerald-300';
@@ -495,18 +620,18 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   return (
     <div className="central-recipe-sheet space-y-4">
       {/* Header Banner */}
-      <div className="bg-white/5 backdrop-blur-xl border border-white/10 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white border border-orange-200 p-4 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#F27D26] text-black flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-[#F27D26] text-stone-950 flex items-center justify-center shrink-0">
             <BookOpen className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white">
+            <h2 className="text-base font-bold text-stone-900">
               {lang === 'en'
                 ? 'Central Recipe System'
                 : 'ระบบสูตรอาหารกลาง (Central Recipe)'}
             </h2>
-            <p className="text-[11px] text-white/55">
+            <p className="text-[11px] text-stone-600">
               {lang === 'en'
                 ? 'Single calculator for Sauce, Prep, and Menu recipes with live ingredient DB & nested sub-recipe costs.'
                 : 'คำนวณสูตรซอสหลัก เตรียม และเมนูขาย ด้วยเครื่องคำนวณตัวเดียว เชื่อมฐานข้อมูลวัตถุดิบเดิมอัตโนมัติ'}
@@ -517,7 +642,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
         <button
           type="button"
           onClick={() => handleOpenNewRecipe()}
-          className="px-4 py-2.5 rounded-xl bg-[#F27D26] hover:bg-[#d96817] text-black text-xs font-bold shadow-lg shadow-[#F27D26]/20 flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shrink-0"
+          className="px-4 py-2.5 rounded-xl bg-[#F27D26] hover:bg-[#d96817] text-stone-950 text-xs font-bold shadow-lg shadow-[#F27D26]/20 flex items-center gap-1.5 cursor-pointer self-start sm:self-auto shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>เพิ่มสูตรใหม่</span>
@@ -525,7 +650,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       </div>
 
       {/* Category Tabs Bar (matching IngredientsView style: label-only, controls on active/hover) */}
-      <div className="flex items-center gap-2 bg-white/5 border border-white/10 rounded-2xl p-2 overflow-x-auto scrollbar-none">
+      <div className="flex items-center gap-2 bg-[#FAF6EF] border border-[#E5DEC9] rounded-2xl p-2 overflow-x-auto scrollbar-none">
         {tabs.map((tab, index) => {
           const isSelected = activeTabKey === tab.key;
           const isDragged = draggedTabId === tab.id;
@@ -535,11 +660,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
           const controlsVisibility = isSelected
             ? 'inline-flex'
             : 'hidden [@media(hover:hover)_and_(pointer:fine)]:group-hover:inline-flex';
-          const count = tab.builtInType
-            ? tabCounts[tab.builtInType] || 0
-            : tab.key === 'ALL'
-            ? tabCounts.ALL || 0
-            : 0;
+          const count = tabCounts[tab.key] || 0;
 
           return (
             <div
@@ -557,8 +678,8 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               }}
               className={`group relative inline-flex flex-none items-center rounded-xl text-xs font-semibold whitespace-nowrap transition-all select-none ${
                 isSelected
-                  ? 'bg-[#F27D26] text-black font-bold shadow-md shadow-[#F27D26]/20'
-                  : 'bg-white/5 text-white/75 hover:bg-white/10 hover:text-white border border-white/10'
+                  ? 'bg-[#F27D26] text-stone-950 font-bold shadow-md shadow-[#F27D26]/20'
+                  : 'bg-white text-stone-700 hover:bg-orange-50 hover:text-stone-950 border border-[#D6CEBE]'
               } ${isDragged ? 'opacity-40 scale-95' : ''} ${
                 isDragOver ? 'ring-2 ring-[#F27D26]' : ''
               }`}
@@ -574,8 +695,8 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   isFirst
                     ? 'opacity-20 cursor-not-allowed'
                     : isSelected
-                    ? 'hover:bg-black/15 text-black/70 cursor-pointer'
-                    : 'text-white/45 hover:text-white cursor-pointer'
+                    ? 'hover:bg-black/15 text-stone-900 cursor-pointer'
+                    : 'text-stone-500 hover:text-stone-900 cursor-pointer'
                 }`}
                 title="ย้ายไปทางซ้าย"
               >
@@ -585,7 +706,9 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               <div
                 onClick={() => {
                   setActiveTabKey(tab.key);
-                  if (tab.builtInType !== 'MENU') setFcSortDir('none');
+                  const isMenuTab =
+                    tab.builtInType === 'MENU' || tab.defaultCalcMode === 'MENU';
+                  if (!isMenuTab) setFcSortDir('none');
                 }}
                 className={`flex items-center gap-1.5 py-1.5 cursor-pointer ${
                   isSelected
@@ -606,12 +729,30 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   setEditingTab(tab);
                 }}
                 className={`${controlsVisibility} items-center justify-center p-1 cursor-pointer ${
-                  isSelected ? 'hover:bg-black/15 text-black/70' : 'text-white/45 hover:text-[#F27D26]'
+                  isSelected ? 'hover:bg-black/15 text-stone-900' : 'text-stone-500 hover:text-[#EA580C]'
                 }`}
                 title="แก้ไขชื่อแท็บ"
               >
                 <Edit2 className="w-3 h-3" />
               </button>
+
+              {!tab.isSystem && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteTabTarget(tab);
+                  }}
+                  className={`${controlsVisibility} items-center justify-center p-1 cursor-pointer ${
+                    isSelected
+                      ? 'hover:bg-black/15 text-stone-900'
+                      : 'text-stone-500 hover:text-rose-700'
+                  }`}
+                  title="ลบหมวดหมู่นี้"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -624,8 +765,8 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   isLast
                     ? 'opacity-20 cursor-not-allowed'
                     : isSelected
-                    ? 'hover:bg-black/15 text-black/70 cursor-pointer'
-                    : 'text-white/45 hover:text-white cursor-pointer'
+                    ? 'hover:bg-black/15 text-stone-900 cursor-pointer'
+                    : 'text-stone-500 hover:text-stone-900 cursor-pointer'
                 }`}
                 title="ย้ายไปทางขวา"
               >
@@ -634,6 +775,20 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
             </div>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => {
+            setNewTabLabel('');
+            setNewTabCalcMode('PREP');
+            setNewTabError(null);
+            setIsAddTabModalOpen(true);
+          }}
+          className="inline-flex flex-none items-center gap-1 px-3 py-1.5 rounded-xl bg-white hover:bg-orange-50 text-orange-700 border border-dashed border-[#F27D26] text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>เพิ่มหมวดหมู่</span>
+        </button>
       </div>
 
       {/* ========================================================= */}
@@ -644,19 +799,19 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
           {/* Search Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="relative w-full sm:max-w-xs">
-              <Search className="w-4 h-4 text-white/45 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="ค้นหาชื่อสูตร / ลำดับ..."
-                className="w-full pl-9 pr-3 py-2 bg-black/40 border border-white/15 rounded-xl text-xs text-white placeholder-white/40 focus:border-[#F27D26] outline-none"
+                className="w-full pl-9 pr-3 py-2 bg-white border border-[#D6CEBE] rounded-xl text-xs text-stone-900 placeholder-stone-400 focus:border-[#F27D26] outline-none"
               />
             </div>
 
-            {activeFilterType === 'MENU' && (
-              <div className="text-[11px] text-amber-200 flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            {activeIsMenuView && (
+              <div className="text-[11px] text-amber-900 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
                 <span>
                   เป้า Food Cost: <strong>{defaults.menuTargetFoodCostPercent}%</strong> (ปรับได้ในหน้าตั้งค่า)
                 </span>
@@ -673,7 +828,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleOpenNewRecipe()}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#F27D26] hover:bg-[#d96817] text-white text-xs font-bold shadow cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#F27D26] hover:bg-[#d96817] text-stone-950 text-xs font-bold shadow cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>เพิ่มสูตรใหม่</span>
@@ -698,7 +853,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                       <th className="py-2.5 px-2.5 text-right border-r border-white/20">
                         ต้นทุนต่อหน่วยใช้ (บาท)
                       </th>
-                      {activeFilterType === 'MENU' && (
+                      {activeIsMenuView && (
                         <>
                           <th className="py-2.5 px-2.5 text-right border-r border-white/20 bg-emerald-700 text-white">
                             ราคาขาย
@@ -759,10 +914,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                           <td className="py-2.5 px-2 text-center border-r border-stone-200">
                             <span
                               className={`inline-block px-2 py-0.5 rounded-md border text-[10px] font-bold ${getTypeBadgeClass(
-                                recipe.type
+                                recipe.type,
+                                Boolean(recipe.categoryKey && tabsByKey.has(recipe.categoryKey))
                               )}`}
                             >
-                              {CENTRAL_RECIPE_TYPE_LABELS[recipe.type]}
+                              {getCategoryLabel(recipe)}
                             </span>
                           </td>
                           <td className="py-2.5 px-2.5 text-right font-mono border-r border-stone-200">
@@ -791,7 +947,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                               ? fmtThb2(c?.costPerServing)
                               : fmtThb2(c?.costPerUsagePortion)}
                           </td>
-                          {activeFilterType === 'MENU' && (
+                          {activeIsMenuView && (
                             <>
                               <td className="py-2.5 px-2.5 text-right font-mono font-bold border-r border-stone-200">
                                 {c && c.sellingPrice > 0 ? fmtThb2(c.sellingPrice) : '-'}
@@ -894,7 +1050,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               <button
                 type="button"
                 onClick={handleSaveDraft}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#F27D26] hover:bg-[#d96817] text-white text-xs font-bold shadow cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#F27D26] hover:bg-[#d96817] text-stone-950 text-xs font-bold shadow cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>บันทึกสูตร</span>
@@ -926,14 +1082,21 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-[10px] font-bold text-stone-600 mb-1">ประเภทสูตร</label>
+                <label className="block text-[10px] font-bold text-stone-600 mb-1">
+                  หมวดหมู่สูตร
+                </label>
                 <select
-                  value={draft.type}
+                  value={getRecipeCategoryKey(draft)}
                   onChange={(e) => {
-                    const nextType = e.target.value as CentralRecipeType;
+                    const selectedKey = e.target.value;
+                    const chosenTab = tabsByKey.get(selectedKey);
+                    const nextType: CentralRecipeType =
+                      chosenTab?.builtInType ?? chosenTab?.defaultCalcMode ?? 'PREP';
+                    const isCustomKey = Boolean(chosenTab && !chosenTab.builtInType);
                     setDraft({
                       ...draft,
                       type: nextType,
+                      categoryKey: isCustomKey ? selectedKey : undefined,
                       overheadPercent: isNewDraft
                         ? getDefaultOverheadForType(nextType, defaults)
                         : draft.overheadPercent,
@@ -944,10 +1107,17 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   }}
                   className="w-full h-10 px-2.5 bg-amber-50 border border-amber-300 rounded-lg text-xs font-bold text-amber-950 cursor-pointer"
                 >
-                  <option value="SAUCE">ซอสหลัก</option>
-                  <option value="PREP">เตรียม</option>
-                  <option value="MENU">เมนูขาย</option>
+                  {categoryTabs.map((t) => (
+                    <option key={t.id} value={t.key}>
+                      {t.label}
+                    </option>
+                  ))}
                 </select>
+                {draft.categoryKey && (
+                  <div className="text-[9px] text-stone-500 mt-0.5 truncate">
+                    โหมด: {draft.type === 'MENU' ? 'เมนูขาย (ต่อเสิร์ฟ)' : 'ต่อกรัม / โดยประมาณ'}
+                  </div>
+                )}
               </div>
 
               <div className="md:col-span-3">
@@ -1010,7 +1180,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleAddRow()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#F27D26] hover:bg-[#d96817] text-white text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#F27D26] hover:bg-[#d96817] text-stone-950 text-xs font-bold cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>เพิ่มแถววัตถุดิบ</span>
@@ -1510,7 +1680,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   onClick={() => setPickerTab('INGREDIENT')}
                   className={`py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                     pickerTab === 'INGREDIENT'
-                      ? 'bg-[#F27D26] text-white'
+                      ? 'bg-[#F27D26] text-stone-950'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
@@ -1628,10 +1798,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                           <span>{sr.thaiName}</span>
                           <span
                             className={`text-[9px] px-1.5 py-0.5 rounded border ${getTypeBadgeClass(
-                              sr.type
+                              sr.type,
+                              Boolean(sr.categoryKey && tabsByKey.has(sr.categoryKey))
                             )}`}
                           >
-                            {CENTRAL_RECIPE_TYPE_LABELS[sr.type]}
+                            {getCategoryLabel(sr)}
                           </span>
                         </div>
                         <div className="text-[10px] text-stone-500">
@@ -1721,7 +1892,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               <button
                 type="button"
                 onClick={handleAddGroup}
-                className="px-3 py-1.5 bg-[#F27D26] text-white rounded-lg text-xs font-bold cursor-pointer"
+                className="px-3 py-1.5 bg-[#F27D26] text-stone-950 rounded-lg text-xs font-bold cursor-pointer"
               >
                 เพิ่มกลุ่ม
               </button>
@@ -1739,10 +1910,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
             onSubmit={handleSaveTabRename}
             className="bg-[#FFFDF9] text-stone-900 rounded-2xl border border-orange-300 max-w-sm w-full p-4 space-y-3 shadow-2xl"
           >
-            <h3 className="font-bold text-sm">แก้ไขชื่อแท็บ</h3>
+            <h3 className="font-bold text-sm">แก้ไขชื่อหมวดหมู่</h3>
             <input
               type="text"
               required
+              autoFocus
               value={editingTab.label}
               onChange={(e) => setEditingTab({ ...editingTab, label: e.target.value })}
               className="w-full px-3 py-2 border border-stone-300 rounded-lg text-xs font-bold"
@@ -1757,12 +1929,142 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-lg bg-[#F27D26] text-white text-xs font-bold cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-[#F27D26] text-stone-950 text-xs font-bold cursor-pointer"
               >
                 บันทึก
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL: CREATE CUSTOM CATEGORY TAB                          */}
+      {/* ========================================================= */}
+      {isAddTabModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <form
+            onSubmit={handleCreateCustomTab}
+            className="bg-[#FFFDF9] text-stone-900 rounded-2xl border-2 border-orange-300 max-w-sm w-full p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 pb-2">
+              <h3 className="font-bold text-sm text-stone-900">เพิ่มหมวดหมู่สูตรอาหารกลาง</h3>
+              <button
+                type="button"
+                onClick={() => setIsAddTabModalOpen(false)}
+                className="p-1 text-stone-500 hover:text-stone-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {newTabError && (
+              <div className="p-2.5 rounded-lg bg-rose-100 border border-rose-300 text-rose-800 text-xs font-bold">
+                {newTabError}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-stone-700 mb-1">
+                  ชื่อหมวดหมู่ <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={newTabLabel}
+                  onChange={(e) => {
+                    setNewTabError(null);
+                    setNewTabLabel(e.target.value);
+                  }}
+                  placeholder="เช่น น้ำจิ้ม, เครื่องเคียง, ของหวาน, เครื่องดื่ม"
+                  className="w-full px-3 py-2 bg-white border border-stone-300 rounded-lg text-xs font-bold text-stone-900"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-stone-700 mb-1">
+                  รูปแบบการคำนวณเริ่มต้น
+                </label>
+                <select
+                  value={newTabCalcMode}
+                  onChange={(e) => setNewTabCalcMode(e.target.value as CentralRecipeType)}
+                  className="w-full px-3 py-2 bg-white border border-stone-300 rounded-lg text-xs font-bold text-stone-900"
+                >
+                  <option value="PREP">เตรียม (คำนวณต้นทุนต่อกรัม + โดยประมาณ)</option>
+                  <option value="SAUCE">ซอสหลัก (คำนวณต้นทุนต่อกรัม + โดยประมาณ)</option>
+                  <option value="MENU">เมนูขาย (คำนวณต่อเสิร์ฟ + ราคาขาย + Food cost %)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsAddTabModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs font-bold cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-[#F27D26] hover:bg-[#d96817] text-stone-950 text-xs font-bold cursor-pointer"
+              >
+                สร้างหมวดหมู่
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL: DELETE CUSTOM CATEGORY CONFIRMATION                 */}
+      {/* ========================================================= */}
+      {deleteTabTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="bg-[#FFFDF9] text-stone-900 rounded-2xl border-2 border-rose-300 max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-700">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="font-bold text-sm">ยืนยันการลบหมวดหมู่</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTabTarget(null)}
+                className="p-1 text-stone-500 hover:text-stone-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs text-stone-700">
+              <p>
+                ต้องการลบหมวดหมู่ <strong>"{deleteTabTarget.label}"</strong> ใช่หรือไม่?
+              </p>
+              {affectedRecipesForDeleteTab.length > 0 && (
+                <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 font-semibold">
+                  สูตรในหมวดหมู่นี้จำนวน {affectedRecipesForDeleteTab.length} สูตรจะ<strong>ไม่ถูกลบ</strong> แต่จะถูกย้ายกลับไปหมวดหมู่พื้นฐานตามรูปแบบการคำนวณอัตโนมัติ (ซอสหลัก / เตรียม / เมนูขาย)
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTabTarget(null)}
+                className="px-3.5 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs font-bold cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteTab}
+                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+              >
+                ยืนยันลบหมวดหมู่
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1798,7 +2100,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                 <ul className="list-disc pl-5 space-y-1 text-rose-800 font-bold">
                   {deleteBlockers.map((b) => (
                     <li key={b.id}>
-                      {b.thaiName} ({CENTRAL_RECIPE_TYPE_LABELS[b.type]})
+                      {b.thaiName} ({getCategoryLabel(b)})
                     </li>
                   ))}
                 </ul>

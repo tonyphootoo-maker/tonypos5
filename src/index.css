@@ -333,15 +333,22 @@
 }
 
 .tonycost-workspace .text-white\/90,
+.tonycost-workspace .text-white\/85,
 .tonycost-workspace .text-white\/80 {
   color: #292524 !important;
 }
 
+.tonycost-workspace .text-white\/75 {
+  color: #44403C !important;
+}
+
 .tonycost-workspace .text-white\/70,
+.tonycost-workspace .text-white\/65,
 .tonycost-workspace .text-white\/60 {
   color: #57534E !important;
 }
 
+.tonycost-workspace .text-white\/55,
 .tonycost-workspace .text-white\/50,
 .tonycost-workspace .text-white\/45,
 .tonycost-workspace .text-white\/40 {
@@ -351,8 +358,28 @@
 .tonycost-workspace .text-white\/35,
 .tonycost-workspace .text-white\/30,
 .tonycost-workspace .text-white\/25,
-.tonycost-workspace .text-white\/20 {
+.tonycost-workspace .text-white\/20,
+.tonycost-workspace .text-white\/15 {
   color: #A8A29E !important;
+}
+
+.tonycost-workspace .hover\:text-white:hover {
+  color: #1C1917 !important;
+}
+
+.tonycost-workspace .hover\:text-white\/80:hover {
+  color: #292524 !important;
+}
+
+.tonycost-workspace .hover\:text-white\/70:hover {
+  color: #57534E !important;
+}
+
+.tonycost-workspace .placeholder-white\/40::placeholder,
+.tonycost-workspace .placeholder-white\/35::placeholder,
+.tonycost-workspace .placeholder-white\/30::placeholder {
+  color: #78716C !important;
+  opacity: 1 !important;
 }
 
 .tonycost-workspace .text-\[\#FFC107\] {
@@ -379,7 +406,8 @@
 }
 
 .tonycost-workspace .text-emerald-300,
-.tonycost-workspace .text-emerald-200 {
+.tonycost-workspace .text-emerald-200,
+.tonycost-workspace .text-emerald-200\/90 {
   color: #064e3b !important;
 }
 
