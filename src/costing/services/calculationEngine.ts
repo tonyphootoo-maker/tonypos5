@@ -8,8 +8,10 @@ import {
   RestaurantSettings,
   ExpenseRecord,
   RiceNoodlePortion,
+  PrepRecipe,
 } from '../types';
 import { computeRiceNoodleRecipeItemCost, isRiceNoodleRecipeItem } from '../utils/centralRecipeNav';
+import { computePrepRecipeItemCost, isPrepRecipeItem } from '../engine/prepRecipe';
 import { convertUnit, isPieceLikeUnit, normalizeUnitToken } from '../engine/units';
 import { roundUpToStep } from '../../engine/calculations';
 
@@ -362,7 +364,8 @@ export function calculateVariantCostBreakdown(
   saucesMap: Map<string, Sauce>,
   settings: RestaurantSettings,
   deliveryChannel: DeliveryChannelId = 'grab',
-  riceNoodlePortionsMap?: Map<string, RiceNoodlePortion>
+  riceNoodlePortionsMap?: Map<string, RiceNoodlePortion>,
+  prepRecipesMap?: Map<string, PrepRecipe>
 ): RecipeCostBreakdown {
   let shrimpCost = 0;
   let squidCost = 0;
@@ -421,6 +424,24 @@ export function calculateVariantCostBreakdown(
         itemMissingPrice = true;
       }
       itemValid = true;
+    } else if (isPrepRecipeItem(item)) {
+      const prepCost = computePrepRecipeItemCost(item, prepRecipesMap, ingredientsMap);
+      itemName = prepCost.prepRecipe?.name || item.name;
+      unitCost = prepCost.unitCost;
+      if (prepCost.missingPrice) {
+        hasMissingPrice = true;
+        itemMissingPrice = true;
+      }
+      if (!prepCost.isValid) {
+        itemValid = false;
+        hasReviewIssue = true;
+        reviewMessage = prepCost.warningMessage || `สูตรเตรียม "${itemName}" ข้อมูลไม่สมบูรณ์`;
+      } else {
+        const conv = convertUnit(effectiveQty, item.unit || 'g', 'g');
+        if (conv.success) {
+          effectiveQty = conv.convertedQuantity;
+        }
+      }
     } else {
       // INGREDIENT or PREPARED_ITEM
       const ing = ingredientsMap.get(item.ingredientId);

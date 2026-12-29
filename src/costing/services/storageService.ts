@@ -19,6 +19,9 @@ import {
   StockCountSnapshot,
   CentralBaseRecipe,
   RiceNoodlePortion,
+  PrepRecipe,
+  CentralRecipe,
+  CentralRecipeTabConfig,
 } from '../types';
 import {
   INITIAL_SETTINGS,
@@ -60,6 +63,9 @@ const STORAGE_KEYS = {
   STOCK_COUNTS: 'tonys_stock_counts_v1',
   BASE_RECIPES: 'tonys_base_recipes_v1',
   RICE_NOODLE_PORTIONS: 'tonys_rice_noodle_portions_v1',
+  PREP_RECIPES: 'tonys_prep_recipes_v1',
+  CENTRAL_RECIPES: 'tonys_central_recipes_v1',
+  CENTRAL_RECIPE_TABS: 'tonys_central_recipe_tabs_v1',
   LAST_BACKUP: 'tonys_last_backup_time',
   OVERHEAD_COMPAT: 'tonys-kitchen-overhead-v1',
 };
@@ -445,6 +451,27 @@ export const StorageService = {
     safeSave(STORAGE_KEYS.RICE_NOODLE_PORTIONS, portions);
   },
 
+  getPrepRecipes(): PrepRecipe[] {
+    return safeLoad(STORAGE_KEYS.PREP_RECIPES, []);
+  },
+  savePrepRecipes(recipes: PrepRecipe[]): void {
+    safeSave(STORAGE_KEYS.PREP_RECIPES, recipes);
+  },
+
+  getCentralRecipes(): CentralRecipe[] {
+    return safeLoad(STORAGE_KEYS.CENTRAL_RECIPES, []);
+  },
+  saveCentralRecipes(recipes: CentralRecipe[]): void {
+    safeSave(STORAGE_KEYS.CENTRAL_RECIPES, recipes);
+  },
+
+  getCentralRecipeTabs(): CentralRecipeTabConfig[] | null {
+    return safeLoad<CentralRecipeTabConfig[] | null>(STORAGE_KEYS.CENTRAL_RECIPE_TABS, null);
+  },
+  saveCentralRecipeTabs(tabs: CentralRecipeTabConfig[]): void {
+    safeSave(STORAGE_KEYS.CENTRAL_RECIPE_TABS, tabs);
+  },
+
   resetToDefaults(): void {
     // Only remove keys belonging to Tony's Restaurant System - NEVER clear entire localStorage
     Object.values(STORAGE_KEYS).forEach((key) => {
@@ -472,6 +499,8 @@ export const StorageService = {
     safeSave(STORAGE_KEYS.STOCK_COUNTS, []);
     safeSave(STORAGE_KEYS.BASE_RECIPES, []);
     safeSave(STORAGE_KEYS.RICE_NOODLE_PORTIONS, INITIAL_RICE_NOODLE_PORTIONS);
+    safeSave(STORAGE_KEYS.PREP_RECIPES, []);
+    safeSave(STORAGE_KEYS.CENTRAL_RECIPES, []);
   },
 
   // EXPORT TO EXCEL WORKBOOK
@@ -768,6 +797,8 @@ export const StorageService = {
         stockCounts: this.getStockCounts(),
         baseRecipes: this.getBaseRecipes(),
         riceNoodlePortions: this.getRiceNoodlePortions(),
+        prepRecipes: this.getPrepRecipes(),
+        centralRecipes: this.getCentralRecipes(),
       },
     };
     return backup;
@@ -958,6 +989,14 @@ export const StorageService = {
     if (Array.isArray(p.riceNoodlePortions)) {
       this.saveRiceNoodlePortions(p.riceNoodlePortions);
       counts.riceNoodlePortions = p.riceNoodlePortions.length;
+    }
+    if (Array.isArray(p.prepRecipes)) {
+      this.savePrepRecipes(p.prepRecipes);
+      counts.prepRecipes = p.prepRecipes.length;
+    }
+    if (Array.isArray(p.centralRecipes)) {
+      this.saveCentralRecipes(p.centralRecipes);
+      counts.centralRecipes = p.centralRecipes.length;
     }
 
     this.recordBackupCompleted();

@@ -50,6 +50,8 @@ export const CACHED_STATIC_COLLECTIONS: ReadonlySet<string> = new Set([
   'costStockCounts',
   'costBaseRecipes',
   'costRiceNoodlePortions',
+  'costPrepRecipes',
+  'costCentralRecipes',
 ]);
 
 /**

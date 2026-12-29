@@ -85,6 +85,8 @@ export const COST_COLLECTIONS = {
   STOCK_COUNTS: 'costStockCounts',
   BASE_RECIPES: 'costBaseRecipes',
   RICE_NOODLE_PORTIONS: 'costRiceNoodlePortions',
+  PREP_RECIPES: 'costPrepRecipes',
+  CENTRAL_RECIPES: 'costCentralRecipes',
 } as const;
 
 export const COLLECTIONS = COST_COLLECTIONS;
@@ -625,6 +627,8 @@ export const FirebaseSyncService = {
       const stockCounts = StorageService.getStockCounts();
       const baseRecipes = StorageService.getBaseRecipes();
       const riceNoodlePortions = StorageService.getRiceNoodlePortions();
+      const prepRecipes = StorageService.getPrepRecipes();
+      const centralRecipes = StorageService.getCentralRecipes();
 
       await this.saveUserDoc(userId, COST_COLLECTIONS.SETTINGS, 'default', settings);
       await Promise.all([
@@ -643,6 +647,8 @@ export const FirebaseSyncService = {
         this.batchSaveUser(userId, COST_COLLECTIONS.STOCK_COUNTS, stockCounts),
         this.batchSaveUser(userId, COST_COLLECTIONS.BASE_RECIPES, baseRecipes),
         this.batchSaveUser(userId, COST_COLLECTIONS.RICE_NOODLE_PORTIONS, riceNoodlePortions),
+        this.batchSaveUser(userId, COST_COLLECTIONS.PREP_RECIPES, prepRecipes),
+        this.batchSaveUser(userId, COST_COLLECTIONS.CENTRAL_RECIPES, centralRecipes),
       ]);
 
       const count =
@@ -661,7 +667,9 @@ export const FirebaseSyncService = {
         salesOrders.length +
         stockCounts.length +
         baseRecipes.length +
-        riceNoodlePortions.length;
+        riceNoodlePortions.length +
+        prepRecipes.length +
+        centralRecipes.length;
 
       return { success: true, count };
     } catch (err: any) {

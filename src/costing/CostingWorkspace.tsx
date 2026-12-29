@@ -27,7 +27,14 @@ import {
   StockCountSnapshot,
   CentralBaseRecipe,
   RiceNoodlePortion,
+  PrepRecipe,
+  CentralRecipe,
 } from './types';
+import { syncPrepRecipeToBaseRecipes } from './engine/prepRecipe';
+import {
+  migratePrepRecipesToCentralRecipes,
+  resolveCentralRecipeDefaults,
+} from './engine/centralRecipe';
 import { convertUnitQuantity } from './services/transactionService';
 import {
   DailySalesRecord,
@@ -162,6 +169,14 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
   const [riceNoodlePortions, setRiceNoodlePortions] = useState<RiceNoodlePortion[]>(() =>
     StorageService.getRiceNoodlePortions()
   );
+  const [prepRecipes, setPrepRecipes] = useState<PrepRecipe[]>(() =>
+    StorageService.getPrepRecipes()
+  );
+  const [centralRecipes, setCentralRecipes] = useState<CentralRecipe[]>(() =>
+    StorageService.getCentralRecipes()
+  );
+  const [prepRecipesCloudLoaded, setPrepRecipesCloudLoaded] = useState<boolean>(false);
+  const [centralRecipesCloudLoaded, setCentralRecipesCloudLoaded] = useState<boolean>(false);
   const [posCategories, setPosCategories] = useState<CategoryDoc[]>([]);
   const [salesChannels, setSalesChannels] = useState<SalesChannel[]>(DEFAULT_SALES_CHANNELS);
 
@@ -218,6 +233,8 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
     const setupSync = async () => {
       setIsCloudLoading(true);
       setCloudError(null);
+      setPrepRecipesCloudLoaded(false);
+      setCentralRecipesCloudLoaded(false);
       try {
         const hasData = await FirebaseSyncService.hasUserData(user.uid);
         if (!hasData) {
@@ -470,6 +487,31 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             StorageService.saveRiceNoodlePortions(items);
           },
           (err) => setCloudError(err.message)
+        ),
+        FirebaseSyncService.subscribeUserCollection<PrepRecipe>(
+          user.uid,
+          COST_COLLECTIONS.PREP_RECIPES,
+          (items) => {
+            setPrepRecipes(items);
+            StorageService.savePrepRecipes(items);
+            setPrepRecipesCloudLoaded(true);
+          },
+          (err) => setCloudError(err.message)
+        ),
+        FirebaseSyncService.subscribeUserCollection<CentralRecipe>(
+          user.uid,
+          COST_COLLECTIONS.CENTRAL_RECIPES,
+          (items) => {
+            const sorted = [...items].sort(
+              (a, b) =>
+                (Number(a.orderNumber) || 0) - (Number(b.orderNumber) || 0) ||
+                String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+            );
+            setCentralRecipes(sorted);
+            StorageService.saveCentralRecipes(sorted);
+            setCentralRecipesCloudLoaded(true);
+          },
+          (err) => setCloudError(err.message)
         )
       );
 
@@ -508,6 +550,38 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
   useEffect(() => { StorageService.saveStockCounts(stockCounts); }, [stockCounts]);
   useEffect(() => { StorageService.saveBaseRecipes(baseRecipes); }, [baseRecipes]);
   useEffect(() => { StorageService.saveRiceNoodlePortions(riceNoodlePortions); }, [riceNoodlePortions]);
+  useEffect(() => { StorageService.savePrepRecipes(prepRecipes); }, [prepRecipes]);
+  useEffect(() => { StorageService.saveCentralRecipes(centralRecipes); }, [centralRecipes]);
+
+  // Non-destructive one-time migration: convert existing PrepRecipes into CentralRecipe ('PREP') without deleting originals
+  const prepMigrationCheckedRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (!user?.uid || !prepRecipesCloudLoaded || !centralRecipesCloudLoaded || prepRecipes.length === 0) return;
+    const key = `${user.uid}_${prepRecipes.map((p) => p.id).sort().join(',')}`;
+    if (prepMigrationCheckedRef.current === key) return;
+    prepMigrationCheckedRef.current = key;
+
+    const ingMap = new Map<string, Ingredient>(ingredients.map((i) => [i.id, i]));
+    const defaults = resolveCentralRecipeDefaults(settings);
+    const newlyMigrated = migratePrepRecipesToCentralRecipes(
+      prepRecipes,
+      centralRecipes,
+      ingMap,
+      defaults
+    );
+    if (newlyMigrated.length > 0) {
+      setCentralRecipes((prev) => {
+        const merged = [...prev, ...newlyMigrated.filter((m) => !prev.some((p) => p.id === m.id))];
+        StorageService.saveCentralRecipes(merged);
+        return merged;
+      });
+      FirebaseSyncService.batchSaveUser(
+        user.uid,
+        COST_COLLECTIONS.CENTRAL_RECIPES,
+        newlyMigrated
+      );
+    }
+  }, [user?.uid, prepRecipesCloudLoaded, centralRecipesCloudLoaded, prepRecipes, ingredients, settings, centralRecipes]);
 
   const menuNamesMap = new Map<string, string>();
   menus.forEach((m) => {
@@ -860,6 +934,82 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
     FirebaseSyncService.deleteUserDoc(user.uid, COST_COLLECTIONS.RICE_NOODLE_PORTIONS, portionId);
   };
 
+  const handleSavePrepRecipe = (recipe: PrepRecipe) => {
+    setPrepRecipes((prev) => {
+      const exists = prev.some((r) => r.id === recipe.id);
+      const next = exists
+        ? prev.map((r) => (r.id === recipe.id ? recipe : r))
+        : [...prev, recipe];
+      StorageService.savePrepRecipes(next);
+      return next;
+    });
+    FirebaseSyncService.saveUserDoc(user.uid, COST_COLLECTIONS.PREP_RECIPES, recipe.id, recipe);
+
+    const ingredientsMap = new Map<string, Ingredient>(ingredients.map((i) => [i.id, i]));
+    const { updatedBaseRecipes, changedBaseRecipes } = syncPrepRecipeToBaseRecipes(
+      baseRecipes,
+      recipe,
+      ingredientsMap
+    );
+    if (changedBaseRecipes.length > 0) {
+      setBaseRecipes(updatedBaseRecipes);
+      StorageService.saveBaseRecipes(updatedBaseRecipes);
+      FirebaseSyncService.batchSaveUser(
+        user.uid,
+        COST_COLLECTIONS.BASE_RECIPES,
+        changedBaseRecipes
+      );
+
+      let workingMenus = menus;
+      let anyMenuChanged = false;
+      for (const changedBase of changedBaseRecipes) {
+        const res = syncBaseRecipeToLinkedMenus(workingMenus, changedBase);
+        if (res.changedMenus.length > 0) {
+          workingMenus = res.updatedMenus;
+          anyMenuChanged = true;
+        }
+      }
+      if (anyMenuChanged) {
+        handleBatchUpdateMenus(workingMenus);
+      }
+    }
+  };
+
+  const handleDeletePrepRecipe = (prepRecipeId: string) => {
+    setPrepRecipes((prev) => {
+      const next = prev.filter((r) => r.id !== prepRecipeId);
+      StorageService.savePrepRecipes(next);
+      return next;
+    });
+    FirebaseSyncService.deleteUserDoc(user.uid, COST_COLLECTIONS.PREP_RECIPES, prepRecipeId);
+  };
+
+  const handleSaveCentralRecipe = (recipe: CentralRecipe) => {
+    setCentralRecipes((prev) => {
+      const exists = prev.some((r) => r.id === recipe.id);
+      const next = exists
+        ? prev.map((r) => (r.id === recipe.id ? recipe : r))
+        : [...prev, recipe];
+      const sorted = [...next].sort(
+        (a, b) =>
+          (Number(a.orderNumber) || 0) - (Number(b.orderNumber) || 0) ||
+          String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+      );
+      StorageService.saveCentralRecipes(sorted);
+      return sorted;
+    });
+    FirebaseSyncService.saveUserDoc(user.uid, COST_COLLECTIONS.CENTRAL_RECIPES, recipe.id, recipe);
+  };
+
+  const handleDeleteCentralRecipe = (recipeId: string) => {
+    setCentralRecipes((prev) => {
+      const next = prev.filter((r) => r.id !== recipeId);
+      StorageService.saveCentralRecipes(next);
+      return next;
+    });
+    FirebaseSyncService.deleteUserDoc(user.uid, COST_COLLECTIONS.CENTRAL_RECIPES, recipeId);
+  };
+
   const handleSavePurchase = (purchase: PurchaseRecord) => {
     const ing = ingredients.find((i) => i.id === purchase.ingredientId);
     const enrichedPurchase: PurchaseRecord = {
@@ -1006,6 +1156,8 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
     setStockCounts(StorageService.getStockCounts());
     setBaseRecipes(StorageService.getBaseRecipes());
     setRiceNoodlePortions(StorageService.getRiceNoodlePortions());
+    setPrepRecipes(StorageService.getPrepRecipes());
+    setCentralRecipes(StorageService.getCentralRecipes());
   };
 
   const handleNavigateToRecipeBuilder = (
@@ -1153,6 +1305,7 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             sauces={sauces}
             baseRecipes={baseRecipes}
             riceNoodlePortions={riceNoodlePortions}
+            prepRecipes={prepRecipes}
             posCategories={posCategories}
             settings={settings}
             lang={lang}
@@ -1176,6 +1329,7 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             sauces={sauces}
             baseRecipes={baseRecipes}
             riceNoodlePortions={riceNoodlePortions}
+            prepRecipes={prepRecipes}
             posCategories={posCategories}
             settings={settings}
             lang={lang}
@@ -1214,6 +1368,8 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             sauces={sauces}
             baseRecipes={baseRecipes}
             riceNoodlePortions={riceNoodlePortions}
+            prepRecipes={prepRecipes}
+            centralRecipes={centralRecipes}
             settings={settings}
             lang={lang}
             initialVariantId={recipeNavTarget?.variantId}
@@ -1236,6 +1392,10 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             onDeleteBaseRecipe={handleDeleteBaseRecipe}
             onSaveRiceNoodlePortion={handleSaveRiceNoodlePortion}
             onDeleteRiceNoodlePortion={handleDeleteRiceNoodlePortion}
+            onSavePrepRecipe={handleSavePrepRecipe}
+            onDeletePrepRecipe={handleDeletePrepRecipe}
+            onSaveCentralRecipe={handleSaveCentralRecipe}
+            onDeleteCentralRecipe={handleDeleteCentralRecipe}
           />
         )}
 

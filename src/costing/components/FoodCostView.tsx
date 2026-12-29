@@ -41,7 +41,9 @@ import {
   RecipeItem,
   CentralBaseRecipe,
   RiceNoodlePortion,
+  PrepRecipe,
 } from '../types';
+import { computePrepRecipeItemCost, isPrepRecipeItem } from '../engine/prepRecipe';
 import {
   calculateVariantCostBreakdown,
   calculateChannelSuggestedPrices,
@@ -217,6 +219,7 @@ interface FoodCostViewProps {
   sauces: Sauce[];
   baseRecipes?: CentralBaseRecipe[];
   riceNoodlePortions?: RiceNoodlePortion[];
+  prepRecipes?: PrepRecipe[];
   posCategories?: CategoryDoc[];
   settings: RestaurantSettings;
   lang?: 'th' | 'en';
@@ -244,6 +247,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
   sauces,
   baseRecipes = [],
   riceNoodlePortions = [],
+  prepRecipes = [],
   posCategories,
   settings,
   lang: propLang,
@@ -650,6 +654,9 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
   const riceNoodlePortionsMap = new Map<string, RiceNoodlePortion>(
     riceNoodlePortions.map((p) => [p.id, p])
   );
+  const prepRecipesMap = new Map<string, PrepRecipe>(
+    prepRecipes.map((r) => [r.id, r])
+  );
 
   const computeBaseRecipeItemsCost = (items: RecipeItem[]): number => {
     return items.reduce((sum, it) => {
@@ -657,6 +664,9 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       if (qty <= 0) return sum;
       if (isRiceNoodleRecipeItem(it)) {
         return sum + computeRiceNoodleRecipeItemCost(it, riceNoodlePortionsMap).lineCost;
+      }
+      if (isPrepRecipeItem(it)) {
+        return sum + computePrepRecipeItemCost(it, prepRecipesMap, ingredientsMap).lineCost;
       }
       if (it.type === 'SAUCE' || it.ingredientType === 'SAUCE') {
         const s = saucesMap.get(it.sauceId || it.ingredientId);
@@ -1141,7 +1151,8 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
         saucesMap,
         settings,
         activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
-        riceNoodlePortionsMap
+        riceNoodlePortionsMap,
+        prepRecipesMap
       );
       allRows.push({ menu, variant, breakdown });
     });
@@ -2142,7 +2153,8 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       saucesMap,
       settings,
       activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
-      riceNoodlePortionsMap
+      riceNoodlePortionsMap,
+      prepRecipesMap
     );
 
     onSaveMenu(updatedMenu);
@@ -2184,7 +2196,8 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       saucesMap,
       settings,
       activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
-      riceNoodlePortionsMap
+      riceNoodlePortionsMap,
+      prepRecipesMap
     );
 
     onSaveMenu(updatedMenu);
@@ -2221,7 +2234,8 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       saucesMap,
       settings,
       activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
-      riceNoodlePortionsMap
+      riceNoodlePortionsMap,
+      prepRecipesMap
     );
 
     onSaveMenu(updatedMenu);
@@ -2402,7 +2416,8 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
           saucesMap,
           nextSettings,
           activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
-          riceNoodlePortionsMap
+          riceNoodlePortionsMap,
+          prepRecipesMap
         );
         setSelectedBreakdown({
           menu: updatedMenu,

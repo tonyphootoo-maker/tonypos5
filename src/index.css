@@ -507,6 +507,82 @@
   color: #FFFFFF !important;
 }
 
+/* Scoped Central Recipe (Excel) contrast & color-band overrides */
+.tonycost-workspace .central-recipe-sheet .bg-emerald-700,
+.tonycost-workspace .central-recipe-sheet .bg-emerald-800,
+.tonycost-workspace .central-recipe-sheet .central-recipe-accent-card,
+.tonycost-workspace .central-recipe-sheet .bg-emerald-700 *,
+.tonycost-workspace .central-recipe-sheet .bg-emerald-800 *,
+.tonycost-workspace .central-recipe-sheet .central-recipe-accent-card * {
+  color: #FFFFFF !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-accent-card .text-emerald-100 {
+  color: #ECFDF5 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet input.central-recipe-order-input {
+  background-color: #2563EB !important;
+  border-color: #1D4ED8 !important;
+  color: #FFFFFF !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table thead tr.bg-\[\#F27D26\] th:not(.bg-emerald-700):not(.bg-amber-300) {
+  background-color: #F27D26 !important;
+  color: #1C1917 !important;
+  border-bottom-color: #C2410C !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table thead tr th.bg-emerald-700 {
+  background-color: #047857 !important;
+  color: #FFFFFF !important;
+  border-bottom-color: #065F46 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table thead tr th.bg-emerald-700:hover {
+  background-color: #059669 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table thead tr th.bg-amber-300 {
+  background-color: #FCD34D !important;
+  color: #451A03 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table th.bg-amber-200 {
+  background-color: #FDE68A !important;
+  color: #451A03 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table th.bg-amber-100 {
+  background-color: #FEF3C7 !important;
+  color: #451A03 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table th.bg-sky-200 {
+  background-color: #BAE6FD !important;
+  color: #082F49 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table th.bg-sky-100 {
+  background-color: #E0F2FE !important;
+  color: #082F49 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table th.bg-stone-200 {
+  background-color: #E7E5E4 !important;
+  color: #292524 !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table td.bg-orange-600 {
+  background-color: #EA580C !important;
+  color: #FFFFFF !important;
+}
+
+.tonycost-workspace .central-recipe-sheet .central-recipe-table td.bg-amber-100 {
+  background-color: #FEF3C7 !important;
+  color: #451A03 !important;
+}
+
 /* iOS Safari < 16.2 compatibility: strip 'in oklab' from Tailwind v4 gradients when unsupported */
 @supports not (background-image: linear-gradient(to right in oklab, #000, #fff)) {
   .bg-gradient-to-r { --tw-gradient-position: to right !important; }

@@ -601,6 +601,8 @@
     "/users/{uid}/costStockCounts/{snapshotId}": { "schema": "CostStockCount", "description": "Dated stock count snapshots" },
     "/users/{uid}/costBaseRecipes/{recipeId}": { "schema": "CostBaseRecipe", "description": "User-created standalone central base recipes" },
     "/users/{uid}/costRiceNoodlePortions/{portionId}": { "schema": "CostRiceNoodlePortion", "description": "Rice and noodle portion costing recipes" },
+    "/users/{uid}/costPrepRecipes/{prepRecipeId}": { "schema": "CostPrepRecipe", "description": "Batch-prepared prep recipes referencing live ingredient database" },
+    "/users/{uid}/costCentralRecipes/{recipeId}": { "schema": "CostCentralRecipe", "description": "Unified Central Recipe system (SAUCE, PREP, MENU) referencing live ingredient DB and nested sub-recipes" },
     "/publicStoreIndex/{indexId}": { "schema": "PublicStoreIndex", "description": "Default public storefront mapping" },
     "/publicStores/{storeId}": { "schema": "PublicStore", "description": "Published public storefront menu and config" },
     "/publicStores/{storeId}/images/{imageId}": { "schema": "PublicStoreImage", "description": "Published public storefront dish and QR images" },

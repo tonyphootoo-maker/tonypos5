@@ -20,6 +20,7 @@ import {
   Soup,
   AlertTriangle,
   ArrowLeft,
+  ChefHat,
 } from 'lucide-react';
 import {
   resolveCentralRecipeMenuTarget,
@@ -27,6 +28,15 @@ import {
   buildRecipeItemFromRiceNoodlePortion,
   computeRiceNoodleRecipeItemCost,
 } from '../utils/centralRecipeNav';
+import {
+  buildRecipeItemFromPrepRecipe,
+  calculatePrepRecipeMetrics,
+  computePrepRecipeItemCost,
+  formatPrepCostPerGram,
+  isPrepRecipeItem,
+} from '../engine/prepRecipe';
+import { PrepRecipeSection } from './PrepRecipeSection';
+import { CentralRecipeSheetView } from './CentralRecipeSheetView';
 import {
   MenuItem,
   Ingredient,
@@ -38,6 +48,8 @@ import {
   UnitType,
   CentralBaseRecipe,
   RiceNoodlePortion,
+  PrepRecipe,
+  CentralRecipe,
 } from '../types';
 import { INITIAL_RICE_NOODLE_PORTIONS } from '../data/initialData';
 import {
@@ -94,6 +106,8 @@ interface RecipeBuilderViewProps {
   sauces: Sauce[];
   baseRecipes?: CentralBaseRecipe[];
   riceNoodlePortions?: RiceNoodlePortion[];
+  prepRecipes?: PrepRecipe[];
+  centralRecipes?: CentralRecipe[];
   settings: RestaurantSettings;
   lang?: 'th' | 'en';
   initialVariantId?: string;
@@ -102,7 +116,7 @@ interface RecipeBuilderViewProps {
   onTargetApplied?: () => void;
   returnOriginLabel?: string;
   onReturnToOrigin?: () => void;
-  initialTab?: 'FOOD' | 'SAUCE' | 'RICE_NOODLES';
+  initialTab?: 'FOOD' | 'SAUCE' | 'RICE_NOODLES' | 'PREP';
   onSaveVariantRecipe: (menuId: string, variantId: string, recipeItems: RecipeItem[]) => void;
   onSaveSauce?: (sauce: Sauce) => void;
   onSaveMenu?: (menu: MenuItem) => void;
@@ -110,6 +124,10 @@ interface RecipeBuilderViewProps {
   onDeleteBaseRecipe?: (recipeId: string) => void;
   onSaveRiceNoodlePortion?: (portion: RiceNoodlePortion) => void;
   onDeleteRiceNoodlePortion?: (portionId: string) => void;
+  onSavePrepRecipe?: (recipe: PrepRecipe) => void;
+  onDeletePrepRecipe?: (prepRecipeId: string) => void;
+  onSaveCentralRecipe?: (recipe: CentralRecipe) => void;
+  onDeleteCentralRecipe?: (recipeId: string) => void;
 }
 
 export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
@@ -118,6 +136,8 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   sauces,
   baseRecipes: propBaseRecipes,
   riceNoodlePortions: propRiceNoodlePortions,
+  prepRecipes: propPrepRecipes,
+  centralRecipes: propCentralRecipes,
   settings,
   lang: propLang,
   initialVariantId,
@@ -134,14 +154,40 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   onDeleteBaseRecipe,
   onSaveRiceNoodlePortion,
   onDeleteRiceNoodlePortion,
+  onSavePrepRecipe,
+  onDeletePrepRecipe,
+  onSaveCentralRecipe,
+  onDeleteCentralRecipe,
 }) => {
   void calculateVariantCostBreakdown;
   void onSaveVariantRecipe;
   void onSaveMenu;
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
-  // 3 Primary Tabs
-  const [activeTab, setActiveTab] = useState<'FOOD' | 'SAUCE' | 'RICE_NOODLES'>(initialTab || 'FOOD');
+  // Primary Tabs
+  const [activeTab, setActiveTab] = useState<'FOOD' | 'SAUCE' | 'RICE_NOODLES' | 'PREP'>(initialTab || 'FOOD');
+  const [foodViewMode, setFoodViewMode] = useState<'SHEET' | 'LEGACY'>('SHEET');
+  const [localFallbackCentralRecipes, setLocalFallbackCentralRecipes] = useState<CentralRecipe[]>([]);
+  const centralRecipesList = propCentralRecipes ?? localFallbackCentralRecipes;
+
+  const handleSaveCentralRecipeInternal = (recipe: CentralRecipe) => {
+    if (onSaveCentralRecipe) {
+      onSaveCentralRecipe(recipe);
+    } else {
+      setLocalFallbackCentralRecipes((prev) => {
+        const exists = prev.some((r) => r.id === recipe.id);
+        return exists ? prev.map((r) => (r.id === recipe.id ? recipe : r)) : [...prev, recipe];
+      });
+    }
+  };
+
+  const handleDeleteCentralRecipeInternal = (recipeId: string) => {
+    if (onDeleteCentralRecipe) {
+      onDeleteCentralRecipe(recipeId);
+    } else {
+      setLocalFallbackCentralRecipes((prev) => prev.filter((r) => r.id !== recipeId));
+    }
+  };
 
   React.useEffect(() => {
     if (initialTab) {
@@ -157,6 +203,12 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   const saucesMap = useMemo(
     () => new Map<string, Sauce>(sauces.map((s) => [s.id, s])),
     [sauces]
+  );
+  const [localFallbackPrepRecipes, setLocalFallbackPrepRecipes] = useState<PrepRecipe[]>([]);
+  const prepRecipesList = propPrepRecipes ?? localFallbackPrepRecipes;
+  const prepRecipesMap = useMemo(
+    () => new Map<string, PrepRecipe>(prepRecipesList.map((r) => [r.id, r])),
+    [prepRecipesList]
   );
 
   const [localFallbackPortions, setLocalFallbackPortions] = useState<RiceNoodlePortion[]>(
@@ -231,6 +283,7 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
       const linkedId = resolved.variant?.baseRecipeId;
       if (linkedId && baseRecipes.some((r) => r.id === linkedId)) {
         setSelectedBaseRecipeId(linkedId);
+        setFoodViewMode('LEGACY');
       }
       setActiveTab('FOOD');
       setShowReturnUnsavedConfirm(false);
@@ -283,6 +336,15 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
         unitCost: rn.unitCost,
         lineCost: rn.lineCost,
         missingPrice: rn.missingPrice,
+      };
+    }
+
+    if (isPrepRecipeItem(item)) {
+      const pr = computePrepRecipeItemCost(item, prepRecipesMap, ingredientsMap);
+      return {
+        unitCost: pr.unitCost,
+        lineCost: pr.lineCost,
+        missingPrice: pr.missingPrice || !pr.isValid,
       };
     }
 
@@ -384,6 +446,12 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
         const portion = riceNoodlePortionsMap.get(newSourceId);
         if (portion) {
           return buildRecipeItemFromRiceNoodlePortion(portion, portion.portionGram, clone.id);
+        }
+      } else if (isPrepRecipeItem(clone)) {
+        const prep = prepRecipesMap.get(newSourceId);
+        if (prep) {
+          const metrics = calculatePrepRecipeMetrics(prep, ingredientsMap);
+          return buildRecipeItemFromPrepRecipe(prep, metrics, clone.quantity || 200, clone.id);
         }
       } else if (clone.type === 'SAUCE') {
         const s = saucesMap.get(newSourceId);
@@ -614,6 +682,52 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
     setLocalBaseItems([...localBaseItems, newItem]);
     setHasUnsavedChanges(true);
     setIsAddRiceNoodleModalOpen(false);
+  };
+
+  // Modal for adding Prep Recipe (สูตรเตรียม) as an ingredient inside Base Recipe
+  const [isAddPrepModalOpen, setIsAddPrepModalOpen] = useState(false);
+  const [newPrepRecipeId, setNewPrepRecipeId] = useState<string>('');
+  const [newPrepRecipeQty, setNewPrepRecipeQty] = useState<number>(200);
+
+  const handleOpenAddPrepModal = () => {
+    const first = prepRecipesList[0];
+    setNewPrepRecipeId(first?.id || '');
+    setNewPrepRecipeQty(first?.dishPrepGrams && first.dishPrepGrams > 0 ? first.dishPrepGrams : 200);
+    setIsAddPrepModalOpen(true);
+  };
+
+  const handleConfirmAddPrepRecipe = (e: React.FormEvent) => {
+    e.preventDefault();
+    const prep = prepRecipesMap.get(newPrepRecipeId) || prepRecipesList[0];
+    if (!prep) return;
+    const metrics = calculatePrepRecipeMetrics(prep, ingredientsMap);
+    const newItem = buildRecipeItemFromPrepRecipe(
+      prep,
+      metrics,
+      newPrepRecipeQty > 0 ? newPrepRecipeQty : 0
+    );
+    setLocalBaseItems([...localBaseItems, newItem]);
+    setHasUnsavedChanges(true);
+    setIsAddPrepModalOpen(false);
+  };
+
+  const handleSavePrepRecipeInternal = (recipe: PrepRecipe) => {
+    if (onSavePrepRecipe) {
+      onSavePrepRecipe(recipe);
+    } else {
+      setLocalFallbackPrepRecipes((prev) => {
+        const exists = prev.some((r) => r.id === recipe.id);
+        return exists ? prev.map((r) => (r.id === recipe.id ? recipe : r)) : [...prev, recipe];
+      });
+    }
+  };
+
+  const handleDeletePrepRecipeInternal = (prepRecipeId: string) => {
+    if (onDeletePrepRecipe) {
+      onDeletePrepRecipe(prepRecipeId);
+    } else {
+      setLocalFallbackPrepRecipes((prev) => prev.filter((r) => r.id !== prepRecipeId));
+    }
   };
 
   const handleAddSideDish = () => {
@@ -1339,8 +1453,8 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
             </div>
           </div>
 
-          {/* 3 Primary Tabs Navigation */}
-        <div className="flex bg-black/40 border border-white/15 p-1 rounded-2xl">
+          {/* Primary Tabs Navigation */}
+        <div className="flex flex-wrap bg-black/40 border border-white/15 p-1 rounded-2xl">
           <button
             type="button"
             onClick={() => setActiveTab('FOOD')}
@@ -1355,6 +1469,23 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
               {lang === 'en'
                 ? 'Step 4: Base Recipe Repository'
                 : 'ขั้นตอนที่ 4: คลังสูตรอาหารกลาง (Base Recipe Repository)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('PREP')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'PREP'
+                ? 'bg-[#F27D26] text-black shadow-md shadow-[#F27D26]/20'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <ChefHat className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'en'
+                ? `Prep Recipes (${prepRecipesList.length})`
+                : `สูตรเตรียม (Prep Recipe) (${prepRecipesList.length})`}
             </span>
           </button>
 
@@ -1441,6 +1572,49 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
       {/* ========================================================= */}
       {activeTab === 'FOOD' && (
         <div className="space-y-4">
+          {/* Switcher between New Excel-style Central Recipe System & Legacy Base Recipes */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex bg-black/40 border border-white/15 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setFoodViewMode('SHEET')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                  foodViewMode === 'SHEET'
+                    ? 'bg-[#F27D26] text-black shadow'
+                    : 'text-white/65 hover:text-white'
+                }`}
+              >
+                {lang === 'en'
+                  ? `Central Recipe Sheet (${centralRecipesList.length})`
+                  : `ระบบสูตรอาหารกลาง (Excel) (${centralRecipesList.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFoodViewMode('LEGACY')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                  foodViewMode === 'LEGACY'
+                    ? 'bg-[#F27D26] text-black shadow'
+                    : 'text-white/65 hover:text-white'
+                }`}
+              >
+                {lang === 'en'
+                  ? `Classic Base Recipes (${baseRecipes.length})`
+                  : `สูตรกลางแบบเดิม (${baseRecipes.length})`}
+              </button>
+            </div>
+          </div>
+
+          {foodViewMode === 'SHEET' ? (
+            <CentralRecipeSheetView
+              recipes={centralRecipesList}
+              ingredients={ingredients}
+              settings={settings}
+              lang={lang}
+              onSaveRecipe={handleSaveCentralRecipeInternal}
+              onDeleteRecipe={handleDeleteCentralRecipeInternal}
+            />
+          ) : (
+            <>
           {/* Toolbar & Action Header */}
           <div className="bg-white/5 backdrop-blur-xl border border-white/10 p-3.5 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-2.5">
             <div>
@@ -1748,6 +1922,16 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
                                 <Wheat className="w-3 h-3" />
                                 <span>{lang === 'en' ? '+ Rice/Noodles' : '+ ข้าวและเส้น'}</span>
                               </button>
+                              <button
+                                type="button"
+                                onClick={handleOpenAddPrepModal}
+                                disabled={prepRecipesList.length === 0}
+                                className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer border border-emerald-500/30 transition-colors disabled:opacity-40"
+                                title={lang === 'en' ? 'Add batch-prepared Prep Recipe' : 'เพิ่มสูตรเตรียม (Prep Recipe)'}
+                              >
+                                <ChefHat className="w-3 h-3" />
+                                <span>{lang === 'en' ? '+ Prep Recipe' : '+ สูตรเตรียม'}</span>
+                              </button>
                             </div>
                           </div>
 
@@ -1805,6 +1989,34 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
                                                   </span>
                                                 );
                                               })()}
+                                            </div>
+                                          ) : isPrepRecipeItem(item) ? (
+                                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-1.5">
+                                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold shrink-0">
+                                                <ChefHat className="w-2.5 h-2.5" />
+                                                <span>{lang === 'en' ? 'Prep' : 'สูตรเตรียม'}</span>
+                                              </span>
+                                              <select
+                                                value={item.prepRecipeId || item.ingredientId || ''}
+                                                onChange={(e) => handleUpdateBaseItemSourceById(item.id || '', e.target.value)}
+                                                className="bg-black/50 border border-white/15 rounded-lg px-2 py-1 text-xs text-white max-w-[240px] cursor-pointer"
+                                              >
+                                                {!prepRecipesMap.has(item.prepRecipeId || item.ingredientId || '') && (
+                                                  <option value={item.prepRecipeId || item.ingredientId || ''} className="bg-[#1a1a1a] text-rose-300">
+                                                    {lang === 'en'
+                                                      ? `Deleted prep recipe (${item.name})`
+                                                      : `สูตรเตรียมที่ถูกลบ (${item.name})`}
+                                                  </option>
+                                                )}
+                                                {prepRecipesList.map((pr) => {
+                                                  const pm = calculatePrepRecipeMetrics(pr, ingredientsMap);
+                                                  return (
+                                                    <option key={pr.id} value={pr.id} className="bg-[#1a1a1a]">
+                                                      {pr.name} (฿{formatPrepCostPerGram(pm.costPerGram)}/g)
+                                                    </option>
+                                                  );
+                                                })}
+                                              </select>
                                             </div>
                                           ) : item.type === 'SAUCE' ? (
                                             <select
@@ -2076,6 +2288,8 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
               })}
             </div>
           )}
+            </>
+          )}
         </div>
       )}
 
@@ -2285,6 +2499,20 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 4: PREP RECIPES (สูตรเตรียม)                           */}
+      {/* ========================================================= */}
+      {activeTab === 'PREP' && (
+        <PrepRecipeSection
+          prepRecipes={prepRecipesList}
+          ingredients={ingredients}
+          ingredientsMap={ingredientsMap}
+          lang={lang}
+          onSavePrepRecipe={handleSavePrepRecipeInternal}
+          onDeletePrepRecipe={handleDeletePrepRecipeInternal}
+        />
       )}
 
       {/* SAUCE EDIT MODAL */}
@@ -2720,6 +2948,131 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
       )}
 
       {/* ADD RICE & NOODLES PORTION TO BASE RECIPE MODAL */}
+      {/* ADD PREP RECIPE MODAL */}
+      {isAddPrepModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="modal-panel-fixed bg-[#1a1a1a] rounded-3xl max-w-md w-full shadow-2xl border border-emerald-500/30 text-white">
+            <div className="modal-header flex items-center justify-between border-b border-white/10">
+              <h3 className="font-bold text-white text-base flex items-center gap-2">
+                <ChefHat className="w-4 h-4 text-emerald-400" />
+                <span>
+                  {lang === 'en' ? 'Add Prep Recipe to Base Recipe' : 'เพิ่มสูตรเตรียมเข้าสูตรอาหารกลาง'}
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsAddPrepModalOpen(false)}
+                className="p-1 rounded-xl text-white/60 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmAddPrepRecipe} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="modal-body space-y-4">
+                <div>
+                  <label className="block text-white/80 font-bold mb-1">
+                    {lang === 'en' ? '1. Select Prep Recipe' : '1. เลือกสูตรเตรียม'}{' '}
+                    <span className="text-emerald-400">*</span>
+                  </label>
+                  <select
+                    value={newPrepRecipeId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setNewPrepRecipeId(nextId);
+                      const pr = prepRecipesMap.get(nextId);
+                      if (pr?.dishPrepGrams && pr.dishPrepGrams > 0) {
+                        setNewPrepRecipeQty(pr.dishPrepGrams);
+                      }
+                    }}
+                    required
+                    className="w-full p-2.5 bg-black/50 border border-white/20 rounded-xl font-bold text-white cursor-pointer focus:border-emerald-400"
+                  >
+                    {prepRecipesList.map((pr) => {
+                      const pm = calculatePrepRecipeMetrics(pr, ingredientsMap);
+                      return (
+                        <option key={pr.id} value={pr.id} className="bg-[#1a1a1a]">
+                          {pr.name} (฿{formatPrepCostPerGram(pm.costPerGram)}/g)
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-white/80 font-bold mb-1">
+                    {lang === 'en' ? '2. Weight Used (g)' : '2. ปริมาณที่ใช้ (กรัม)'}{' '}
+                    <span className="text-emerald-400">*</span>
+                  </label>
+                  <NumericInput
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    value={newPrepRecipeQty}
+                    onValueChange={(val) => setNewPrepRecipeQty(val)}
+                    className="w-full p-2.5 bg-black/50 border border-white/20 rounded-xl font-mono font-bold text-white focus:border-emerald-400"
+                  />
+                </div>
+
+                {(() => {
+                  const pr = prepRecipesMap.get(newPrepRecipeId);
+                  if (!pr) return null;
+                  const pm = calculatePrepRecipeMetrics(pr, ingredientsMap);
+                  const qty = newPrepRecipeQty > 0 ? newPrepRecipeQty : 0;
+                  const lineCost = pm.costPerGram !== null ? qty * pm.costPerGram : null;
+                  return (
+                    <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-1">
+                      <div className="flex justify-between text-white/75">
+                        <span>{lang === 'en' ? 'Cost per gram:' : 'ต้นทุนต่อกรัม:'}</span>
+                        <span className="font-mono text-emerald-300 font-bold">
+                          {pm.costPerGram !== null ? `฿${formatPrepCostPerGram(pm.costPerGram)}/g` : '—'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-white/75">
+                        <span>{lang === 'en' ? 'Actual batch yield:' : 'น้ำหนักจริงของหม้อ:'}</span>
+                        <span className="font-mono text-white">
+                          {pm.hasValidYield ? `${pm.yieldWeightGrams.toLocaleString()} g` : '—'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-1 border-t border-emerald-500/20 font-bold text-sm">
+                        <span className="text-white">{lang === 'en' ? 'Calculated Cost:' : 'ต้นทุนที่คำนวณได้:'}</span>
+                        <span className="font-mono text-emerald-300">
+                          {lineCost !== null ? `฿${lineCost.toFixed(2)}` : '—'}
+                        </span>
+                      </div>
+                      {!pm.hasValidYield && (
+                        <p className="text-[10px] text-amber-300 pt-1">
+                          {lang === 'en'
+                            ? 'Warning: Yield weight must be > 0 g before cost can be calculated.'
+                            : 'คำเตือน: ต้องกรอกน้ำหนักจริงที่ได้ (> 0 กรัม) ในสูตรเตรียมก่อนจึงจะคำนวณต้นทุนได้'}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="modal-footer bg-[#1a1a1a] flex justify-end gap-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setIsAddPrepModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold cursor-pointer"
+                >
+                  {lang === 'en' ? 'Cancel' : 'ยกเลิก'}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold cursor-pointer"
+                >
+                  {lang === 'en' ? 'Add to Recipe' : 'เพิ่มเข้าสูตร'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {isAddRiceNoodleModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
           <div className="modal-panel bg-[#1a1a1a] rounded-3xl max-w-md w-full shadow-2xl border border-white/20 text-white">

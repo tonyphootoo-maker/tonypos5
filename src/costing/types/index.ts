@@ -126,7 +126,106 @@ export type RecipeItemType =
   | 'PREPARED_ITEM'
   | 'PACKAGING'
   | 'RICE_NOODLE'
+  | 'PREP_RECIPE'
   | 'OTHER';
+
+export type PrepOverheadMode =
+  | 'PERCENT_OF_INGREDIENTS'
+  | 'FIXED_PER_BATCH'
+  | 'PER_GRAM_YIELD';
+
+export interface PrepRecipeItem {
+  id: string;
+  ingredientId: string;
+  quantity: number;
+  unit?: UnitType | string;
+}
+
+export interface PrepDishExtraItem {
+  id: string;
+  ingredientId: string;
+  quantity: number;
+  unit?: UnitType | string;
+}
+
+export type CentralRecipeType = 'SAUCE' | 'PREP' | 'MENU';
+
+export interface CentralRecipeItem {
+  id: string;
+  sourceType: 'INGREDIENT' | 'RECIPE';
+  ingredientId?: string;
+  subRecipeId?: string;
+  groupName: string;
+  usageQty: number;
+  usageUnit?: string;
+  labelSnapshot?: string;
+}
+
+export interface CentralRecipeSalesChannel {
+  id: string;
+  name: string;
+  sellingPrice: number;
+  commissionPercent: number;
+}
+
+export interface CentralRecipe {
+  id: string;
+  orderNumber: number;
+  type: CentralRecipeType;
+  thaiName: string;
+  englishName?: string;
+  date: string;
+  notes?: string;
+  groups?: string[];
+  items: CentralRecipeItem[];
+  overheadPercent: number;
+  actualYieldGrams?: number;
+  usagePortionQty?: number;
+  usagePortionUnit?: string;
+  servings?: number;
+  sellingPrice?: number;
+  salesChannels?: CentralRecipeSalesChannel[];
+  sourcePrepRecipeId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CentralRecipeTabConfig {
+  id: string;
+  key: 'ALL' | CentralRecipeType | string;
+  label: string;
+  builtInType?: CentralRecipeType;
+  isSystem?: boolean;
+  order: number;
+}
+
+export interface CentralRecipeDefaults {
+  sauceOverheadPercent?: number;
+  prepOverheadPercent?: number;
+  menuOverheadPercent?: number;
+  approxMarginPercent?: number;
+  approxRoundingStep?: number;
+  menuTargetFoodCostPercent?: number;
+  menuPriceRoundingStep?: number;
+}
+
+export interface PrepRecipe {
+  id: string;
+  name: string;
+  thaiName?: string;
+  englishName?: string;
+  notes?: string;
+  items: PrepRecipeItem[];
+  overheadMode: PrepOverheadMode;
+  overheadValue: number;
+  yieldWeightGrams: number;
+  dishPrepGrams?: number;
+  dishExtraItems?: PrepDishExtraItem[];
+  dishPackagingCost?: number;
+  active?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface RecipeItem {
   id?: string;
@@ -135,6 +234,7 @@ export interface RecipeItem {
   ingredientId: string;
   sauceId?: string;
   riceNoodlePortionId?: string;
+  prepRecipeId?: string;
   name: string;
   quantity: number;
   unit: UnitType | string;
@@ -363,6 +463,7 @@ export interface RestaurantSettings {
   serviceChargeTreatment?: 'staff_pool' | 'retained';
   primaryLanguage?: 'th' | 'en';
   customPurchaseUnits?: string[];
+  centralRecipeDefaults?: CentralRecipeDefaults;
 }
 
 export interface InventoryItem {
@@ -682,6 +783,8 @@ export interface AppBackupPackage {
     stockCounts?: StockCountSnapshot[];
     baseRecipes?: CentralBaseRecipe[];
     riceNoodlePortions?: RiceNoodlePortion[];
+    prepRecipes?: PrepRecipe[];
+    centralRecipes?: CentralRecipe[];
   };
 }
 

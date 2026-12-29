@@ -531,6 +531,182 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {/* Central Recipe Defaults */}
+        <div className="bg-white/5 backdrop-blur-xl p-6 rounded-3xl border border-white/10 shadow-xl space-y-4">
+          <div className="flex items-center gap-2 border-b border-white/10 pb-3">
+            <Sparkles className="w-5 h-5 text-[#F27D26]" />
+            <div>
+              <h2 className="text-base font-bold text-white">
+                {lang === 'en'
+                  ? 'Central Recipe Default Settings'
+                  : 'ค่าเริ่มต้นระบบสูตรอาหารกลาง (Central Recipe Defaults)'}
+              </h2>
+              <p className="text-[11px] text-white/50">
+                {lang === 'en'
+                  ? 'Defaults for new recipes (overhead % by type, estimated price margin/rounding, and menu sale target food cost).'
+                  : 'กำหนดค่าเริ่มต้นเมื่อสร้างสูตรใหม่ แยกตามประเภทสูตร (สามารถปรับแก้รายสูตรได้ภายหลัง)'}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div>
+              <label className="block font-bold text-white/80 mb-1">
+                {lang === 'en' ? 'Sauce Overhead %' : 'โสหุ้ยเริ่มต้น: ซอสหลัก (%)'}
+              </label>
+              <NumericInput
+                type="number"
+                step="any"
+                min="0"
+                value={localSettings.centralRecipeDefaults?.sauceOverheadPercent ?? 30}
+                onValueChange={(val) =>
+                  setLocalSettings({
+                    ...localSettings,
+                    centralRecipeDefaults: {
+                      ...localSettings.centralRecipeDefaults,
+                      sauceOverheadPercent: Math.max(0, val),
+                    },
+                  })
+                }
+                className="w-full p-2.5 bg-black/40 border border-white/15 rounded-xl font-mono font-bold text-white focus:outline-none focus:border-[#F27D26]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-white/80 mb-1">
+                {lang === 'en' ? 'Prep Overhead %' : 'โสหุ้ยเริ่มต้น: เตรียม (%)'}
+              </label>
+              <NumericInput
+                type="number"
+                step="any"
+                min="0"
+                value={localSettings.centralRecipeDefaults?.prepOverheadPercent ?? 30}
+                onValueChange={(val) =>
+                  setLocalSettings({
+                    ...localSettings,
+                    centralRecipeDefaults: {
+                      ...localSettings.centralRecipeDefaults,
+                      prepOverheadPercent: Math.max(0, val),
+                    },
+                  })
+                }
+                className="w-full p-2.5 bg-black/40 border border-white/15 rounded-xl font-mono font-bold text-white focus:outline-none focus:border-[#F27D26]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-white/80 mb-1">
+                {lang === 'en' ? 'Menu Overhead %' : 'โสหุ้ยเริ่มต้น: เมนูขาย (%)'}
+              </label>
+              <NumericInput
+                type="number"
+                step="any"
+                min="0"
+                value={localSettings.centralRecipeDefaults?.menuOverheadPercent ?? 0}
+                onValueChange={(val) =>
+                  setLocalSettings({
+                    ...localSettings,
+                    centralRecipeDefaults: {
+                      ...localSettings.centralRecipeDefaults,
+                      menuOverheadPercent: Math.max(0, val),
+                    },
+                  })
+                }
+                className="w-full p-2.5 bg-black/40 border border-white/15 rounded-xl font-mono font-bold text-white focus:outline-none focus:border-[#F27D26]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-white/80 mb-1">
+                {lang === 'en' ? 'Estimated Margin % (Sauce/Prep)' : 'มาร์จิ้น "โดยประมาณ" (%)'}
+              </label>
+              <NumericInput
+                type="number"
+                step="any"
+                min="0"
+                value={localSettings.centralRecipeDefaults?.approxMarginPercent ?? 30}
+                onValueChange={(val) =>
+                  setLocalSettings({
+                    ...localSettings,
+                    centralRecipeDefaults: {
+                      ...localSettings.centralRecipeDefaults,
+                      approxMarginPercent: Math.max(0, val),
+                    },
+                  })
+                }
+                className="w-full p-2.5 bg-black/40 border border-white/15 rounded-xl font-mono font-bold text-white focus:outline-none focus:border-[#F27D26]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-white/80 mb-1">
+                {lang === 'en' ? 'Estimated Rounding Unit (THB)' : 'หน่วยปัด "โดยประมาณ" (บาท)'}
+              </label>
+              <NumericInput
+                type="number"
+                step="1"
+                min="1"
+                value={localSettings.centralRecipeDefaults?.approxRoundingStep ?? 10}
+                onValueChange={(val) =>
+                  setLocalSettings({
+                    ...localSettings,
+                    centralRecipeDefaults: {
+                      ...localSettings.centralRecipeDefaults,
+                      approxRoundingStep: Math.max(1, val || 10),
+                    },
+                  })
+                }
+                className="w-full p-2.5 bg-black/40 border border-white/15 rounded-xl font-mono font-bold text-white focus:outline-none focus:border-[#F27D26]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-white/80 mb-1">
+                {lang === 'en' ? 'Menu Target Food Cost %' : 'เป้า Food Cost เมนูขาย (%)'}
+              </label>
+              <NumericInput
+                type="number"
+                step="any"
+                min="1"
+                max="100"
+                value={localSettings.centralRecipeDefaults?.menuTargetFoodCostPercent ?? 35}
+                onValueChange={(val) =>
+                  setLocalSettings({
+                    ...localSettings,
+                    centralRecipeDefaults: {
+                      ...localSettings.centralRecipeDefaults,
+                      menuTargetFoodCostPercent: Math.max(1, val || 35),
+                    },
+                  })
+                }
+                className="w-full p-2.5 bg-black/40 border border-white/15 rounded-xl font-mono font-bold text-white focus:outline-none focus:border-[#F27D26]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-white/80 mb-1">
+                {lang === 'en' ? 'Suggested Price Rounding Unit (THB)' : 'หน่วยปัดราคาขายแนะนำ (บาท)'}
+              </label>
+              <NumericInput
+                type="number"
+                step="1"
+                min="1"
+                value={localSettings.centralRecipeDefaults?.menuPriceRoundingStep ?? 5}
+                onValueChange={(val) =>
+                  setLocalSettings({
+                    ...localSettings,
+                    centralRecipeDefaults: {
+                      ...localSettings.centralRecipeDefaults,
+                      menuPriceRoundingStep: Math.max(1, val || 5),
+                    },
+                  })
+                }
+                className="w-full p-2.5 bg-black/40 border border-white/15 rounded-xl font-mono font-bold text-white focus:outline-none focus:border-[#F27D26]"
+              />
+            </div>
+          </div>
+        </div>
+
         {/* Roles & Permissions */}
         <div className="bg-white/5 backdrop-blur-xl p-6 rounded-3xl border border-white/10 shadow-xl space-y-4">
           <div className="flex items-center gap-2 border-b border-white/10 pb-3">
