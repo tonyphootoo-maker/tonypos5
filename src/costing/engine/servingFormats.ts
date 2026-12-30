@@ -566,11 +566,9 @@ export function calculateVariantForFormat(params: {
   });
 
   const centralCostNum = rawBaseCentralCost * effectiveBaseMult;
-  const extraCostNum =
-    localOverride?.extraCost !== undefined
-      ? Math.max(0, localOverride.extraCost)
-      : Math.max(0, savedOverride?.extraCost ?? 0);
-  const totalRawMaterialCostNum = proteinCostNum + centralCostNum + extraCostNum;
+  // Extra cost column removed from UI; keep at 0 so no hidden saved value affects totals
+  const extraCostNum = 0;
+  const totalRawMaterialCostNum = proteinCostNum + centralCostNum;
 
   // Selling prices & suggested prices
   const baseSellingPrice =

@@ -257,7 +257,7 @@ describe('calculateVariantForFormat (7 serving formats)', () => {
     });
     expect(boxSpec.proteinQty).toBe(150);
     expect(boxSpec.proteinCost).toBeCloseTo(18, 2);
-    expect(boxSpec.extraCost).toBe(10);
+    expect(boxSpec.extraCost).toBe(0);
     expect(boxSpec.packagingCost).toBe(7);
     expect(boxSpec.sellingPrice).toBe(95);
     expect(boxSpec.isCustomProteinQty).toBe(true);

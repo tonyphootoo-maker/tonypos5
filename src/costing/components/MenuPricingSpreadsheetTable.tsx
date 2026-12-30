@@ -883,7 +883,7 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                     {isEn ? 'Menu Info' : 'ข้อมูลเมนู'}
                   </th>
                   <th
-                    colSpan={activeFormatMeta.hasPackaging ? 10 : 9}
+                    colSpan={activeFormatMeta.hasPackaging ? 9 : 8}
                     className="bg-[#FFF9C4] text-stone-950 font-black border-r border-black py-1"
                   >
                     {isEn
@@ -990,10 +990,6 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                       ×{activeFormatDefaults.baseIngredientMultiplier}
                       {activeFormatDefaults.excludeRice ? (isEn ? ' (no rice)' : ' (ไม่รวมข้าว)') : ''}
                     </div>
-                  </th>
-                  <th className="py-2.5 px-2 bg-[#FFE0B2] text-stone-900 border-r border-black min-w-[72px]">
-                    <div>{isEn ? 'Extra Cost' : 'เพิ่มพิเศษ'}</div>
-                    <div className="text-[10px] text-stone-700">{isEn ? '(฿) ✏️' : '(บาท) ✏️'}</div>
                   </th>
                   <th className="py-2.5 px-2 bg-white text-stone-900 border-r border-black min-w-[75px]">
                     <div>{isEn ? 'Total Raw' : 'รวมวัตถุดิบ'}</div>
@@ -1286,18 +1282,6 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                             ({calc.rawBaseCentralCost.toFixed(1)}×{calc.baseIngredientMultiplier})
                           </div>
                         )}
-                      </td>
-
-                      <td className="p-1 bg-[#FFF8E1] border-r border-black">
-                        <NumericInput
-                          min="0"
-                          step="0.5"
-                          value={calc.extraCost}
-                          onValueChange={(val) =>
-                            handleFormatFieldChange(v.id, activeFormatKey, 'extraCost', val)
-                          }
-                          className="w-14 px-1 py-0.5 text-center font-bold text-stone-900 bg-white border border-amber-400 rounded focus:outline-none focus:ring-1 focus:ring-amber-600 text-xs font-mono"
-                        />
                       </td>
 
                       <td className="py-2 px-2 bg-white text-stone-900 font-bold border-r border-black">
