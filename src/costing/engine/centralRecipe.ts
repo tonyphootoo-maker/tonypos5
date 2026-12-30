@@ -242,7 +242,7 @@ export interface CentralRecipeComputed {
  * Resolve ingredient's purchaseQty normalized to usageUnit (handles kg->g, L->ml, piecesPerPurchaseUnit)
  * matching the existing Ingredient DB structure without modifying it.
  */
-function resolveIngredientPurchaseInfo(ing: Ingredient): {
+export function resolveIngredientPurchaseInfo(ing: Ingredient): {
   purchaseQty: number;
   purchaseUnit: string;
   rawPurchaseQty: number;

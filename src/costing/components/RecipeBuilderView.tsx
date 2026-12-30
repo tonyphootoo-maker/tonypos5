@@ -37,6 +37,7 @@ import {
 } from '../engine/prepRecipe';
 import { PrepRecipeSection } from './PrepRecipeSection';
 import { CentralRecipeSheetView } from './CentralRecipeSheetView';
+import { DishMatrixCostingView } from './DishMatrixCostingView';
 import {
   MenuItem,
   Ingredient,
@@ -50,6 +51,7 @@ import {
   RiceNoodlePortion,
   PrepRecipe,
   CentralRecipe,
+  DishMatrixRecipe,
 } from '../types';
 import { INITIAL_RICE_NOODLE_PORTIONS } from '../data/initialData';
 import {
@@ -108,6 +110,7 @@ interface RecipeBuilderViewProps {
   riceNoodlePortions?: RiceNoodlePortion[];
   prepRecipes?: PrepRecipe[];
   centralRecipes?: CentralRecipe[];
+  dishMatrices?: DishMatrixRecipe[];
   settings: RestaurantSettings;
   lang?: 'th' | 'en';
   initialVariantId?: string;
@@ -116,7 +119,7 @@ interface RecipeBuilderViewProps {
   onTargetApplied?: () => void;
   returnOriginLabel?: string;
   onReturnToOrigin?: () => void;
-  initialTab?: 'FOOD' | 'SAUCE' | 'RICE_NOODLES' | 'PREP';
+  initialTab?: 'FOOD' | 'DISH_COST' | 'SAUCE' | 'RICE_NOODLES' | 'PREP';
   onSaveVariantRecipe: (menuId: string, variantId: string, recipeItems: RecipeItem[]) => void;
   onSaveSauce?: (sauce: Sauce) => void;
   onSaveMenu?: (menu: MenuItem) => void;
@@ -128,6 +131,8 @@ interface RecipeBuilderViewProps {
   onDeletePrepRecipe?: (prepRecipeId: string) => void;
   onSaveCentralRecipe?: (recipe: CentralRecipe) => void;
   onDeleteCentralRecipe?: (recipeId: string) => void;
+  onSaveDishMatrix?: (matrix: DishMatrixRecipe) => void;
+  onDeleteDishMatrix?: (matrixId: string) => void;
   onSaveSettings?: (updated: RestaurantSettings) => void;
 }
 
@@ -139,6 +144,7 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   riceNoodlePortions: propRiceNoodlePortions,
   prepRecipes: propPrepRecipes,
   centralRecipes: propCentralRecipes,
+  dishMatrices: propDishMatrices,
   settings,
   lang: propLang,
   initialVariantId,
@@ -159,6 +165,8 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   onDeletePrepRecipe,
   onSaveCentralRecipe,
   onDeleteCentralRecipe,
+  onSaveDishMatrix,
+  onDeleteDishMatrix,
   onSaveSettings,
 }) => {
   void calculateVariantCostBreakdown;
@@ -166,11 +174,16 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   void onSaveMenu;
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
-  // Primary Tabs
-  const [activeTab, setActiveTab] = useState<'FOOD' | 'SAUCE' | 'RICE_NOODLES' | 'PREP'>(initialTab || 'FOOD');
+  // Primary Tabs (legacy SAUCE / RICE_NOODLES / PREP tabs removed from UI; data preserved)
+  const [activeTab, setActiveTab] = useState<'FOOD' | 'DISH_COST' | 'SAUCE' | 'RICE_NOODLES' | 'PREP'>(
+    initialTab === 'DISH_COST' ? 'DISH_COST' : 'FOOD'
+  );
   const [foodViewMode, setFoodViewMode] = useState<'SHEET' | 'LEGACY'>('SHEET');
+  void setFoodViewMode;
   const [localFallbackCentralRecipes, setLocalFallbackCentralRecipes] = useState<CentralRecipe[]>([]);
   const centralRecipesList = propCentralRecipes ?? localFallbackCentralRecipes;
+  const [localFallbackDishMatrices, setLocalFallbackDishMatrices] = useState<DishMatrixRecipe[]>([]);
+  const dishMatricesList = propDishMatrices ?? localFallbackDishMatrices;
 
   const handleSaveCentralRecipeInternal = (recipe: CentralRecipe) => {
     if (onSaveCentralRecipe) {
@@ -191,9 +204,30 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
     }
   };
 
+  const handleSaveDishMatrixInternal = (matrix: DishMatrixRecipe) => {
+    if (onSaveDishMatrix) {
+      onSaveDishMatrix(matrix);
+    } else {
+      setLocalFallbackDishMatrices((prev) => {
+        const exists = prev.some((m) => m.id === matrix.id);
+        return exists ? prev.map((m) => (m.id === matrix.id ? matrix : m)) : [...prev, matrix];
+      });
+    }
+  };
+
+  const handleDeleteDishMatrixInternal = (matrixId: string) => {
+    if (onDeleteDishMatrix) {
+      onDeleteDishMatrix(matrixId);
+    } else {
+      setLocalFallbackDishMatrices((prev) => prev.filter((m) => m.id !== matrixId));
+    }
+  };
+
   React.useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
+    if (initialTab === 'DISH_COST') {
+      setActiveTab('DISH_COST');
+    } else if (initialTab) {
+      setActiveTab('FOOD');
     }
   }, [initialTab]);
 
@@ -1456,69 +1490,39 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
           </div>
 
           {/* Primary Tabs Navigation */}
-        <div className="flex flex-wrap bg-black/40 border border-white/15 p-1 rounded-2xl">
+        <div className="flex flex-wrap bg-black/40 border border-white/15 p-1 rounded-2xl gap-1">
           <button
             type="button"
             onClick={() => setActiveTab('FOOD')}
             className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'FOOD'
                 ? 'bg-[#F27D26] text-black shadow-md shadow-[#F27D26]/20'
-                : 'text-white/60 hover:text-white'
+                : 'text-white/75 hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'en'
+                ? `Central Recipes (${centralRecipesList.length})`
+                : `คลังสูตรอาหารกลาง (${centralRecipesList.length})`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('DISH_COST')}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'DISH_COST'
+                ? 'bg-[#F27D26] text-black shadow-md shadow-[#F27D26]/20'
+                : 'text-white/75 hover:text-white'
             }`}
           >
             <UtensilsCrossed className="w-3.5 h-3.5" />
             <span>
               {lang === 'en'
-                ? 'Step 4: Base Recipe Repository'
-                : 'ขั้นตอนที่ 4: คลังสูตรอาหารกลาง (Base Recipe Repository)'}
+                ? `Per-Dish Costing Matrix (${dishMatricesList.length})`
+                : `คำนวณต้นทุนอาหารต่อจาน (แยกเนื้อสัตว์) (${dishMatricesList.length})`}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('PREP')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'PREP'
-                ? 'bg-[#F27D26] text-black shadow-md shadow-[#F27D26]/20'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            <ChefHat className="w-3.5 h-3.5" />
-            <span>
-              {lang === 'en'
-                ? `Prep Recipes (${prepRecipesList.length})`
-                : `สูตรเตรียม (Prep Recipe) (${prepRecipesList.length})`}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('SAUCE')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'SAUCE'
-                ? 'bg-[#F27D26] text-black shadow-md shadow-[#F27D26]/20'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            <FlaskConical className="w-3.5 h-3.5" />
-            <span>
-              {lang === 'en'
-                ? 'Step 3: Sauce & Broth Batches'
-                : 'ขั้นตอนที่ 3: ซอสและน้ำซุปกลาง (Sauce Batches)'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('RICE_NOODLES')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'RICE_NOODLES'
-                ? 'bg-[#F27D26] text-black shadow-md shadow-[#F27D26]/20'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            <Wheat className="w-3.5 h-3.5" />
-            <span>{lang === 'en' ? 'Rice & Noodles (Yield & Portions)' : 'ข้าวและเส้น (Yield & Portions)'}</span>
           </button>
         </div>
         </div>
@@ -1574,38 +1578,6 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
       {/* ========================================================= */}
       {activeTab === 'FOOD' && (
         <div className="space-y-4">
-          {/* Switcher between New Excel-style Central Recipe System & Legacy Base Recipes */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex bg-[#FAF6EF] border border-[#D6CEBE] p-1 rounded-xl gap-1">
-              <button
-                type="button"
-                onClick={() => setFoodViewMode('SHEET')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-                  foodViewMode === 'SHEET'
-                    ? 'bg-[#F27D26] text-stone-950 shadow'
-                    : 'bg-white text-stone-700 hover:bg-orange-50 hover:text-stone-950 border border-transparent'
-                }`}
-              >
-                {lang === 'en'
-                  ? `Central Recipe Sheet (${centralRecipesList.length})`
-                  : `ระบบสูตรอาหารกลาง (Excel) (${centralRecipesList.length})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setFoodViewMode('LEGACY')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-                  foodViewMode === 'LEGACY'
-                    ? 'bg-[#F27D26] text-stone-950 shadow'
-                    : 'bg-white text-stone-700 hover:bg-orange-50 hover:text-stone-950 border border-transparent'
-                }`}
-              >
-                {lang === 'en'
-                  ? `Classic Base Recipes (${baseRecipes.length})`
-                  : `สูตรกลางแบบเดิม (${baseRecipes.length})`}
-              </button>
-            </div>
-          </div>
-
           {foodViewMode === 'SHEET' ? (
             <CentralRecipeSheetView
               recipes={centralRecipesList}
@@ -2299,6 +2271,21 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
       {/* ========================================================= */}
       {/* TAB 2: MAIN SAUCES (ซอสหลัก)                                */}
       {/* ========================================================= */}
+      {/* ========================================================= */}
+      {/* TAB 2: PER-DISH PROTEIN MATRIX COSTING                     */}
+      {/* ========================================================= */}
+      {activeTab === 'DISH_COST' && (
+        <DishMatrixCostingView
+          matrices={dishMatricesList}
+          ingredients={ingredients}
+          centralRecipes={centralRecipesList}
+          settings={settings}
+          lang={lang}
+          onSaveMatrix={handleSaveDishMatrixInternal}
+          onDeleteMatrix={handleDeleteDishMatrixInternal}
+        />
+      )}
+
       {activeTab === 'SAUCE' && (
         <div className="space-y-4">
           <div className="bg-white/5 backdrop-blur-xl border border-white/10 p-4 rounded-3xl flex items-center justify-end">

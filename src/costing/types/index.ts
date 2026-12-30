@@ -211,6 +211,75 @@ export interface CentralRecipeDefaults {
   menuPriceRoundingStep?: number;
 }
 
+export type DishMatrixFormatKey =
+  | 'RICE_REGULAR'
+  | 'RICE_SPECIAL'
+  | 'ALACARTE_REGULAR'
+  | 'ALACARTE_SPECIAL'
+  | 'BOX_REGULAR'
+  | 'BOX_SPECIAL'
+  | 'GRAB_FOOD';
+
+export type DishMatrixFormatGroup = 'RICE' | 'ALACARTE' | 'BOX' | 'GRAB';
+
+export interface DishMatrixFormatConfig {
+  key: DishMatrixFormatKey;
+  label: string;
+  group: DishMatrixFormatGroup;
+  enabled: boolean;
+  /** Multiplier applied to shared baseItems quantities (e.g. 1.0 regular, 1.5 special) */
+  baseMultiplier: number;
+  /** Extra ingredients unique to this format (e.g. steamed rice, packaging box, fried egg) */
+  extraItems: CentralRecipeItem[];
+  /** Additional flat packaging cost (THB) per dish */
+  packagingCost: number;
+  /** Delivery GP / commission percent (used for GRAB_FOOD or any delivery format) */
+  commissionPercent: number;
+}
+
+export interface DishMatrixProteinExtraItem {
+  id: string;
+  sourceType: 'INGREDIENT' | 'RECIPE';
+  ingredientId?: string;
+  subRecipeId?: string;
+  quantitiesByFormat: Partial<Record<DishMatrixFormatKey, number>>;
+  usageUnit?: string;
+  labelSnapshot?: string;
+}
+
+export interface DishMatrixProteinRow {
+  id: string;
+  label: string;
+  sourceType: 'INGREDIENT' | 'RECIPE';
+  ingredientId?: string;
+  subRecipeId?: string;
+  quantitiesByFormat: Partial<Record<DishMatrixFormatKey, number>>;
+  sellingPricesByFormat: Partial<Record<DishMatrixFormatKey, number>>;
+  usageUnit?: string;
+  labelSnapshot?: string;
+  /** Optional additional protein sources for combo rows (e.g. ทะเล = กุ้ง + ปลาหมึก) */
+  extraProteinItems?: DishMatrixProteinExtraItem[];
+}
+
+export interface DishMatrixRecipe {
+  id: string;
+  orderNumber: number;
+  thaiName: string;
+  englishName?: string;
+  notes?: string;
+  date: string;
+  /** Shared base ingredients (NO protein yet!) */
+  baseItems: CentralRecipeItem[];
+  /** Optional dish-level overhead % (defaults to 0% to avoid double-counting sauce/prep overhead) */
+  overheadPercent: number;
+  targetFoodCostPercent?: number;
+  priceRoundingStep?: number;
+  formats: DishMatrixFormatConfig[];
+  proteinRows: DishMatrixProteinRow[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PrepRecipe {
   id: string;
   name: string;
@@ -788,6 +857,7 @@ export interface AppBackupPackage {
     riceNoodlePortions?: RiceNoodlePortion[];
     prepRecipes?: PrepRecipe[];
     centralRecipes?: CentralRecipe[];
+    dishMatrices?: DishMatrixRecipe[];
   };
 }
 

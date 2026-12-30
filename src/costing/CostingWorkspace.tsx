@@ -29,6 +29,7 @@ import {
   RiceNoodlePortion,
   PrepRecipe,
   CentralRecipe,
+  DishMatrixRecipe,
 } from './types';
 import { syncPrepRecipeToBaseRecipes } from './engine/prepRecipe';
 import {
@@ -174,6 +175,9 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
   );
   const [centralRecipes, setCentralRecipes] = useState<CentralRecipe[]>(() =>
     StorageService.getCentralRecipes()
+  );
+  const [dishMatrices, setDishMatrices] = useState<DishMatrixRecipe[]>(() =>
+    StorageService.getDishMatrices()
   );
   const [prepRecipesCloudLoaded, setPrepRecipesCloudLoaded] = useState<boolean>(false);
   const [centralRecipesCloudLoaded, setCentralRecipesCloudLoaded] = useState<boolean>(false);
@@ -512,6 +516,20 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             setCentralRecipesCloudLoaded(true);
           },
           (err) => setCloudError(err.message)
+        ),
+        FirebaseSyncService.subscribeUserCollection<DishMatrixRecipe>(
+          user.uid,
+          COST_COLLECTIONS.DISH_MATRICES,
+          (items) => {
+            const sorted = [...items].sort(
+              (a, b) =>
+                (Number(a.orderNumber) || 0) - (Number(b.orderNumber) || 0) ||
+                String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+            );
+            setDishMatrices(sorted);
+            StorageService.saveDishMatrices(sorted);
+          },
+          (err) => setCloudError(err.message)
         )
       );
 
@@ -552,6 +570,7 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
   useEffect(() => { StorageService.saveRiceNoodlePortions(riceNoodlePortions); }, [riceNoodlePortions]);
   useEffect(() => { StorageService.savePrepRecipes(prepRecipes); }, [prepRecipes]);
   useEffect(() => { StorageService.saveCentralRecipes(centralRecipes); }, [centralRecipes]);
+  useEffect(() => { StorageService.saveDishMatrices(dishMatrices); }, [dishMatrices]);
 
   // Non-destructive one-time migration: convert existing PrepRecipes into CentralRecipe ('PREP') without deleting originals
   const prepMigrationCheckedRef = React.useRef<string | null>(null);
@@ -1010,6 +1029,32 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
     FirebaseSyncService.deleteUserDoc(user.uid, COST_COLLECTIONS.CENTRAL_RECIPES, recipeId);
   };
 
+  const handleSaveDishMatrix = (matrix: DishMatrixRecipe) => {
+    setDishMatrices((prev) => {
+      const exists = prev.some((m) => m.id === matrix.id);
+      const next = exists
+        ? prev.map((m) => (m.id === matrix.id ? matrix : m))
+        : [...prev, matrix];
+      const sorted = [...next].sort(
+        (a, b) =>
+          (Number(a.orderNumber) || 0) - (Number(b.orderNumber) || 0) ||
+          String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+      );
+      StorageService.saveDishMatrices(sorted);
+      return sorted;
+    });
+    FirebaseSyncService.saveUserDoc(user.uid, COST_COLLECTIONS.DISH_MATRICES, matrix.id, matrix);
+  };
+
+  const handleDeleteDishMatrix = (matrixId: string) => {
+    setDishMatrices((prev) => {
+      const next = prev.filter((m) => m.id !== matrixId);
+      StorageService.saveDishMatrices(next);
+      return next;
+    });
+    FirebaseSyncService.deleteUserDoc(user.uid, COST_COLLECTIONS.DISH_MATRICES, matrixId);
+  };
+
   const handleSavePurchase = (purchase: PurchaseRecord) => {
     const ing = ingredients.find((i) => i.id === purchase.ingredientId);
     const enrichedPurchase: PurchaseRecord = {
@@ -1370,6 +1415,7 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             riceNoodlePortions={riceNoodlePortions}
             prepRecipes={prepRecipes}
             centralRecipes={centralRecipes}
+            dishMatrices={dishMatrices}
             settings={settings}
             lang={lang}
             initialVariantId={recipeNavTarget?.variantId}
@@ -1396,6 +1442,8 @@ export const CostingWorkspace: React.FC<CostingWorkspaceProps> = ({
             onDeletePrepRecipe={handleDeletePrepRecipe}
             onSaveCentralRecipe={handleSaveCentralRecipe}
             onDeleteCentralRecipe={handleDeleteCentralRecipe}
+            onSaveDishMatrix={handleSaveDishMatrix}
+            onDeleteDishMatrix={handleDeleteDishMatrix}
             onSaveSettings={(updated) => handleSaveSettings(updated, false)}
           />
         )}
