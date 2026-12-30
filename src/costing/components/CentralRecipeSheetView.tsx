@@ -85,6 +85,15 @@ function createEmptyCentralRecipe(
   };
 }
 
+function sumUsageQty(items: CentralRecipeItem[]): number {
+  const raw = items.reduce((sum, it) => {
+    const q = Number(it.usageQty);
+    return Number.isFinite(q) && q > 0 ? sum + q : sum;
+  }, 0);
+  // Avoid floating-point artifacts like 0.1 + 0.2 = 0.30000000000000004
+  return Math.round(raw * 10000) / 10000;
+}
+
 export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   recipes,
   ingredients,
@@ -150,6 +159,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   const [isNewDraft, setIsNewDraft] = useState(false);
   const [saveNotice, setSaveNotice] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [yieldManualOverride, setYieldManualOverride] = useState(false);
 
   // Delete confirmation & reference blocker modal
   const [deleteTarget, setDeleteTarget] = useState<CentralRecipe | null>(null);
@@ -367,10 +377,17 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     const nextOrder = recipes.reduce((max, r) => Math.max(max, Number(r.orderNumber) || 0), 0) + 1;
     setDraft(createEmptyCentralRecipe(type, nextOrder, settings, categoryKey));
     setIsNewDraft(true);
+    setYieldManualOverride(false);
     setFormError(null);
   };
 
   const handleOpenEditRecipe = (recipe: CentralRecipe) => {
+    const itemSum = sumUsageQty(recipe.items || []);
+    const savedYield = Number(recipe.actualYieldGrams ?? 0);
+    const hasManualDiff =
+      recipe.type !== 'MENU' &&
+      savedYield > 0 &&
+      Math.abs(savedYield - itemSum) > 0.0001;
     setDraft({
       ...structuredClone(recipe),
       groups:
@@ -380,6 +397,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       salesChannels: recipe.salesChannels ? [...recipe.salesChannels] : [],
     });
     setIsNewDraft(false);
+    setYieldManualOverride(hasManualDiff);
     setFormError(null);
   };
 
@@ -455,6 +473,20 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     setDeleteTarget(null);
   };
 
+  const applyItemsUpdate = (
+    current: CentralRecipe,
+    nextItems: CentralRecipeItem[]
+  ): CentralRecipe => {
+    if (current.type === 'MENU' || yieldManualOverride) {
+      return { ...current, items: nextItems };
+    }
+    return {
+      ...current,
+      items: nextItems,
+      actualYieldGrams: sumUsageQty(nextItems),
+    };
+  };
+
   const handleAddRow = () => {
     if (!draft) return;
     const defaultGroup =
@@ -469,7 +501,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       usageQty: 0,
       usageUnit: 'g',
     };
-    setDraft({ ...draft, items: [...draft.items, newItem] });
+    setDraft(applyItemsUpdate(draft, [...draft.items, newItem]));
     setPickerRowId(newItem.id);
     setPickerTab('INGREDIENT');
     setPickerSearch('');
@@ -477,18 +509,14 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
 
   const handleUpdateRow = (rowId: string, patch: Partial<CentralRecipeItem>) => {
     if (!draft) return;
-    setDraft({
-      ...draft,
-      items: draft.items.map((it) => (it.id === rowId ? { ...it, ...patch } : it)),
-    });
+    const nextItems = draft.items.map((it) => (it.id === rowId ? { ...it, ...patch } : it));
+    setDraft(applyItemsUpdate(draft, nextItems));
   };
 
   const handleDeleteRow = (rowId: string) => {
     if (!draft) return;
-    setDraft({
-      ...draft,
-      items: draft.items.filter((it) => it.id !== rowId),
-    });
+    const nextItems = draft.items.filter((it) => it.id !== rowId);
+    setDraft(applyItemsUpdate(draft, nextItems));
   };
 
   // Optional Sales Channels (Phase 2 — NO default commission!)
@@ -554,6 +582,25 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   }, [recipes, pickerSearch]);
 
   const draftComputed = draft ? computedMap.get(draft.id) : null;
+
+  const draftTotalUsageQty = useMemo(
+    () => (draft ? sumUsageQty(draft.items) : 0),
+    [draft]
+  );
+
+  const draftUsageUnitsSummary = useMemo(() => {
+    if (!draftComputed || draftComputed.rows.length === 0) return '';
+    const unique = Array.from(
+      new Set(
+        draftComputed.rows
+          .map((r) => (r.usageUnit || '').trim())
+          .filter(Boolean)
+      )
+    );
+    if (unique.length === 1) return unique[0];
+    if (unique.length > 1) return 'รวม';
+    return '';
+  }, [draftComputed]);
 
   const getTypeBadgeClass = (type: CentralRecipeType, isCustom?: boolean) => {
     if (isCustom) return 'bg-indigo-100 text-indigo-900 border-indigo-300';
@@ -1039,7 +1086,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                         : draft.overheadPercent,
                       servings: nextType === 'MENU' ? draft.servings ?? 1 : draft.servings,
                       actualYieldGrams:
-                        nextType !== 'MENU' ? draft.actualYieldGrams ?? 0 : draft.actualYieldGrams,
+                        nextType !== 'MENU'
+                          ? yieldManualOverride
+                            ? draft.actualYieldGrams ?? 0
+                            : sumUsageQty(draft.items)
+                          : draft.actualYieldGrams,
                     });
                   }}
                   className="w-full h-10 px-2.5 bg-amber-50 border border-amber-300 rounded-lg text-xs font-bold text-amber-950 cursor-pointer"
@@ -1202,15 +1253,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                                     <span className="truncate font-semibold">
                                       {rowCalc?.displayName || 'เลือกวัตถุดิบ / สูตรย่อย...'}
                                     </span>
-                                    <span
-                                      className={`shrink-0 text-[9px] px-1.5 py-0.5 rounded font-bold ${
-                                        item.sourceType === 'RECIPE'
-                                          ? 'bg-emerald-100 text-emerald-800'
-                                          : 'bg-stone-200 text-stone-700'
-                                      }`}
-                                    >
-                                      {item.sourceType === 'RECIPE' ? 'สูตรย่อย' : 'วัตถุดิบ'}
-                                    </span>
+                                    {item.sourceType === 'RECIPE' && (
+                                      <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800">
+                                        สูตรย่อย
+                                      </span>
+                                    )}
                                   </button>
                                   {rowCalc && !rowCalc.isValid && rowCalc.warningText && (
                                     <div className="mt-1 flex items-center gap-1 text-[10px] font-bold text-rose-700">
@@ -1277,6 +1324,25 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                           })
                     )}
                   </tbody>
+                  {draft.items.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-sky-100 border-t-2 border-sky-300 text-xs font-bold text-sky-950">
+                        <td colSpan={6} className="py-2 px-3 text-right border-r border-stone-300">
+                          รวมปริมาณใช้
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono font-black text-sky-950 border-r border-stone-200">
+                          {fmtQty(draftTotalUsageQty)}
+                        </td>
+                        <td className="py-2 px-2 text-center text-sky-900 border-r border-stone-200">
+                          {draftUsageUnitsSummary || '-'}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono font-black text-stone-900 border-r border-stone-300">
+                          {fmtThb2(draftComputed.ingredientSubtotal)}
+                        </td>
+                        <td className="py-2 px-1.5" />
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
 
@@ -1322,12 +1388,37 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
             {draft.type !== 'MENU' ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 items-stretch">
                 <div className="p-3 rounded-xl bg-sky-100 border border-sky-300">
-                  <div className="text-[10px] font-bold text-sky-900">ปริมาณได้จริง (กรัม) *</div>
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="text-[10px] font-bold text-sky-900">ปริมาณได้จริง (กรัม) *</div>
+                    {yieldManualOverride &&
+                      Math.abs(Number(draft.actualYieldGrams ?? 0) - draftTotalUsageQty) > 0.0001 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setYieldManualOverride(false);
+                            setDraft({ ...draft, actualYieldGrams: draftTotalUsageQty });
+                          }}
+                          className="text-[9px] font-bold text-sky-800 hover:text-sky-950 underline cursor-pointer shrink-0"
+                          title="คืนค่าเป็นผลรวมปริมาณใช้จากตาราง"
+                        >
+                          ใช้ผลรวม ({fmtQty(draftTotalUsageQty)})
+                        </button>
+                      )}
+                  </div>
                   <NumericInput
                     type="number"
                     step="any"
                     value={draft.actualYieldGrams ?? 0}
-                    onValueChange={(val) => setDraft({ ...draft, actualYieldGrams: val })}
+                    onValueChange={(val) => {
+                      const differsFromCurrent =
+                        Math.abs(val - Number(draft.actualYieldGrams ?? 0)) > 0.0001;
+                      const differsFromSum =
+                        Math.abs(val - draftTotalUsageQty) > 0.0001;
+                      if (differsFromCurrent && differsFromSum) {
+                        setYieldManualOverride(true);
+                      }
+                      setDraft({ ...draft, actualYieldGrams: val });
+                    }}
                     placeholder="2770"
                     className="w-full mt-1 px-2.5 py-1.5 bg-white border border-sky-400 rounded-lg text-right font-mono font-bold text-base text-sky-950 outline-none"
                   />
