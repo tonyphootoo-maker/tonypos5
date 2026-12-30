@@ -14,7 +14,6 @@ import {
   GripVertical,
   ArrowLeft,
   ArrowUpDown,
-  FolderPlus,
   Store,
   BookOpen,
 } from 'lucide-react';
@@ -154,12 +153,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
 
   // Delete confirmation & reference blocker modal
   const [deleteTarget, setDeleteTarget] = useState<CentralRecipe | null>(null);
-
-  // Group management modal inside recipe card
-  const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [editingGroupIndex, setEditingGroupIndex] = useState<number | null>(null);
-  const [editingGroupText, setEditingGroupText] = useState('');
 
   // Searchable source picker modal (Ingredient DB or Sub-Recipe)
   const [pickerRowId, setPickerRowId] = useState<string | null>(null);
@@ -462,22 +455,17 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     setDeleteTarget(null);
   };
 
-  // Draft row operations
-  const draftGroups = useMemo(
-    () =>
-      draft?.groups && draft.groups.length > 0
-        ? draft.groups
-        : [...DEFAULT_CENTRAL_RECIPE_GROUPS],
-    [draft?.groups]
-  );
-
-  const handleAddRow = (groupName?: string) => {
+  const handleAddRow = () => {
     if (!draft) return;
+    const defaultGroup =
+      draft.groups && draft.groups.length > 0
+        ? draft.groups[0]
+        : DEFAULT_CENTRAL_RECIPE_GROUPS[0] || '';
     const newItem: CentralRecipeItem = {
       id: `cri_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       sourceType: 'INGREDIENT',
       ingredientId: '',
-      groupName: groupName || draftGroups[0] || 'ข้าว -- เส้น',
+      groupName: defaultGroup,
       usageQty: 0,
       usageUnit: 'g',
     };
@@ -501,30 +489,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       ...draft,
       items: draft.items.filter((it) => it.id !== rowId),
     });
-  };
-
-  const handleAddGroup = () => {
-    if (!draft) return;
-    const name = newGroupName.trim();
-    if (!name || draftGroups.includes(name)) return;
-    setDraft({ ...draft, groups: [...draftGroups, name] });
-    setNewGroupName('');
-  };
-
-  const handleRenameGroup = (idx: number) => {
-    if (!draft) return;
-    const oldName = draftGroups[idx];
-    const nextName = editingGroupText.trim();
-    if (!nextName || nextName === oldName) {
-      setEditingGroupIndex(null);
-      return;
-    }
-    const nextGroups = draftGroups.map((g, i) => (i === idx ? nextName : g));
-    const nextItems = draft.items.map((it) =>
-      it.groupName === oldName ? { ...it, groupName: nextName } : it
-    );
-    setDraft({ ...draft, groups: nextGroups, items: nextItems });
-    setEditingGroupIndex(null);
   };
 
   // Optional Sales Channels (Phase 2 — NO default commission!)
@@ -590,25 +554,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   }, [recipes, pickerSearch]);
 
   const draftComputed = draft ? computedMap.get(draft.id) : null;
-
-  // Group items in draft, hiding empty groups
-  const groupedDraftItems = useMemo(() => {
-    if (!draft) return [];
-    const known = new Set(draftGroups);
-    const orderedGroups = [...draftGroups];
-    for (const it of draft.items) {
-      if (it.groupName && !known.has(it.groupName)) {
-        known.add(it.groupName);
-        orderedGroups.push(it.groupName);
-      }
-    }
-    return orderedGroups
-      .map((groupName) => ({
-        groupName,
-        items: draft.items.filter((it) => (it.groupName || orderedGroups[0]) === groupName),
-      }))
-      .filter((g) => g.items.length > 0);
-  }, [draft, draftGroups]);
 
   const getTypeBadgeClass = (type: CentralRecipeType, isCustom?: boolean) => {
     if (isCustom) return 'bg-indigo-100 text-indigo-900 border-indigo-300';
@@ -1026,14 +971,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   <span>บันทึกแล้ว</span>
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => setIsGroupModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-xs font-bold cursor-pointer"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-                <span>จัดการกลุ่มวัตถุดิบ</span>
-              </button>
               {!isNewDraft && (
                 <button
                   type="button"
@@ -1171,7 +1108,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               </div>
             </div>
 
-            {/* Excel Ingredient Table (2 column groups + section headers) */}
+            {/* Excel Ingredient Table (2 column groups) */}
             <div className="rounded-xl border border-stone-300 overflow-hidden bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-stone-100 border-b border-stone-300">
                 <span className="text-xs font-bold text-stone-800">
@@ -1188,13 +1125,10 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               </div>
 
               <div className="overflow-x-auto">
-                <table className="central-recipe-table w-full text-xs border-collapse min-w-[980px]">
+                <table className="central-recipe-table w-full text-xs border-collapse min-w-[860px]">
                   <thead>
                     <tr className="text-[11px] font-bold text-center border-b border-stone-300">
-                      <th rowSpan={2} className="py-2 px-2 bg-stone-200 text-stone-800 border-r border-stone-300 w-36">
-                        กลุ่ม
-                      </th>
-                      <th rowSpan={2} className="py-2 px-2.5 bg-stone-200 text-stone-800 border-r border-stone-300 text-left min-w-[210px]">
+                      <th rowSpan={2} className="py-2 px-2.5 bg-stone-200 text-stone-800 border-r border-stone-300 text-left min-w-[220px]">
                         วัตถุดิบ / สูตรย่อย
                       </th>
                       <th colSpan={5} className="py-1.5 px-2 bg-amber-200 text-amber-950 border-r border-stone-300">
@@ -1235,58 +1169,23 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {groupedDraftItems.length === 0 ? (
+                    {draft.items.length === 0 ? (
                       <tr>
-                        <td colSpan={11} className="py-8 text-center text-stone-400">
+                        <td colSpan={10} className="py-8 text-center text-stone-400">
                           ยังไม่มีรายการวัตถุดิบ — กดปุ่ม "+ เพิ่มแถววัตถุดิบ" ด้านบน
                         </td>
                       </tr>
                     ) : (
-                      groupedDraftItems.map((group) => (
-                        <React.Fragment key={group.groupName}>
-                          {/* Orange/Yellow Group Divider Row (auto-hidden when empty!) */}
-                          <tr className="bg-gradient-to-r from-amber-200 to-orange-200 border-y border-orange-300">
-                            <td colSpan={10} className="py-1.5 px-3 font-bold text-orange-950 text-xs">
-                              {group.groupName}
-                            </td>
-                            <td className="py-1 px-1 text-center">
-                              <button
-                                type="button"
-                                onClick={() => handleAddRow(group.groupName)}
-                                className="p-1 rounded hover:bg-orange-300/60 text-orange-900 cursor-pointer"
-                                title={`เพิ่มแถวในกลุ่ม "${group.groupName}"`}
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-
-                          {group.items.map((item) => {
-                            const rowCalc = draftComputed.rows.find((r) => r.id === item.id);
-                            return (
-                              <tr
-                                key={item.id}
-                                className={`border-b border-stone-200 ${
-                                  rowCalc && !rowCalc.isValid ? 'bg-rose-50/70' : 'hover:bg-stone-50'
-                                }`}
-                              >
-                                <td className="py-1.5 px-1.5 border-r border-stone-200">
-                                  <select
-                                    value={item.groupName}
-                                    onChange={(e) =>
-                                      handleUpdateRow(item.id, { groupName: e.target.value })
-                                    }
-                                    className="w-full px-1.5 py-1 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-800 cursor-pointer"
-                                  >
-                                    {draftGroups.map((g) => (
-                                      <option key={g} value={g}>
-                                        {g}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </td>
-
-                                <td className="py-1.5 px-2 border-r border-stone-200">
+                      draft.items.map((item) => {
+                        const rowCalc = draftComputed.rows.find((r) => r.id === item.id);
+                        return (
+                          <tr
+                            key={item.id}
+                            className={`border-b border-stone-200 ${
+                              rowCalc && !rowCalc.isValid ? 'bg-rose-50/70' : 'hover:bg-stone-50'
+                            }`}
+                          >
+                            <td className="py-1.5 px-2 border-r border-stone-200">
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1375,9 +1274,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                                 </td>
                               </tr>
                             );
-                          })}
-                        </React.Fragment>
-                      ))
+                          })
                     )}
                   </tbody>
                 </table>
@@ -1818,84 +1715,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   );
                 })
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================= */}
-      {/* MODAL: MANAGE GROUPS (Add / Rename)                        */}
-      {/* ========================================================= */}
-      {isGroupModalOpen && draft && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="bg-[#FFFDF9] text-stone-900 rounded-2xl border border-orange-300 max-w-md w-full p-4 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-stone-200 pb-2">
-              <h3 className="font-bold text-sm">จัดการหัวข้อกลุ่มวัตถุดิบ</h3>
-              <button
-                type="button"
-                onClick={() => setIsGroupModalOpen(false)}
-                className="p-1 text-stone-500 hover:text-stone-900 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              {draftGroups.map((g, idx) => (
-                <div key={`${g}_${idx}`} className="flex items-center gap-2">
-                  {editingGroupIndex === idx ? (
-                    <>
-                      <input
-                        type="text"
-                        value={editingGroupText}
-                        onChange={(e) => setEditingGroupText(e.target.value)}
-                        className="flex-1 px-2 py-1 border border-[#F27D26] rounded text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRenameGroup(idx)}
-                        className="px-2.5 py-1 bg-emerald-600 text-white rounded text-xs font-bold cursor-pointer"
-                      >
-                        บันทึก
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <span className="flex-1 px-2.5 py-1.5 bg-amber-100 text-amber-950 rounded text-xs font-bold">
-                        {g}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingGroupIndex(idx);
-                          setEditingGroupText(g);
-                        }}
-                        className="p-1.5 text-stone-500 hover:text-[#F27D26] cursor-pointer"
-                        title="แก้ไขชื่อกลุ่ม"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2 pt-2 border-t border-stone-200">
-              <input
-                type="text"
-                value={newGroupName}
-                onChange={(e) => setNewGroupName(e.target.value)}
-                placeholder="ชื่อกลุ่มใหม่..."
-                className="flex-1 px-2.5 py-1.5 border border-stone-300 rounded-lg text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleAddGroup}
-                className="px-3 py-1.5 bg-[#F27D26] text-stone-950 rounded-lg text-xs font-bold cursor-pointer"
-              >
-                เพิ่มกลุ่ม
-              </button>
             </div>
           </div>
         </div>
