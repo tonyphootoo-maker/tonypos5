@@ -22,7 +22,6 @@ import {
   PrepRecipe,
   CentralRecipe,
   CentralRecipeTabConfig,
-  DishMatrixRecipe,
 } from '../types';
 import {
   INITIAL_SETTINGS,
@@ -67,7 +66,6 @@ const STORAGE_KEYS = {
   PREP_RECIPES: 'tonys_prep_recipes_v1',
   CENTRAL_RECIPES: 'tonys_central_recipes_v1',
   CENTRAL_RECIPE_TABS: 'tonys_central_recipe_tabs_v1',
-  DISH_MATRICES: 'tonys_dish_matrices_v1',
   LAST_BACKUP: 'tonys_last_backup_time',
   OVERHEAD_COMPAT: 'tonys-kitchen-overhead-v1',
 };
@@ -467,13 +465,6 @@ export const StorageService = {
     safeSave(STORAGE_KEYS.CENTRAL_RECIPES, recipes);
   },
 
-  getDishMatrices(): DishMatrixRecipe[] {
-    return safeLoad(STORAGE_KEYS.DISH_MATRICES, []);
-  },
-  saveDishMatrices(items: DishMatrixRecipe[]): void {
-    safeSave(STORAGE_KEYS.DISH_MATRICES, items);
-  },
-
   getCentralRecipeTabs(): CentralRecipeTabConfig[] | null {
     return safeLoad<CentralRecipeTabConfig[] | null>(STORAGE_KEYS.CENTRAL_RECIPE_TABS, null);
   },
@@ -510,7 +501,6 @@ export const StorageService = {
     safeSave(STORAGE_KEYS.RICE_NOODLE_PORTIONS, INITIAL_RICE_NOODLE_PORTIONS);
     safeSave(STORAGE_KEYS.PREP_RECIPES, []);
     safeSave(STORAGE_KEYS.CENTRAL_RECIPES, []);
-    safeSave(STORAGE_KEYS.DISH_MATRICES, []);
   },
 
   // EXPORT TO EXCEL WORKBOOK
@@ -809,7 +799,6 @@ export const StorageService = {
         riceNoodlePortions: this.getRiceNoodlePortions(),
         prepRecipes: this.getPrepRecipes(),
         centralRecipes: this.getCentralRecipes(),
-        dishMatrices: this.getDishMatrices(),
       },
     };
     return backup;
@@ -1008,10 +997,6 @@ export const StorageService = {
     if (Array.isArray(p.centralRecipes)) {
       this.saveCentralRecipes(p.centralRecipes);
       counts.centralRecipes = p.centralRecipes.length;
-    }
-    if (Array.isArray(p.dishMatrices)) {
-      this.saveDishMatrices(p.dishMatrices);
-      counts.dishMatrices = p.dishMatrices.length;
     }
 
     this.recordBackupCompleted();

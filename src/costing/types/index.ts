@@ -211,7 +211,7 @@ export interface CentralRecipeDefaults {
   menuPriceRoundingStep?: number;
 }
 
-export type DishMatrixFormatKey =
+export type ServingFormatKey =
   | 'RICE_REGULAR'
   | 'RICE_SPECIAL'
   | 'ALACARTE_REGULAR'
@@ -220,64 +220,34 @@ export type DishMatrixFormatKey =
   | 'BOX_SPECIAL'
   | 'GRAB_FOOD';
 
-export type DishMatrixFormatGroup = 'RICE' | 'ALACARTE' | 'BOX' | 'GRAB';
+export type ServingFormatGroup = 'RICE' | 'ALACARTE' | 'BOX' | 'GRAB';
 
-export interface DishMatrixFormatConfig {
-  key: DishMatrixFormatKey;
-  label: string;
-  group: DishMatrixFormatGroup;
-  enabled: boolean;
-  /** Multiplier applied to shared baseItems quantities (e.g. 1.0 regular, 1.5 special) */
-  baseMultiplier: number;
-  /** Extra ingredients unique to this format (e.g. steamed rice, packaging box, fried egg) */
-  extraItems: CentralRecipeItem[];
-  /** Additional flat packaging cost (THB) per dish */
-  packagingCost: number;
-  /** Delivery GP / commission percent (used for GRAB_FOOD or any delivery format) */
-  commissionPercent: number;
+export interface VariantFormatOverride {
+  /** Selling price (฿) for this specific format */
+  sellingPrice?: number;
+  /** Primary protein quantity override (e.g. grams or pieces for Shrimp) */
+  proteinQty?: number;
+  /** Secondary protein quantity override (e.g. second meat or Squid grams in Seafood) */
+  secondaryProteinQty?: number;
+  /** Optional multiplier override for non-protein base ingredients */
+  baseIngredientMultiplier?: number;
+  /** Packaging cost override (฿) for BOX / GRAB formats */
+  packagingCost?: number;
+  /** Optional extra cost (฿) specific to this format (e.g. extra egg/soup/topping) */
+  extraCost?: number;
 }
 
-export interface DishMatrixProteinExtraItem {
-  id: string;
-  sourceType: 'INGREDIENT' | 'RECIPE';
-  ingredientId?: string;
-  subRecipeId?: string;
-  quantitiesByFormat: Partial<Record<DishMatrixFormatKey, number>>;
-  usageUnit?: string;
-  labelSnapshot?: string;
-}
-
-export interface DishMatrixProteinRow {
-  id: string;
-  label: string;
-  sourceType: 'INGREDIENT' | 'RECIPE';
-  ingredientId?: string;
-  subRecipeId?: string;
-  quantitiesByFormat: Partial<Record<DishMatrixFormatKey, number>>;
-  sellingPricesByFormat: Partial<Record<DishMatrixFormatKey, number>>;
-  usageUnit?: string;
-  labelSnapshot?: string;
-  /** Optional additional protein sources for combo rows (e.g. ทะเล = กุ้ง + ปลาหมึก) */
-  extraProteinItems?: DishMatrixProteinExtraItem[];
-}
-
-export interface DishMatrixRecipe {
-  id: string;
-  orderNumber: number;
-  thaiName: string;
-  englishName?: string;
-  notes?: string;
-  date: string;
-  /** Shared base ingredients (NO protein yet!) */
-  baseItems: CentralRecipeItem[];
-  /** Optional dish-level overhead % (defaults to 0% to avoid double-counting sauce/prep overhead) */
-  overheadPercent: number;
-  targetFoodCostPercent?: number;
-  priceRoundingStep?: number;
-  formats: DishMatrixFormatConfig[];
-  proteinRows: DishMatrixProteinRow[];
-  createdAt: string;
-  updatedAt: string;
+export interface MenuFormatDefaultConfig {
+  /** Default multiplier for non-protein base ingredients in this format */
+  baseIngredientMultiplier?: number;
+  /** Default protein ratio when no per-variant proteinQty override is entered */
+  proteinMultiplier?: number;
+  /** Whether rice items should be excluded from base ingredient cost (default true for ALACARTE) */
+  excludeRice?: boolean;
+  /** Default packaging cost (฿) for BOX / GRAB formats */
+  packagingCost?: number;
+  /** Optional default price addon (฿) relative to base price */
+  priceAddon?: number;
 }
 
 export interface PrepRecipe {
@@ -351,6 +321,8 @@ export interface MenuVariant {
   isOutOfStock?: boolean; // POS availability flag: out of stock in kitchen
   availableChannels?: string[]; // e.g. ['DINE_IN', 'TAKEAWAY', 'GRAB', 'LINEMAN']
   baseRecipeId?: string; // Linked user-created standalone CentralBaseRecipe ID
+  /** Per-format overrides for ราดข้าว/กับข้าว/ใส่กล่องกลับบ้าน (ธรรมดา/พิเศษ) & Grab Food */
+  formatOverrides?: Partial<Record<ServingFormatKey, VariantFormatOverride>>;
   isReviewRequired?: boolean;
 }
 
@@ -411,6 +383,8 @@ export interface MenuItem {
   displayOrder?: number;
   imageId?: string;
   variants: MenuVariant[];
+  /** Per-menu defaults for 7 serving formats (ราดข้าว/กับข้าว/ใส่กล่องกลับบ้าน ธรรมดา-พิเศษ & Grab Food) */
+  formatDefaults?: Partial<Record<ServingFormatKey, MenuFormatDefaultConfig>>;
   thaiName?: string;
   englishName?: string;
   englishNameManual?: boolean;
@@ -857,7 +831,6 @@ export interface AppBackupPackage {
     riceNoodlePortions?: RiceNoodlePortion[];
     prepRecipes?: PrepRecipe[];
     centralRecipes?: CentralRecipe[];
-    dishMatrices?: DishMatrixRecipe[];
   };
 }
 

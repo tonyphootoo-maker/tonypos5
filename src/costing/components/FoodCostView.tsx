@@ -73,7 +73,11 @@ import {
 import { useLanguage } from '../../contexts/LanguageContext';
 import { convertUnit, isPieceLikeUnit } from '../engine/units';
 import { NumericInput } from './common/NumericInput';
-import { MenuPricingSpreadsheetTable } from './MenuPricingSpreadsheetTable';
+import { MenuPricingSpreadsheetTable, PricingChannelTab } from './MenuPricingSpreadsheetTable';
+import {
+  SERVING_FORMATS_META,
+  calculateVariantForFormat,
+} from '../engine/servingFormats';
 import {
   resolveVariantBaseSellingPrice,
   resolveVariantTakeawayPrice,
@@ -267,14 +271,12 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
   const isEn = lang === 'en';
   const resolvedMultipliers = resolveChannelMultipliers(settings);
   const grabMultiplier = resolvedMultipliers.grab;
-  const linemanMultiplier = resolvedMultipliers.lineman;
-  const robinhoodMultiplier = resolvedMultipliers.robinhood;
   const getPortionUnitLabel = (u: string) =>
     isEn ? (PORTION_UNIT_LABELS_EN[u] || localizeUnit(u, 'en')) : (PORTION_UNIT_LABELS_TH[u] || u);
   const [viewMode, setViewMode] = useState<'CARDS' | 'TABLE'>('CARDS');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [activeChannel, setActiveChannel] = useState<'DINE_IN' | 'GRAB' | 'LINEMAN' | 'ROBINHOOD' | 'ALL'>('DINE_IN');
+  const [activeChannel, setActiveChannel] = useState<PricingChannelTab>('RICE');
   const [activeServingMode, setActiveServingMode] = useState<'ON_RICE' | 'A_LA_CARTE'>(
     initialServingMode || 'ON_RICE'
   );
@@ -1133,13 +1135,9 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       const baseSell = resolveVariantBaseSellingPrice(menu, variant);
       const baseTakeaway = resolveVariantTakeawayPrice(menu, variant);
       const effectiveChannelPrice =
-        activeChannel === 'LINEMAN'
-          ? (typeof variant.linemanPrice === 'number' && variant.linemanPrice > 0
-              ? variant.linemanPrice
-              : computeChannelPriceFromMultiplier(baseTakeaway, linemanMultiplier))
-          : (typeof variant.grabPrice === 'number' && variant.grabPrice > 0
-              ? variant.grabPrice
-              : computeChannelPriceFromMultiplier(baseTakeaway, grabMultiplier));
+        typeof variant.grabPrice === 'number' && variant.grabPrice > 0
+          ? variant.grabPrice
+          : computeChannelPriceFromMultiplier(baseTakeaway, grabMultiplier);
       const breakdown = calculateVariantCostBreakdown(
         {
           ...variant,
@@ -1150,7 +1148,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
         ingredientsMap,
         saucesMap,
         settings,
-        activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
+        'grab',
         riceNoodlePortionsMap,
         prepRecipesMap
       );
@@ -1588,8 +1586,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       takeawayPrice: baseTakeaway,
       deliveryPrice: Math.round(baseTakeaway * grabMultiplier),
       grabPrice: Math.round(baseTakeaway * grabMultiplier),
-      linemanPrice: Math.round(baseTakeaway * linemanMultiplier),
-      robinhoodPrice: Math.round(baseTakeaway * robinhoodMultiplier),
       overheadCost: 6.0,
       packagingCost:
         siblingPkgInfo.packagingItems.length > 0 ? siblingPkgInfo.packagingCost : 9.0,
@@ -1744,12 +1740,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
     clonedVariant.takeawayPrice = resolvedTakeaway;
     if (!(typeof clonedVariant.grabPrice === 'number' && clonedVariant.grabPrice > 0)) {
       clonedVariant.grabPrice = computeChannelPriceFromMultiplier(resolvedTakeaway, grabMultiplier);
-    }
-    if (!(typeof clonedVariant.linemanPrice === 'number' && clonedVariant.linemanPrice > 0)) {
-      clonedVariant.linemanPrice = computeChannelPriceFromMultiplier(resolvedTakeaway, linemanMultiplier);
-    }
-    if (!(typeof clonedVariant.robinhoodPrice === 'number' && clonedVariant.robinhoodPrice > 0)) {
-      clonedVariant.robinhoodPrice = computeChannelPriceFromMultiplier(resolvedTakeaway, robinhoodMultiplier);
     }
     clonedVariant.deliveryPrice = clonedVariant.grabPrice;
     translationScheduler.cancelAll();
@@ -2070,8 +2060,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       takeawayPrice: Number(v.takeawayPrice) || baseSellingPrice,
       deliveryPrice: Number(v.deliveryPrice) || Math.round(baseSellingPrice * grabMultiplier),
       grabPrice: Number(v.grabPrice) || Math.round(baseSellingPrice * grabMultiplier),
-      linemanPrice: Number(v.linemanPrice) || Math.round(baseSellingPrice * linemanMultiplier),
-      robinhoodPrice: Number(v.robinhoodPrice) || Math.round(baseSellingPrice * robinhoodMultiplier),
       overheadCost: v.overheadCost !== undefined && !isNaN(Number(v.overheadCost)) ? Number(v.overheadCost) : 6.0,
       packagingCost: v.packagingCost !== undefined && !isNaN(Number(v.packagingCost)) ? Number(v.packagingCost) : 9.0,
       packagingItems: v.packagingItems,
@@ -2079,7 +2067,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       baseRecipeId: v.baseRecipeId || undefined,
       active: v.active !== undefined ? v.active : true,
       isOutOfStock: v.isOutOfStock || false,
-      availableChannels: v.availableChannels || ['DINE_IN', 'TAKEAWAY', 'GRAB', 'LINEMAN'],
+      availableChannels: v.availableChannels || ['DINE_IN', 'TAKEAWAY', 'GRAB'],
     };
 
     let updatedVariants: MenuVariant[];
@@ -2152,7 +2140,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       ingredientsMap,
       saucesMap,
       settings,
-      activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
+      'grab',
       riceNoodlePortionsMap,
       prepRecipesMap
     );
@@ -2195,7 +2183,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       ingredientsMap,
       saucesMap,
       settings,
-      activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
+      'grab',
       riceNoodlePortionsMap,
       prepRecipesMap
     );
@@ -2233,7 +2221,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       ingredientsMap,
       saucesMap,
       settings,
-      activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
+      'grab',
       riceNoodlePortionsMap,
       prepRecipesMap
     );
@@ -2343,22 +2331,19 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
     return breakdown.shrimpCost > 0 || breakdown.squidCost > 0 || breakdown.seafoodTotalCost > 0;
   };
 
-  // Grab & LINE MAN commission calculations
+  // Grab commission calculations
   const grabCommissionPct = settings.grabFoodCommissionPercent ?? 30;
-  const linemanCommissionPct = settings.lineManCommissionPercent ?? 25;
 
-  // Real-time multiplier update: immediately recalculate target channel price on every menu variant
+  // Real-time multiplier update: immediately recalculate Grab Food price on every menu variant
   const handleChannelMultiplierChange = (
-    channel: 'grab' | 'lineman' | 'robinhood',
+    channel: 'grab',
     nextVal: number
   ) => {
     if (!Number.isFinite(nextVal) || nextVal <= 0) return;
 
     const nextSettings: RestaurantSettings = {
       ...settings,
-      ...(channel === 'grab' ? { grabPriceMultiplier: nextVal } : {}),
-      ...(channel === 'lineman' ? { linemanPriceMultiplier: nextVal } : {}),
-      ...(channel === 'robinhood' ? { robinhoodPriceMultiplier: nextVal } : {}),
+      grabPriceMultiplier: nextVal,
       gpMultiplierMigrated: true,
     };
     onSaveSettings?.(nextSettings);
@@ -2390,11 +2375,8 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
         variant: prev.variant
           ? {
               ...prev.variant,
-              ...(channel === 'grab'
-                ? { grabPrice: modalNextChannelPrice, deliveryPrice: modalNextChannelPrice }
-                : {}),
-              ...(channel === 'lineman' ? { linemanPrice: modalNextChannelPrice } : {}),
-              ...(channel === 'robinhood' ? { robinhoodPrice: modalNextChannelPrice } : {}),
+              grabPrice: modalNextChannelPrice,
+              deliveryPrice: modalNextChannelPrice,
             }
           : prev.variant,
       }));
@@ -2405,17 +2387,14 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       const updatedMenu = updatedMenus.find((m) => m.id === selectedBreakdown.menu.id);
       const updatedVariant = updatedMenu?.variants.find((v) => v.id === selectedBreakdown.variant.id);
       if (updatedMenu && updatedVariant) {
-        const activeChannelPrice =
-          activeChannel === 'LINEMAN'
-            ? (updatedVariant.linemanPrice ?? updatedVariant.deliveryPrice)
-            : (updatedVariant.grabPrice ?? updatedVariant.deliveryPrice);
+        const activeChannelPrice = updatedVariant.grabPrice ?? updatedVariant.deliveryPrice;
         const updatedBreakdown = calculateVariantCostBreakdown(
           { ...updatedVariant, deliveryPrice: activeChannelPrice },
           updatedMenu.name,
           ingredientsMap,
           saucesMap,
           nextSettings,
-          activeChannel === 'LINEMAN' ? 'lineman' : 'grab',
+          'grab',
           riceNoodlePortionsMap,
           prepRecipesMap
         );
@@ -2524,41 +2503,12 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
               />
             </label>
 
-            <label className="flex items-center gap-1.5 px-2 py-1 bg-amber-50 border border-amber-200 rounded-xl">
-              <span className="font-bold text-amber-900 text-[11px]">LINE MAN</span>
-              <span className="text-amber-700 font-bold text-[11px]">x</span>
-              <NumericInput
-                type="text"
-                inputMode="decimal"
-                min="0.1"
-                step="0.01"
-                value={linemanMultiplier}
-                fallbackValue={deriveGpMultiplierFromSettings(settings, 'lineman')}
-                onValueChange={(val) => handleChannelMultiplierChange('lineman', val)}
-                className="w-16 px-1.5 py-0.5 bg-white border border-amber-300 rounded-lg text-center font-mono font-bold text-stone-900 text-xs focus:outline-none focus:border-amber-600"
-              />
-            </label>
-
-            <label className="flex items-center gap-1.5 px-2 py-1 bg-purple-50 border border-purple-200 rounded-xl">
-              <span className="font-bold text-purple-900 text-[11px]">Robinhood</span>
-              <span className="text-purple-700 font-bold text-[11px]">x</span>
-              <NumericInput
-                type="text"
-                inputMode="decimal"
-                min="0.1"
-                step="0.01"
-                value={robinhoodMultiplier}
-                fallbackValue={deriveGpMultiplierFromSettings(settings, 'robinhood')}
-                onValueChange={(val) => handleChannelMultiplierChange('robinhood', val)}
-                className="w-16 px-1.5 py-0.5 bg-white border border-purple-300 rounded-lg text-center font-mono font-bold text-stone-900 text-xs focus:outline-none focus:border-purple-600"
-              />
-            </label>
           </div>
 
           <span className="text-[10px] text-stone-500">
             {isEn
-              ? `Auto-calculated from Takeaway price × Owner-Defined GP% (Grab +${getEffectiveDeliveryGpPercent(settings, 'grab').toFixed(1)}%, LINE MAN +${getEffectiveDeliveryGpPercent(settings, 'lineman').toFixed(1)}%)`
-              : `คำนวณอัตโนมัติจาก ราคาหน้าร้านใส่กล่อง × ค่า GP เดลิเวอรี (Grab +${getEffectiveDeliveryGpPercent(settings, 'grab').toFixed(1)}%, LINE MAN +${getEffectiveDeliveryGpPercent(settings, 'lineman').toFixed(1)}%)`}
+              ? `Auto-calculated from Takeaway price × Grab GP% (Grab +${getEffectiveDeliveryGpPercent(settings, 'grab').toFixed(1)}%)`
+              : `คำนวณอัตโนมัติจาก ราคาใส่กล่องกลับบ้าน × ค่า GP Grab Food (+${getEffectiveDeliveryGpPercent(settings, 'grab').toFixed(1)}%)`}
           </span>
         </div>
 
@@ -2882,7 +2832,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                           onEditVariant={handleOpenEditVariant}
                           onDeleteVariant={handleOpenDeleteVariant}
                           activeChannel={activeChannel}
-                          onChannelChange={(ch) => setActiveChannel(ch as any)}
+                          onChannelChange={(ch) => setActiveChannel(ch)}
                           activeServingMode={activeServingMode}
                           onServingModeChange={setActiveServingMode}
                         />
@@ -3236,209 +3186,90 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                 </div>
               </div>
 
-              {/* Delivery Channel Split Details (GrabFood vs LINE MAN) */}
+              {/* 7-Format Comparison Summary (ราดข้าว/กับข้าว/ใส่กล่องกลับบ้าน ธรรมดา-พิเศษ & Grab Food) */}
               {(() => {
-                const pkgCostToUse =
-                  (selectedBreakdown.breakdown.packagingCost || 0) > 0
-                    ? selectedBreakdown.breakdown.packagingCost
-                    : (settings.deliveryPackagingCost || 8);
-                const baseCost =
-                  selectedBreakdown.breakdown.totalIngredientCost +
-                  selectedBreakdown.breakdown.overheadCost;
-                const vatRate = settings.vatRatePercent ?? 7;
-                const isVatInclusive =
-                  selectedBreakdown.variant.taxType === 'INCLUSIVE' ||
-                  (selectedBreakdown.variant.taxType !== 'EXCLUSIVE' &&
-                    selectedBreakdown.variant.taxType !== 'NONE' &&
-                    Boolean(settings.pricesIncludeVat ?? settings.salesVatInclusive));
-                const scIncluded = Boolean(settings.serviceChargeIncludedInPrice);
-                const scRate = settings.serviceChargePercent ?? 0;
-                const resolvedBaseTakeaway = resolveVariantTakeawayPrice(
-                  selectedBreakdown.menu,
-                  selectedBreakdown.variant
-                );
-                const grabGross =
-                  typeof selectedBreakdown.variant.grabPrice === 'number' &&
-                  selectedBreakdown.variant.grabPrice > 0
-                    ? selectedBreakdown.variant.grabPrice
-                    : computeChannelPriceFromMultiplier(resolvedBaseTakeaway, grabMultiplier);
-                const linemanGross =
-                  typeof selectedBreakdown.variant.linemanPrice === 'number' &&
-                  selectedBreakdown.variant.linemanPrice > 0
-                    ? selectedBreakdown.variant.linemanPrice
-                    : computeChannelPriceFromMultiplier(resolvedBaseTakeaway, linemanMultiplier);
-                const robinhoodGross =
-                  typeof selectedBreakdown.variant.robinhoodPrice === 'number' &&
-                  selectedBreakdown.variant.robinhoodPrice > 0
-                    ? selectedBreakdown.variant.robinhoodPrice
-                    : computeChannelPriceFromMultiplier(resolvedBaseTakeaway, robinhoodMultiplier);
-                const grabNetExVat = extractNetPriceFromMenuPrice(
-                  grabGross,
-                  isVatInclusive,
-                  vatRate,
-                  scIncluded,
-                  scRate
-                );
-                const linemanNetExVat = extractNetPriceFromMenuPrice(
-                  linemanGross,
-                  isVatInclusive,
-                  vatRate,
-                  scIncluded,
-                  scRate
-                );
-                const robinhoodNetExVat = extractNetPriceFromMenuPrice(
-                  robinhoodGross,
-                  isVatInclusive,
-                  vatRate,
-                  scIncluded,
-                  scRate
-                );
                 const effectiveGrabPct = getEffectiveDeliveryGpPercent(settings, 'grab');
-                const effectiveLinemanPct = getEffectiveDeliveryGpPercent(settings, 'lineman');
-                const grabGpFee = grabGross * (effectiveGrabPct / 100);
-                const linemanGpFee = linemanGross * (effectiveLinemanPct / 100);
-                const grabProfit = grabNetExVat - grabGpFee - baseCost - pkgCostToUse;
-                const linemanProfit = linemanNetExVat - linemanGpFee - baseCost - pkgCostToUse;
-                const robinhoodProfit = robinhoodNetExVat - baseCost - pkgCostToUse;
+                const formatCards = SERVING_FORMATS_META.map((meta) => ({
+                  meta,
+                  calc: calculateVariantForFormat({
+                    menu: selectedBreakdown.menu,
+                    variant: selectedBreakdown.variant,
+                    formatKey: meta.key,
+                    ingredientsMap,
+                    saucesMap,
+                    settings,
+                  }),
+                }));
 
                 return (
                   <div className="bg-stone-100 border border-stone-300 rounded-2xl p-3.5">
-                    <span className="font-black text-stone-900 block mb-2 font-sans">
+                    <span className="font-black text-stone-900 block mb-2.5 font-sans">
                       {isEn
-                        ? 'Net Profit Comparison by Delivery Channel'
-                        : 'เปรียบเทียบกำไรสุทธิแยกตามช่องทาง Delivery'}
+                        ? 'Cost & Net Profit Comparison Across All 7 Formats'
+                        : 'เปรียบเทียบต้นทุนและกำไรสุทธิครบทั้ง 7 รูปแบบ'}
                     </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
-                      {/* GrabFood Card */}
-                      <div className="p-3 rounded-xl bg-white border border-[#00B14F]/40 shadow-2xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-sans font-black text-[#00873e]">GrabFood ({grabMultiplier}x)</span>
-                          <span className="text-[10px] text-stone-500 font-bold">
-                            GP {grabCommissionPct}%
-                            {effectiveGrabPct > grabCommissionPct
-                              ? ` (${effectiveGrabPct.toFixed(1)}% ${isEn ? 'incl. VAT' : 'รวม VAT'})`
-                              : ''}
-                          </span>
-                        </div>
-                        <div className="space-y-1 text-xs">
-                          <div className="flex justify-between">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? 'Selling Price' : 'ราคาขาย'}
-                              {isVatInclusive ? ` (Net ฿${grabNetExVat.toFixed(2)})` : ''}:
-                            </span>
-                            <span className="text-stone-900 font-bold">
-                              ฿{grabGross}
-                            </span>
-                          </div>
-                          <div className="flex justify-between text-rose-600 font-semibold">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? `GP Fee (${effectiveGrabPct.toFixed(1)}%):` : `หัก GP (${effectiveGrabPct.toFixed(1)}%):`}
-                            </span>
-                            <span>
-                              -฿{grabGpFee.toFixed(2)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between text-rose-600 font-semibold">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? 'Delivery Packaging:' : 'ค่ากล่อง Delivery:'}
-                            </span>
-                            <span>-฿{pkgCostToUse.toFixed(2)}</span>
-                          </div>
-                          <div className="flex justify-between pt-1 border-t border-stone-200 font-bold">
-                            <span className="font-sans text-stone-800">
-                              {isEn ? 'Net Profit After GP:' : 'กำไรสุทธิหลัง GP:'}
-                            </span>
-                            <span className={`font-black ${grabProfit < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                              ฿{grabProfit.toFixed(2)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 font-mono">
+                      {formatCards.map(({ meta, calc }) => {
+                        const borderClass = meta.key.startsWith('RICE')
+                          ? 'border-cyan-500/40'
+                          : meta.key.startsWith('ALACARTE')
+                          ? 'border-amber-500/40'
+                          : meta.key.startsWith('BOX')
+                          ? 'border-orange-500/40'
+                          : 'border-[#00B14F]/50';
+                        const titleClass = meta.key.startsWith('RICE')
+                          ? 'text-cyan-800'
+                          : meta.key.startsWith('ALACARTE')
+                          ? 'text-amber-800'
+                          : meta.key.startsWith('BOX')
+                          ? 'text-orange-800'
+                          : 'text-[#00873e]';
 
-                      {/* LINE MAN Card */}
-                      <div className="p-3 rounded-xl bg-white border border-[#05963c]/40 shadow-2xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-sans font-black text-[#05963c]">LINE MAN ({linemanMultiplier}x)</span>
-                          <span className="text-[10px] text-stone-500 font-bold">
-                            GP {linemanCommissionPct}%
-                            {effectiveLinemanPct > linemanCommissionPct
-                              ? ` (${effectiveLinemanPct.toFixed(1)}% ${isEn ? 'incl. VAT' : 'รวม VAT'})`
-                              : ''}
-                          </span>
-                        </div>
-                        <div className="space-y-1 text-xs">
-                          <div className="flex justify-between">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? 'Selling Price' : 'ราคาขาย'}
-                              {isVatInclusive ? ` (Net ฿${linemanNetExVat.toFixed(2)})` : ''}:
-                            </span>
-                            <span className="text-stone-900 font-bold">
-                              ฿{linemanGross}
-                            </span>
+                        return (
+                          <div
+                            key={meta.key}
+                            className={`p-2.5 rounded-xl bg-white border ${borderClass} shadow-2xs ${
+                              meta.isDelivery ? 'sm:col-span-2' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1">
+                              <span className={`font-sans font-black ${titleClass}`}>
+                                {isEn ? meta.labelEn : meta.labelTh}
+                                {meta.isDelivery ? ` (×${grabMultiplier})` : ''}
+                              </span>
+                              <span className="text-[10px] text-stone-500 font-bold">
+                                {meta.isDelivery
+                                  ? `GP ${grabCommissionPct}%${effectiveGrabPct > grabCommissionPct ? ` (${effectiveGrabPct.toFixed(1)}% ${isEn ? 'incl. VAT' : 'รวม VAT'})` : ''}`
+                                  : `FC ${calc.foodCostPercent}%`}
+                              </span>
+                            </div>
+                            <div className="space-y-0.5 text-[11px]">
+                              <div className="flex justify-between">
+                                <span className="font-sans text-stone-600">{isEn ? 'Selling Price:' : 'ราคาขาย:'}</span>
+                                <span className="text-stone-900 font-bold">฿{calc.sellingPrice}</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="font-sans text-stone-600">{isEn ? 'Total Cost:' : 'ต้นทุนรวม:'}</span>
+                                <span className="text-stone-800 font-semibold">฿{calc.totalCostWithPackaging.toFixed(2)}</span>
+                              </div>
+                              {meta.isDelivery && (
+                                <div className="flex justify-between text-rose-600 font-semibold">
+                                  <span className="font-sans text-stone-600">
+                                    {isEn ? `GP Fee (${effectiveGrabPct.toFixed(1)}%):` : `หัก GP (${effectiveGrabPct.toFixed(1)}%):`}
+                                  </span>
+                                  <span>-฿{calc.gpFee.toFixed(2)}</span>
+                                </div>
+                              )}
+                              <div className="flex justify-between pt-1 border-t border-stone-200 font-bold">
+                                <span className="font-sans text-stone-800">{isEn ? 'Net Profit:' : 'กำไรสุทธิ:'}</span>
+                                <span className={`font-black ${calc.profit < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                  ฿{calc.profit.toFixed(2)} ({calc.marginPercent}%)
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="flex justify-between text-rose-600 font-semibold">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? `GP Fee (${effectiveLinemanPct.toFixed(1)}%):` : `หัก GP (${effectiveLinemanPct.toFixed(1)}%):`}
-                            </span>
-                            <span>
-                              -฿{linemanGpFee.toFixed(2)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between text-rose-600 font-semibold">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? 'Delivery Packaging:' : 'ค่ากล่อง Delivery:'}
-                            </span>
-                            <span>-฿{pkgCostToUse.toFixed(2)}</span>
-                          </div>
-                          <div className="flex justify-between pt-1 border-t border-stone-200 font-bold">
-                            <span className="font-sans text-stone-800">
-                              {isEn ? 'Net Profit After GP:' : 'กำไรสุทธิหลัง GP:'}
-                            </span>
-                            <span className={`font-black ${linemanProfit < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                              ฿{linemanProfit.toFixed(2)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Robinhood Card */}
-                      <div className="p-3 rounded-xl bg-white border border-purple-500/40 shadow-2xs">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-sans font-black text-purple-700">Robinhood ({robinhoodMultiplier}x)</span>
-                          <span className="text-[10px] text-purple-600 font-bold">GP 0%</span>
-                        </div>
-                        <div className="space-y-1 text-xs">
-                          <div className="flex justify-between">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? 'Selling Price' : 'ราคาขาย'}
-                              {isVatInclusive ? ` (Net ฿${robinhoodNetExVat.toFixed(2)})` : ''}:
-                            </span>
-                            <span className="text-stone-900 font-bold">
-                              ฿{robinhoodGross}
-                            </span>
-                          </div>
-                          <div className="flex justify-between text-emerald-700 font-semibold">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? 'GP Fee (0%):' : 'หัก GP (0%):'}
-                            </span>
-                            <span>฿0.00</span>
-                          </div>
-                          <div className="flex justify-between text-rose-600 font-semibold">
-                            <span className="font-sans text-stone-600">
-                              {isEn ? 'Delivery Packaging:' : 'ค่ากล่อง Delivery:'}
-                            </span>
-                            <span>-฿{pkgCostToUse.toFixed(2)}</span>
-                          </div>
-                          <div className="flex justify-between pt-1 border-t border-stone-200 font-bold">
-                            <span className="font-sans text-stone-800">
-                              {isEn ? 'Net Profit After GP:' : 'กำไรสุทธิหลัง GP:'}
-                            </span>
-                            <span className={`font-black ${robinhoodProfit < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                              ฿{robinhoodProfit.toFixed(2)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -5379,40 +5210,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                         setVariantModalState((prev) => ({
                           ...prev,
                           variant: { ...prev.variant, grabPrice: val, deliveryPrice: val },
-                        }))
-                      }
-                      className="w-full p-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-bold font-mono focus:outline-none focus:border-[#F27D26]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-stone-700 mb-1 font-bold text-[11px]">
-                      {isEn ? `LINE MAN (${linemanMultiplier}x)` : `ราคา LINE MAN (${linemanMultiplier}x)`}
-                    </label>
-                    <NumericInput
-                      min="0"
-                      value={variantModalState.variant.linemanPrice}
-                      onValueChange={(val) =>
-                        setVariantModalState((prev) => ({
-                          ...prev,
-                          variant: { ...prev.variant, linemanPrice: val },
-                        }))
-                      }
-                      className="w-full p-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-bold font-mono focus:outline-none focus:border-[#F27D26]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-stone-700 mb-1 font-bold text-[11px]">
-                      {isEn ? `Robinhood (${robinhoodMultiplier}x)` : `ราคา Robinhood (${robinhoodMultiplier}x)`}
-                    </label>
-                    <NumericInput
-                      min="0"
-                      value={variantModalState.variant.robinhoodPrice}
-                      onValueChange={(val) =>
-                        setVariantModalState((prev) => ({
-                          ...prev,
-                          variant: { ...prev.variant, robinhoodPrice: val },
                         }))
                       }
                       className="w-full p-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-bold font-mono focus:outline-none focus:border-[#F27D26]"

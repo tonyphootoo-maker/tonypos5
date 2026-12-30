@@ -37,7 +37,6 @@ import {
 } from '../engine/prepRecipe';
 import { PrepRecipeSection } from './PrepRecipeSection';
 import { CentralRecipeSheetView } from './CentralRecipeSheetView';
-import { DishMatrixCostingView } from './DishMatrixCostingView';
 import {
   MenuItem,
   Ingredient,
@@ -51,7 +50,6 @@ import {
   RiceNoodlePortion,
   PrepRecipe,
   CentralRecipe,
-  DishMatrixRecipe,
 } from '../types';
 import { INITIAL_RICE_NOODLE_PORTIONS } from '../data/initialData';
 import {
@@ -110,7 +108,6 @@ interface RecipeBuilderViewProps {
   riceNoodlePortions?: RiceNoodlePortion[];
   prepRecipes?: PrepRecipe[];
   centralRecipes?: CentralRecipe[];
-  dishMatrices?: DishMatrixRecipe[];
   settings: RestaurantSettings;
   lang?: 'th' | 'en';
   initialVariantId?: string;
@@ -119,7 +116,7 @@ interface RecipeBuilderViewProps {
   onTargetApplied?: () => void;
   returnOriginLabel?: string;
   onReturnToOrigin?: () => void;
-  initialTab?: 'FOOD' | 'DISH_COST' | 'SAUCE' | 'RICE_NOODLES' | 'PREP';
+  initialTab?: 'FOOD' | 'SAUCE' | 'RICE_NOODLES' | 'PREP';
   onSaveVariantRecipe: (menuId: string, variantId: string, recipeItems: RecipeItem[]) => void;
   onSaveSauce?: (sauce: Sauce) => void;
   onSaveMenu?: (menu: MenuItem) => void;
@@ -131,8 +128,6 @@ interface RecipeBuilderViewProps {
   onDeletePrepRecipe?: (prepRecipeId: string) => void;
   onSaveCentralRecipe?: (recipe: CentralRecipe) => void;
   onDeleteCentralRecipe?: (recipeId: string) => void;
-  onSaveDishMatrix?: (matrix: DishMatrixRecipe) => void;
-  onDeleteDishMatrix?: (matrixId: string) => void;
   onSaveSettings?: (updated: RestaurantSettings) => void;
 }
 
@@ -144,7 +139,6 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   riceNoodlePortions: propRiceNoodlePortions,
   prepRecipes: propPrepRecipes,
   centralRecipes: propCentralRecipes,
-  dishMatrices: propDishMatrices,
   settings,
   lang: propLang,
   initialVariantId,
@@ -165,8 +159,6 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   onDeletePrepRecipe,
   onSaveCentralRecipe,
   onDeleteCentralRecipe,
-  onSaveDishMatrix,
-  onDeleteDishMatrix,
   onSaveSettings,
 }) => {
   void calculateVariantCostBreakdown;
@@ -175,15 +167,11 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
   const { lang: ctxLang } = useLanguage();
   const lang = propLang ?? ctxLang;
   // Primary Tabs (legacy SAUCE / RICE_NOODLES / PREP tabs removed from UI; data preserved)
-  const [activeTab, setActiveTab] = useState<'FOOD' | 'DISH_COST' | 'SAUCE' | 'RICE_NOODLES' | 'PREP'>(
-    initialTab === 'DISH_COST' ? 'DISH_COST' : 'FOOD'
-  );
+  const [activeTab, setActiveTab] = useState<'FOOD' | 'SAUCE' | 'RICE_NOODLES' | 'PREP'>('FOOD');
   const [foodViewMode, setFoodViewMode] = useState<'SHEET' | 'LEGACY'>('SHEET');
   void setFoodViewMode;
   const [localFallbackCentralRecipes, setLocalFallbackCentralRecipes] = useState<CentralRecipe[]>([]);
   const centralRecipesList = propCentralRecipes ?? localFallbackCentralRecipes;
-  const [localFallbackDishMatrices, setLocalFallbackDishMatrices] = useState<DishMatrixRecipe[]>([]);
-  const dishMatricesList = propDishMatrices ?? localFallbackDishMatrices;
 
   const handleSaveCentralRecipeInternal = (recipe: CentralRecipe) => {
     if (onSaveCentralRecipe) {
@@ -204,29 +192,8 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
     }
   };
 
-  const handleSaveDishMatrixInternal = (matrix: DishMatrixRecipe) => {
-    if (onSaveDishMatrix) {
-      onSaveDishMatrix(matrix);
-    } else {
-      setLocalFallbackDishMatrices((prev) => {
-        const exists = prev.some((m) => m.id === matrix.id);
-        return exists ? prev.map((m) => (m.id === matrix.id ? matrix : m)) : [...prev, matrix];
-      });
-    }
-  };
-
-  const handleDeleteDishMatrixInternal = (matrixId: string) => {
-    if (onDeleteDishMatrix) {
-      onDeleteDishMatrix(matrixId);
-    } else {
-      setLocalFallbackDishMatrices((prev) => prev.filter((m) => m.id !== matrixId));
-    }
-  };
-
   React.useEffect(() => {
-    if (initialTab === 'DISH_COST') {
-      setActiveTab('DISH_COST');
-    } else if (initialTab) {
+    if (initialTab) {
       setActiveTab('FOOD');
     }
   }, [initialTab]);
@@ -1508,22 +1475,6 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('DISH_COST')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'DISH_COST'
-                ? 'bg-[#F27D26] text-black shadow-md shadow-[#F27D26]/20'
-                : 'text-white/75 hover:text-white'
-            }`}
-          >
-            <UtensilsCrossed className="w-3.5 h-3.5" />
-            <span>
-              {lang === 'en'
-                ? `Per-Dish Costing Matrix (${dishMatricesList.length})`
-                : `คำนวณต้นทุนอาหารต่อจาน (แยกเนื้อสัตว์) (${dishMatricesList.length})`}
-            </span>
-          </button>
         </div>
         </div>
 
@@ -2268,23 +2219,7 @@ export const RecipeBuilderView: React.FC<RecipeBuilderViewProps> = ({
         </div>
       )}
 
-      {/* ========================================================= */}
-      {/* TAB 2: MAIN SAUCES (ซอสหลัก)                                */}
-      {/* ========================================================= */}
-      {/* ========================================================= */}
-      {/* TAB 2: PER-DISH PROTEIN MATRIX COSTING                     */}
-      {/* ========================================================= */}
-      {activeTab === 'DISH_COST' && (
-        <DishMatrixCostingView
-          matrices={dishMatricesList}
-          ingredients={ingredients}
-          centralRecipes={centralRecipesList}
-          settings={settings}
-          lang={lang}
-          onSaveMatrix={handleSaveDishMatrixInternal}
-          onDeleteMatrix={handleDeleteDishMatrixInternal}
-        />
-      )}
+      {/* Legacy tabs retained in state only; UI removed per request */}
 
       {activeTab === 'SAUCE' && (
         <div className="space-y-4">

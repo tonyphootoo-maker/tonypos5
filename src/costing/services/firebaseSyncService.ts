@@ -87,7 +87,6 @@ export const COST_COLLECTIONS = {
   RICE_NOODLE_PORTIONS: 'costRiceNoodlePortions',
   PREP_RECIPES: 'costPrepRecipes',
   CENTRAL_RECIPES: 'costCentralRecipes',
-  DISH_MATRICES: 'costDishMatrices',
 } as const;
 
 export const COLLECTIONS = COST_COLLECTIONS;
