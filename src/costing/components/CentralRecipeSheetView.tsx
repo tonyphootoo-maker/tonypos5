@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import {
   Plus,
   Search,
@@ -160,6 +160,12 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   const [saveNotice, setSaveNotice] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [yieldManualOverride, setYieldManualOverride] = useState(false);
+  const yieldManualOverrideRef = useRef(false);
+
+  const updateYieldManualOverride = (next: boolean) => {
+    yieldManualOverrideRef.current = next;
+    setYieldManualOverride(next);
+  };
 
   // Delete confirmation & reference blocker modal
   const [deleteTarget, setDeleteTarget] = useState<CentralRecipe | null>(null);
@@ -377,7 +383,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     const nextOrder = recipes.reduce((max, r) => Math.max(max, Number(r.orderNumber) || 0), 0) + 1;
     setDraft(createEmptyCentralRecipe(type, nextOrder, settings, categoryKey));
     setIsNewDraft(true);
-    setYieldManualOverride(false);
+    updateYieldManualOverride(false);
     setFormError(null);
   };
 
@@ -388,8 +394,16 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       recipe.type !== 'MENU' &&
       savedYield > 0 &&
       Math.abs(savedYield - itemSum) > 0.0001;
+    const initialYield =
+      recipe.type === 'MENU'
+        ? recipe.actualYieldGrams
+        : hasManualDiff
+        ? savedYield
+        : itemSum;
+    updateYieldManualOverride(hasManualDiff);
     setDraft({
       ...structuredClone(recipe),
+      actualYieldGrams: initialYield,
       groups:
         recipe.groups && recipe.groups.length > 0
           ? [...recipe.groups]
@@ -397,7 +411,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       salesChannels: recipe.salesChannels ? [...recipe.salesChannels] : [],
     });
     setIsNewDraft(false);
-    setYieldManualOverride(hasManualDiff);
     setFormError(null);
   };
 
@@ -477,7 +490,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     current: CentralRecipe,
     nextItems: CentralRecipeItem[]
   ): CentralRecipe => {
-    if (current.type === 'MENU' || yieldManualOverride) {
+    if (current.type === 'MENU' || yieldManualOverrideRef.current) {
       return { ...current, items: nextItems };
     }
     return {
@@ -501,22 +514,26 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       usageQty: 0,
       usageUnit: 'g',
     };
-    setDraft(applyItemsUpdate(draft, [...draft.items, newItem]));
+    setDraft((prev) => (prev ? applyItemsUpdate(prev, [...prev.items, newItem]) : prev));
     setPickerRowId(newItem.id);
     setPickerTab('INGREDIENT');
     setPickerSearch('');
   };
 
   const handleUpdateRow = (rowId: string, patch: Partial<CentralRecipeItem>) => {
-    if (!draft) return;
-    const nextItems = draft.items.map((it) => (it.id === rowId ? { ...it, ...patch } : it));
-    setDraft(applyItemsUpdate(draft, nextItems));
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const nextItems = prev.items.map((it) => (it.id === rowId ? { ...it, ...patch } : it));
+      return applyItemsUpdate(prev, nextItems);
+    });
   };
 
   const handleDeleteRow = (rowId: string) => {
-    if (!draft) return;
-    const nextItems = draft.items.filter((it) => it.id !== rowId);
-    setDraft(applyItemsUpdate(draft, nextItems));
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const nextItems = prev.items.filter((it) => it.id !== rowId);
+      return applyItemsUpdate(prev, nextItems);
+    });
   };
 
   // Optional Sales Channels (Phase 2 — NO default commission!)
@@ -587,6 +604,21 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     () => (draft ? sumUsageQty(draft.items) : 0),
     [draft]
   );
+
+  // Safety-net sync: keep actualYieldGrams matched to total usageQty unless user overrode it manually
+  useEffect(() => {
+    if (!draft || draft.type === 'MENU' || yieldManualOverride) return;
+    const expectedSum = sumUsageQty(draft.items);
+    if (expectedSum <= 0) return;
+    if (Math.abs(Number(draft.actualYieldGrams ?? 0) - expectedSum) > 0.0001) {
+      setDraft((prev) => {
+        if (!prev || prev.type === 'MENU' || yieldManualOverrideRef.current) return prev;
+        const nextSum = sumUsageQty(prev.items);
+        if (Math.abs(Number(prev.actualYieldGrams ?? 0) - nextSum) <= 0.0001) return prev;
+        return { ...prev, actualYieldGrams: nextSum };
+      });
+    }
+  }, [draft, yieldManualOverride]);
 
   const draftUsageUnitsSummary = useMemo(() => {
     if (!draftComputed || draftComputed.rows.length === 0) return '';
@@ -1391,35 +1423,40 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   <div className="flex items-center justify-between gap-1">
                     <div className="text-[10px] font-bold text-sky-900">ปริมาณได้จริง (กรัม) *</div>
                     {yieldManualOverride &&
-                      Math.abs(Number(draft.actualYieldGrams ?? 0) - draftTotalUsageQty) > 0.0001 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setYieldManualOverride(false);
-                            setDraft({ ...draft, actualYieldGrams: draftTotalUsageQty });
-                          }}
-                          className="text-[9px] font-bold text-sky-800 hover:text-sky-950 underline cursor-pointer shrink-0"
-                          title="คืนค่าเป็นผลรวมปริมาณใช้จากตาราง"
-                        >
-                          ใช้ผลรวม ({fmtQty(draftTotalUsageQty)})
-                        </button>
-                      )}
+                    Math.abs(Number(draft.actualYieldGrams ?? 0) - draftTotalUsageQty) > 0.0001 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateYieldManualOverride(false);
+                          setDraft((prev) =>
+                            prev ? { ...prev, actualYieldGrams: sumUsageQty(prev.items) } : prev
+                          );
+                        }}
+                        className="text-[9px] font-bold text-sky-800 hover:text-sky-950 underline cursor-pointer shrink-0"
+                        title="คืนค่าเป็นผลรวมปริมาณใช้จากตาราง"
+                      >
+                        ใช้ผลรวม ({fmtQty(draftTotalUsageQty)})
+                      </button>
+                    ) : !yieldManualOverride && draftTotalUsageQty > 0 ? (
+                      <span className="text-[9px] font-bold text-sky-700 shrink-0">
+                        อัตโนมัติ
+                      </span>
+                    ) : null}
                   </div>
                   <NumericInput
                     type="number"
                     step="any"
                     value={draft.actualYieldGrams ?? 0}
                     onValueChange={(val) => {
-                      const differsFromCurrent =
-                        Math.abs(val - Number(draft.actualYieldGrams ?? 0)) > 0.0001;
-                      const differsFromSum =
-                        Math.abs(val - draftTotalUsageQty) > 0.0001;
-                      if (differsFromCurrent && differsFromSum) {
-                        setYieldManualOverride(true);
+                      const prevYield = Number(draft.actualYieldGrams ?? 0);
+                      const differsFromPrev = Math.abs(val - prevYield) > 0.0001;
+                      const differsFromSum = Math.abs(val - draftTotalUsageQty) > 0.0001;
+                      if (differsFromPrev && differsFromSum) {
+                        updateYieldManualOverride(true);
                       }
-                      setDraft({ ...draft, actualYieldGrams: val });
+                      setDraft((prev) => (prev ? { ...prev, actualYieldGrams: val } : prev));
                     }}
-                    placeholder="2770"
+                    placeholder="0"
                     className="w-full mt-1 px-2.5 py-1.5 bg-white border border-sky-400 rounded-lg text-right font-mono font-bold text-base text-sky-950 outline-none"
                   />
                   {!draftComputed.hasValidYield && (
