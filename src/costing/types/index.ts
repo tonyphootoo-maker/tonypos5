@@ -149,6 +149,7 @@ export interface PrepDishExtraItem {
 }
 
 export type CentralRecipeType = 'SAUCE' | 'PREP' | 'MENU';
+export type CentralRecipeItemKind = 'SIDE' | 'PACKAGING';
 
 export interface CentralRecipeItem {
   id: string;
@@ -159,6 +160,7 @@ export interface CentralRecipeItem {
   usageQty: number;
   usageUnit?: string;
   labelSnapshot?: string;
+  itemKind?: CentralRecipeItemKind;
 }
 
 export interface CentralRecipeSalesChannel {
@@ -179,6 +181,7 @@ export interface CentralRecipe {
   notes?: string;
   groups?: string[];
   items: CentralRecipeItem[];
+  sidePackagingItems?: CentralRecipeItem[];
   overheadPercent: number;
   actualYieldGrams?: number;
   usagePortionQty?: number;
@@ -320,7 +323,8 @@ export interface MenuVariant {
   active: boolean;
   isOutOfStock?: boolean; // POS availability flag: out of stock in kitchen
   availableChannels?: string[]; // e.g. ['DINE_IN', 'TAKEAWAY', 'GRAB', 'LINEMAN']
-  baseRecipeId?: string; // Linked user-created standalone CentralBaseRecipe ID
+  baseRecipeId?: string; // Linked user-created standalone CentralBaseRecipe ID (legacy)
+  centralRecipeId?: string; // Linked current CentralRecipe ID from คลังสูตรอาหารกลาง
   /** Per-format overrides for ราดข้าว/กับข้าว/ใส่กล่องกลับบ้าน (ธรรมดา/พิเศษ) & Grab Food */
   formatOverrides?: Partial<Record<ServingFormatKey, VariantFormatOverride>>;
   isReviewRequired?: boolean;

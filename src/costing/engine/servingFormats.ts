@@ -1,4 +1,5 @@
 import {
+  CentralRecipe,
   Ingredient,
   MenuFormatDefaultConfig,
   MenuItem,
@@ -9,6 +10,10 @@ import {
   ServingFormatKey,
   VariantFormatOverride,
 } from '../types';
+import {
+  computeLinkedCentralRecipeBreakdown,
+  resolveCentralRecipeDefaults,
+} from './centralRecipe';
 import {
   calculateVariantCostBreakdown,
   getDeliveryPackagingCost,
@@ -268,6 +273,9 @@ export interface VariantFormatCalculation {
   marginPercent: number;
   isCustomPrice: boolean;
   isCustomProteinQty: boolean;
+  linkedCentralRecipeName?: string;
+  linkedCentralRecipeSideCost?: number;
+  linkedCentralRecipePackagingCost?: number;
 }
 
 export interface VariantFormatOverridesInput {
@@ -334,6 +342,7 @@ export function calculateVariantForFormat(params: {
   ingredientsMap: Map<string, Ingredient>;
   saucesMap: Map<string, Sauce>;
   settings: RestaurantSettings;
+  centralRecipes?: CentralRecipe[];
   localOverride?: VariantFormatOverridesInput;
   baseRicePriceOverride?: number;
   baseTakeawayPriceOverride?: number;
@@ -347,6 +356,7 @@ export function calculateVariantForFormat(params: {
     ingredientsMap,
     saucesMap,
     settings,
+    centralRecipes,
     localOverride,
     baseRicePriceOverride,
     baseTakeawayPriceOverride,
@@ -492,6 +502,15 @@ export function calculateVariantForFormat(params: {
       : cfg.baseIngredientMultiplier;
 
   const primarySet = new Set(allPrimaryItems);
+  const linkedCentral = v.centralRecipeId
+    ? computeLinkedCentralRecipeBreakdown(
+        v.centralRecipeId,
+        centralRecipes,
+        ingredientsMap,
+        resolveCentralRecipeDefaults(settings)
+      )
+    : null;
+
   let rawBaseCentralCost = 0;
 
   const effectiveRecipeItems = (v.recipeItems || []).map((it) => {
@@ -520,52 +539,75 @@ export function calculateVariantForFormat(params: {
           lower.includes('หมึก') ||
           it.proteinCategory === 'SHRIMP' ||
           it.proteinCategory === 'SQUID'));
+    if (linkedCentral && !isMeat) {
+      return { ...it, quantity: 0 };
+    }
     if (!isMeat && effectiveBaseMult !== 1) {
       return { ...it, quantity: it.quantity * effectiveBaseMult };
     }
     return it;
   });
 
-  (v.recipeItems || []).forEach((it) => {
-    const lower = (it.name || '').toLowerCase();
-    const isRice = lower.includes('ข้าว') || it.ingredientId === 'ing_cooked_rice';
-    if (cfg.excludeRice && isRice) return;
+  if (linkedCentral) {
+    // Live linked CentralRecipe: include main ingredients + side dishes (exclude rice when toggled; packaging handled separately)
+    rawBaseCentralCost = Math.max(
+      0,
+      linkedCentral.foodCostNoPackaging - (cfg.excludeRice ? linkedCentral.riceCost : 0)
+    );
+  } else {
+    (v.recipeItems || []).forEach((it) => {
+      const lower = (it.name || '').toLowerCase();
+      const isRice = lower.includes('ข้าว') || it.ingredientId === 'ing_cooked_rice';
+      if (cfg.excludeRice && isRice) return;
 
-    const isMeatOrSeafood =
-      primarySet.has(it) ||
-      (isSeafood &&
-        (lower.includes('กุ้ง') ||
-          lower.includes('หมึก') ||
-          it.proteinCategory === 'SHRIMP' ||
-          it.proteinCategory === 'SQUID'));
-    if (!isMeatOrSeafood && it.quantity > 0) {
-      const ing = ingredientsMap.get(it.ingredientId);
-      if (ing) {
-        const conv = convertUnit(
-          it.quantity,
-          it.unit || ing.usageUnit || ing.baseUnit,
-          ing.usageUnit || ing.baseUnit
-        );
-        rawBaseCentralCost += conv.success ? conv.convertedQuantity * ing.costPerBaseUnit : 0;
-      } else if (it.ingredientType === 'SAUCE') {
-        const sc = saucesMap.get(it.ingredientId);
-        if (sc && sc.actualQuantity > 0) {
+      const isMeatOrSeafood =
+        primarySet.has(it) ||
+        (isSeafood &&
+          (lower.includes('กุ้ง') ||
+            lower.includes('หมึก') ||
+            it.proteinCategory === 'SHRIMP' ||
+            it.proteinCategory === 'SQUID'));
+      if (!isMeatOrSeafood && it.quantity > 0) {
+        const ing = ingredientsMap.get(it.ingredientId);
+        if (ing) {
           const conv = convertUnit(
             it.quantity,
-            it.unit || sc.productionUnit || 'g',
-            sc.productionUnit || 'g'
+            it.unit || ing.usageUnit || ing.baseUnit,
+            ing.usageUnit || ing.baseUnit
           );
-          rawBaseCentralCost += conv.success ? conv.convertedQuantity * sc.costPerGram : 0;
+          rawBaseCentralCost += conv.success ? conv.convertedQuantity * ing.costPerBaseUnit : 0;
+        } else if (it.ingredientType === 'SAUCE') {
+          const sc = saucesMap.get(it.ingredientId);
+          if (sc && sc.actualQuantity > 0) {
+            const conv = convertUnit(
+              it.quantity,
+              it.unit || sc.productionUnit || 'g',
+              sc.productionUnit || 'g'
+            );
+            rawBaseCentralCost += conv.success ? conv.convertedQuantity * sc.costPerGram : 0;
+          } else {
+            rawBaseCentralCost += it.calculatedLineCost || it.quantity * (it.calculatedUnitCost || 0);
+          }
         } else {
           rawBaseCentralCost += it.calculatedLineCost || it.quantity * (it.calculatedUnitCost || 0);
         }
-      } else {
-        rawBaseCentralCost += it.calculatedLineCost || it.quantity * (it.calculatedUnitCost || 0);
       }
-    }
-  });
+    });
+  }
 
   const centralCostNum = rawBaseCentralCost * effectiveBaseMult;
+  if (linkedCentral && centralCostNum > 0) {
+    effectiveRecipeItems.push({
+      id: `central_link_${linkedCentral.recipe.id}`,
+      ingredientId: `central_link_${linkedCentral.recipe.id}`,
+      ingredientType: 'PREPARED_ITEM',
+      name: linkedCentral.recipe.thaiName,
+      quantity: 1,
+      unit: 'ชุด',
+      calculatedUnitCost: centralCostNum,
+      calculatedLineCost: centralCostNum,
+    });
+  }
   // Extra cost column removed from UI; keep at 0 so no hidden saved value affects totals
   const extraCostNum = 0;
   const totalRawMaterialCostNum = proteinCostNum + centralCostNum;
@@ -646,7 +688,7 @@ export function calculateVariantForFormat(params: {
   );
   const overheadCostNum = bd.overheadCost || 0;
 
-  // Packaging cost strictly separated from food cost
+  // Packaging cost strictly separated from food cost (pulls live packaging from linked CentralRecipe when present)
   const packagingCostNum = meta.hasPackaging
     ? localOverride?.packagingCost !== undefined
       ? Math.max(0, localOverride.packagingCost)
@@ -654,6 +696,8 @@ export function calculateVariantForFormat(params: {
       ? savedOverride.packagingCost
       : typeof menu.formatDefaults?.[formatKey]?.packagingCost === 'number'
       ? Math.max(0, menu.formatDefaults[formatKey]!.packagingCost!)
+      : linkedCentral && linkedCentral.packagingCost > 0
+      ? linkedCentral.packagingCost
       : (v.packagingCost || 0) > 0
       ? (v.packagingCost || 0)
       : cfg.packagingCost
@@ -737,5 +781,12 @@ export function calculateVariantForFormat(params: {
     marginPercent,
     isCustomPrice,
     isCustomProteinQty,
+    linkedCentralRecipeName: linkedCentral?.recipe.thaiName,
+    linkedCentralRecipeSideCost: linkedCentral
+      ? Number((linkedCentral.sideCost * effectiveBaseMult).toFixed(2))
+      : undefined,
+    linkedCentralRecipePackagingCost: linkedCentral
+      ? Number(linkedCentral.packagingCost.toFixed(2))
+      : undefined,
   };
 }

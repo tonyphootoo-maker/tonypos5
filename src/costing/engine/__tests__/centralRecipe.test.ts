@@ -331,4 +331,76 @@ describe('Central Recipe Engine (ระบบสูตรอาหารกล�
     const second = migratePrepRecipesToCentralRecipes([legacy], migrated, new Map([[ing.id, ing]]), defaults);
     expect(second.length).toBe(0);
   });
+
+  it('includes sidePackagingItems in total recipe cost and reference checks', () => {
+    const rice = makeIng({ id: 'ing_r', name: 'ข้าวสวย', purchasePrice: 20, purchaseQuantity: 1000 });
+    const pickle = makeIng({ id: 'ing_side', name: 'น้ำปลาพริก', purchasePrice: 50, purchaseQuantity: 1000 });
+    const box = makeIng({
+      id: 'ing_box',
+      name: 'กล่องอาหาร',
+      purchasePrice: 4,
+      purchaseQuantity: 1,
+      purchaseUnit: 'ชิ้น',
+      usageUnit: 'ชิ้น',
+    });
+    const ingMap = new Map([
+      [rice.id, rice],
+      [pickle.id, pickle],
+      [box.id, box],
+    ]);
+
+    const subSauce: CentralRecipe = {
+      id: 'sub_side_sauce',
+      orderNumber: 1,
+      type: 'SAUCE',
+      thaiName: 'น้ำจิ้มแจ่ว',
+      date: '2026-12-31',
+      items: [{ id: 's1', sourceType: 'INGREDIENT', ingredientId: pickle.id, groupName: 'ซอสหลัก', usageQty: 100 }],
+      overheadPercent: 0,
+      actualYieldGrams: 100,
+      createdAt: '2026-12-31T00:00:00.000Z',
+      updatedAt: '2026-12-31T00:00:00.000Z',
+    };
+
+    const menuRecipe: CentralRecipe = {
+      id: 'menu_with_side_pkg',
+      orderNumber: 2,
+      type: 'MENU',
+      thaiName: 'ข้าวราดผัดกะเพรา (สูตรกลาง)',
+      date: '2026-12-31',
+      items: [
+        { id: 'm1', sourceType: 'INGREDIENT', ingredientId: rice.id, groupName: 'ข้าว -- เส้น', usageQty: 200 },
+      ],
+      sidePackagingItems: [
+        { id: 'sp1', sourceType: 'RECIPE', subRecipeId: subSauce.id, groupName: 'เครื่องเคียง', usageQty: 20, itemKind: 'SIDE' },
+        { id: 'sp2', sourceType: 'INGREDIENT', ingredientId: box.id, groupName: 'บรรจุภัณฑ์', usageQty: 1, usageUnit: 'ชิ้น', itemKind: 'PACKAGING' },
+      ],
+      overheadPercent: 10,
+      servings: 1,
+      createdAt: '2026-12-31T00:00:00.000Z',
+      updatedAt: '2026-12-31T00:00:00.000Z',
+    };
+
+    const computed = calculateAllCentralRecipes([subSauce, menuRecipe], ingMap, defaults).get(menuRecipe.id)!;
+    // main: rice 200 * 0.02 = 4.00
+    // side: subSauce 5 THB/100g -> 0.05/g * 20g = 1.00
+    // packaging: box 1 * 4 = 4.00
+    // subtotal = 4 + 1 + 4 = 9.00; overhead 10% = 0.90; total = 9.90
+    expect(computed.mainIngredientSubtotal).toBeCloseTo(4.0, 2);
+    expect(computed.sideSubtotal).toBeCloseTo(1.0, 2);
+    expect(computed.packagingSubtotal).toBeCloseTo(4.0, 2);
+    expect(computed.sidePackagingSubtotal).toBeCloseTo(5.0, 2);
+    expect(computed.ingredientSubtotal).toBeCloseTo(9.0, 2);
+    expect(computed.overheadAmount).toBeCloseTo(0.9, 2);
+    expect(computed.totalCost).toBeCloseTo(9.9, 2);
+
+    const refs = findRecipesReferencing(subSauce.id, [subSauce, menuRecipe]);
+    expect(refs.map((r) => r.id)).toEqual([menuRecipe.id]);
+
+    const rMap = new Map([
+      [subSauce.id, subSauce],
+      [menuRecipe.id, menuRecipe],
+    ]);
+    expect(wouldCreateCircularReference(subSauce.id, menuRecipe.id, rMap)).toBe(true);
+  });
 });

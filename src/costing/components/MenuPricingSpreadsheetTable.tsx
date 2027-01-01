@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  CentralRecipe,
   MenuItem,
   MenuVariant,
   Ingredient,
@@ -54,6 +55,7 @@ interface MenuPricingSpreadsheetTableProps {
   menu: MenuItem;
   ingredientsMap: Map<string, Ingredient>;
   saucesMap: Map<string, Sauce>;
+  centralRecipes?: CentralRecipe[];
   settings: RestaurantSettings;
   lang?: 'th' | 'en';
   onSaveMenu: (menu: MenuItem) => void;
@@ -75,6 +77,7 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
   menu,
   ingredientsMap,
   saucesMap,
+  centralRecipes = [],
   settings,
   lang: propLang,
   onSaveMenu,
@@ -472,6 +475,7 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
       formatKey: 'RICE_REGULAR',
       ingredientsMap,
       saucesMap,
+      centralRecipes,
       settings,
       localOverride: riceEdit,
     });
@@ -489,6 +493,7 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
       formatKey: 'BOX_REGULAR',
       ingredientsMap,
       saucesMap,
+      centralRecipes,
       settings,
       localOverride: boxEdit,
       baseRicePriceOverride: baseRicePrice,
@@ -505,6 +510,7 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
         formatKey: meta.key,
         ingredientsMap,
         saucesMap,
+        centralRecipes,
         settings,
         localOverride: localEdits[`${v.id}__${meta.key}`],
         baseRicePriceOverride: baseRicePrice,
@@ -1200,6 +1206,19 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                         >
                           {v.isOutOfStock ? (isEn ? 'Out' : 'ของหมด') : (isEn ? 'In Stock' : 'พร้อมขาย')}
                         </button>
+                        {calc.linkedCentralRecipeName && (
+                          <span
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-orange-100 text-orange-950 border border-orange-300 font-semibold max-w-[140px] truncate"
+                            title={
+                              isEn
+                                ? `Linked Central Recipe: ${calc.linkedCentralRecipeName}`
+                                : `เชื่อมสูตรกลาง: ${calc.linkedCentralRecipeName}`
+                            }
+                          >
+                            {isEn ? 'Recipe: ' : 'สูตรกลาง: '}
+                            {calc.linkedCentralRecipeName}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
                         {onEditVariant && (
@@ -1280,6 +1299,13 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                         {calc.baseIngredientMultiplier !== 1 && (
                           <div className="text-[9px] text-amber-700 font-normal">
                             ({calc.rawBaseCentralCost.toFixed(1)}×{calc.baseIngredientMultiplier})
+                          </div>
+                        )}
+                        {calc.linkedCentralRecipeSideCost !== undefined && calc.linkedCentralRecipeSideCost > 0 && (
+                          <div className="text-[9px] text-teal-800 font-normal">
+                            {isEn
+                              ? `incl. side ฿${calc.linkedCentralRecipeSideCost.toFixed(1)}`
+                              : `รวมเครื่องเคียง ฿${calc.linkedCentralRecipeSideCost.toFixed(1)}`}
                           </div>
                         )}
                       </td>

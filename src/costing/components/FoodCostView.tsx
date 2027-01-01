@@ -40,9 +40,15 @@ import {
   RecipeCostBreakdown,
   RecipeItem,
   CentralBaseRecipe,
+  CentralRecipe,
   RiceNoodlePortion,
   PrepRecipe,
 } from '../types';
+import {
+  calculateAllCentralRecipes,
+  computeLinkedCentralRecipeBreakdown,
+  resolveCentralRecipeDefaults,
+} from '../engine/centralRecipe';
 import { computePrepRecipeItemCost, isPrepRecipeItem } from '../engine/prepRecipe';
 import {
   calculateVariantCostBreakdown,
@@ -222,6 +228,7 @@ interface FoodCostViewProps {
   ingredients: Ingredient[];
   sauces: Sauce[];
   baseRecipes?: CentralBaseRecipe[];
+  centralRecipes?: CentralRecipe[];
   riceNoodlePortions?: RiceNoodlePortion[];
   prepRecipes?: PrepRecipe[];
   posCategories?: CategoryDoc[];
@@ -250,6 +257,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
   ingredients,
   sauces,
   baseRecipes = [],
+  centralRecipes = [],
   riceNoodlePortions = [],
   prepRecipes = [],
   posCategories,
@@ -457,7 +465,10 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       seafoodShrimpQty: Number(state.seafoodShrimpQty) || 0,
       seafoodSquidQty: Number(state.seafoodSquidQty) || 0,
       selectedBaseRecipeMenuId: state.selectedBaseRecipeMenuId || '',
+      centralRecipeId: state.variant?.centralRecipeId || '',
     });
+
+  const [applyCentralToAllVariants, setApplyCentralToAllVariants] = useState(false);
 
   // Variant Modal state (Add or Edit)
   const [variantModalState, setVariantModalState] = useState<{
@@ -525,6 +536,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
     setVariantModalError(null);
     setVariantRecipeConfirmOpen(false);
     setIsNavigatingToRecipe(false);
+    setApplyCentralToAllVariants(false);
     setVariantModalState({
       isOpen: false,
       mode: 'ADD',
@@ -1537,13 +1549,20 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
     const variantTh = `${menu.name} ${defaultProtein}`;
     translationScheduler.cancelAll();
     prevVariantThaiRef.current = variantTh;
-    const siblingLinkedBase = (menu.variants || [])
+    const siblingLinkedCentral = (menu.variants || [])
       .map((v) =>
-        v.baseRecipeId
-          ? baseRecipes.find((r) => r.id === v.baseRecipeId && r.active !== false)
-          : undefined
+        v.centralRecipeId ? centralRecipes.find((r) => r.id === v.centralRecipeId) : undefined
       )
-      .find((r): r is CentralBaseRecipe => Boolean(r));
+      .find((r): r is CentralRecipe => Boolean(r));
+    const siblingLinkedBase = !siblingLinkedCentral
+      ? (menu.variants || [])
+          .map((v) =>
+            v.baseRecipeId
+              ? baseRecipes.find((r) => r.id === v.baseRecipeId && r.active !== false)
+              : undefined
+          )
+          .find((r): r is CentralBaseRecipe => Boolean(r))
+      : undefined;
     const defaultBaseItems = siblingLinkedBase
       ? (siblingLinkedBase.items || []).map((it) => ({ ...it }))
       : [];
@@ -1592,13 +1611,15 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       ...(siblingPkgInfo.packagingItems.length > 0
         ? { packagingItems: siblingPkgInfo.packagingItems }
         : {}),
-      baseRecipeId: siblingLinkedBase?.id,
+      centralRecipeId: siblingLinkedCentral?.id,
+      baseRecipeId: siblingLinkedCentral ? undefined : siblingLinkedBase?.id,
       recipeItems: [...proteinItems, ...defaultBaseItems],
       active: true,
     };
 
     setIsAddingCustomUnit(false);
     setCustomUnitInput('');
+    setApplyCentralToAllVariants(false);
     const nextAddState = {
       isOpen: true,
       mode: 'ADD' as const,
@@ -1615,7 +1636,11 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       seafoodShrimpQty: 4,
       seafoodSquidQty: 40,
       isEnglishManuallyEdited: false,
-      selectedBaseRecipeMenuId: siblingLinkedBase ? `base:${siblingLinkedBase.id}` : '',
+      selectedBaseRecipeMenuId: siblingLinkedCentral
+        ? `cr:${siblingLinkedCentral.id}`
+        : siblingLinkedBase
+        ? `base:${siblingLinkedBase.id}`
+        : '',
     };
     variantModalSnapshotRef.current = serializeVariantModalDraft({
       mode: 'ADD',
@@ -1762,6 +1787,11 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
     );
     let initialBaseRecipeId = '';
     if (
+      clonedVariant.centralRecipeId &&
+      centralRecipes.some((r) => r.id === clonedVariant.centralRecipeId)
+    ) {
+      initialBaseRecipeId = `cr:${clonedVariant.centralRecipeId}`;
+    } else if (
       clonedVariant.baseRecipeId &&
       baseRecipes.some((r) => r.id === clonedVariant.baseRecipeId && r.active !== false)
     ) {
@@ -1782,6 +1812,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
 
     setIsAddingCustomUnit(false);
     setCustomUnitInput('');
+    setApplyCentralToAllVariants(false);
     const nextEditState = {
       isOpen: true,
       mode: 'EDIT' as const,
@@ -2064,7 +2095,9 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       packagingCost: v.packagingCost !== undefined && !isNaN(Number(v.packagingCost)) ? Number(v.packagingCost) : 9.0,
       packagingItems: v.packagingItems,
       recipeItems: finalRecipeItems,
-      baseRecipeId: v.baseRecipeId || undefined,
+      centralRecipeId: v.centralRecipeId || undefined,
+      baseRecipeId: v.centralRecipeId ? undefined : v.baseRecipeId || undefined,
+      formatOverrides: v.formatOverrides,
       active: v.active !== undefined ? v.active : true,
       isOutOfStock: v.isOutOfStock || false,
       availableChannels: v.availableChannels || ['DINE_IN', 'TAKEAWAY', 'GRAB'],
@@ -2077,6 +2110,14 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       updatedVariants = targetMenu.variants.map((item) =>
         item.id === finalVariant.id ? finalVariant : item
       );
+    }
+
+    if (applyCentralToAllVariants && finalVariant.centralRecipeId) {
+      updatedVariants = updatedVariants.map((item) => ({
+        ...item,
+        centralRecipeId: finalVariant.centralRecipeId,
+        baseRecipeId: undefined,
+      }));
     }
 
     const updatedMenu: MenuItem = {
@@ -2824,6 +2865,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                           menu={menu}
                           ingredientsMap={ingredientsMap}
                           saucesMap={saucesMap}
+                          centralRecipes={centralRecipes}
                           settings={settings}
                           lang={lang}
                           onSaveMenu={onSaveMenu}
@@ -3197,6 +3239,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                     formatKey: meta.key,
                     ingredientsMap,
                     saucesMap,
+                    centralRecipes,
                     settings,
                   }),
                 }));
@@ -5030,12 +5073,29 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                 );
               })()}
 
-              {/* 3. สูตรอาหารกลาง (Base Recipe) — เชื่อมโยงสูตรกลางเข้ากับตัวเลือก */}
+              {/* 3. สูตรอาหารกลาง (Central Recipe) — เชื่อมโยงคลังสูตรอาหารกลางปัจจุบันเข้ากับตัวเลือก */}
               {(() => {
                 const currentNonProteinItems = (variantModalState.variant?.recipeItems || []).filter(
                   (it) => !isProteinRecipeItem(it, variantModalState.variant?.proteinType)
                 );
-                const baseRecipeCostPreview = computeBaseRecipeItemsCost(currentNonProteinItems);
+                const crDefaults = resolveCentralRecipeDefaults(settings);
+                const allCentralComputed = calculateAllCentralRecipes(
+                  centralRecipes,
+                  ingredientsMap,
+                  crDefaults
+                );
+                const linkedCrId = variantModalState.variant?.centralRecipeId;
+                const linkedCrBreakdown = linkedCrId
+                  ? computeLinkedCentralRecipeBreakdown(
+                      linkedCrId,
+                      centralRecipes,
+                      ingredientsMap,
+                      crDefaults
+                    )
+                  : null;
+                const baseRecipeCostPreview = linkedCrBreakdown
+                  ? linkedCrBreakdown.foodCostNoPackaging
+                  : computeBaseRecipeItemsCost(currentNonProteinItems);
                 const selectedBaseId = variantModalState.selectedBaseRecipeMenuId || '';
                 const activeStandaloneRecipes = baseRecipes.filter((r) => r.active !== false);
 
@@ -5043,11 +5103,15 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                   <div className="p-3 bg-emerald-50/50 border border-emerald-200 rounded-2xl space-y-2">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <label className="block text-emerald-950 font-black text-xs">
-                        {isEn ? 'Base Recipe Link' : 'สูตรอาหารกลาง (Base Recipe)'}
+                        {isEn ? 'Central Recipe Link' : 'สูตรอาหารกลาง (เชื่อมคลังสูตรอาหารกลางปัจจุบัน)'}
                       </label>
-                      {currentNonProteinItems.length > 0 && (
+                      {(linkedCrBreakdown || currentNonProteinItems.length > 0) && (
                         <span className="text-[11px] font-mono font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-200">
-                          {isEn
+                          {linkedCrBreakdown
+                            ? isEn
+                              ? `Main+Side ฿${linkedCrBreakdown.foodCostNoPackaging.toFixed(2)}${linkedCrBreakdown.packagingCost > 0 ? ` · Pkg ฿${linkedCrBreakdown.packagingCost.toFixed(2)}` : ''}`
+                              : `วัตถุดิบ+เครื่องเคียง ฿${linkedCrBreakdown.foodCostNoPackaging.toFixed(2)}${linkedCrBreakdown.packagingCost > 0 ? ` · บรรจุภัณฑ์ ฿${linkedCrBreakdown.packagingCost.toFixed(2)}` : ''}`
+                            : isEn
                             ? `${currentNonProteinItems.length} items · ฿${baseRecipeCostPreview.toFixed(2)}`
                             : `${currentNonProteinItems.length} รายการ · ฿${baseRecipeCostPreview.toFixed(2)}`}
                         </span>
@@ -5059,6 +5123,9 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                       onChange={(e) => {
                         const chosenValue = e.target.value;
                         if (chosenValue === '__custom__') return;
+                        if (!chosenValue || chosenValue.startsWith('base:')) {
+                          setApplyCentralToAllVariants(false);
+                        }
                         setVariantModalState((prev) => {
                           const existingProteins = (prev.variant?.recipeItems || []).filter((it) =>
                             isProteinRecipeItem(it, prev.variant?.proteinType)
@@ -5069,8 +5136,31 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                               selectedBaseRecipeMenuId: '',
                               variant: {
                                 ...prev.variant,
+                                centralRecipeId: undefined,
                                 baseRecipeId: undefined,
                                 recipeItems: existingProteins,
+                              },
+                            };
+                          }
+                          if (chosenValue.startsWith('cr:')) {
+                            const crId = chosenValue.slice(3);
+                            const crInfo = computeLinkedCentralRecipeBreakdown(
+                              crId,
+                              centralRecipes,
+                              ingredientsMap,
+                              crDefaults
+                            );
+                            return {
+                              ...prev,
+                              selectedBaseRecipeMenuId: chosenValue,
+                              variant: {
+                                ...prev.variant,
+                                centralRecipeId: crId,
+                                baseRecipeId: undefined,
+                                recipeItems: existingProteins,
+                                ...(crInfo && crInfo.packagingCost > 0
+                                  ? { packagingCost: Number(crInfo.packagingCost.toFixed(2)) }
+                                  : {}),
                               },
                             };
                           }
@@ -5086,6 +5176,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                               selectedBaseRecipeMenuId: chosenValue,
                               variant: {
                                 ...prev.variant,
+                                centralRecipeId: undefined,
                                 baseRecipeId: recipeId,
                                 recipeItems: [...existingProteins, ...clonedBase],
                                 ...(pkgInfo.packagingItems.length > 0
@@ -5104,7 +5195,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                     >
                       <option value="">
                         {isEn
-                          ? '-- No Base Recipe (Protein Cost Only) --'
+                          ? '-- No Central Recipe (Protein Cost Only) --'
                           : '-- ไม่ใช้สูตรอาหารกลาง (คำนวณเฉพาะเนื้อสัตว์) --'}
                       </option>
                       {selectedBaseId === '__custom__' && currentNonProteinItems.length > 0 && (
@@ -5114,8 +5205,36 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                             : `สูตรอาหารกลางของตัวเลือกนี้ (${currentNonProteinItems.length} รายการ)`}
                         </option>
                       )}
+                      {centralRecipes.length > 0 && (
+                        <optgroup
+                          label={
+                            isEn
+                              ? 'Current Central Recipes (Live Linked)'
+                              : 'คลังสูตรอาหารกลางปัจจุบัน (ดึงต้นทุนสดอัตโนมัติ)'
+                          }
+                        >
+                          {centralRecipes.map((cr) => {
+                            const c = allCentralComputed.get(cr.id);
+                            const itemCount =
+                              (cr.items || []).length + (cr.sidePackagingItems || []).length;
+                            const unitCost =
+                              cr.type === 'MENU'
+                                ? c?.costPerServing
+                                : c?.costPerUsagePortion;
+                            return (
+                              <option key={cr.id} value={`cr:${cr.id}`}>
+                                {cr.thaiName} ({itemCount} {isEn ? 'items' : 'รายการ'}
+                                {unitCost !== null && unitCost !== undefined
+                                  ? ` · ฿${unitCost.toFixed(2)}`
+                                  : ''}
+                                )
+                              </option>
+                            );
+                          })}
+                        </optgroup>
+                      )}
                       {activeStandaloneRecipes.length > 0 && (
-                        <optgroup label={isEn ? 'Central Base Recipes' : 'สูตรอาหารกลาง (คลังสูตรอาหารกลาง)'}>
+                        <optgroup label={isEn ? 'Legacy Base Recipes' : 'สูตรกลางแบบเดิม'}>
                           {activeStandaloneRecipes.map((recipe) => {
                             const itemCount = (recipe.items || []).length;
                             const recipeCost = computeBaseRecipeItemsCost(recipe.items || []);
@@ -5128,6 +5247,30 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                         </optgroup>
                       )}
                     </select>
+
+                    {linkedCrBreakdown && variantModalState.menu && variantModalState.menu.variants.length > 1 && (
+                      <label className="flex items-center gap-2 pt-1 text-[11px] font-bold text-emerald-900 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={applyCentralToAllVariants}
+                          onChange={(e) => setApplyCentralToAllVariants(e.target.checked)}
+                          className="accent-emerald-600 w-3.5 h-3.5 cursor-pointer"
+                        />
+                        <span>
+                          {isEn
+                            ? `Apply "${linkedCrBreakdown.recipe.thaiName}" to all ${variantModalState.menu.variants.length} protein options in this menu`
+                            : `ใช้สูตรกลาง "${linkedCrBreakdown.recipe.thaiName}" กับทุกตัวเลือกเนื้อสัตว์ในเมนูนี้`}
+                        </span>
+                      </label>
+                    )}
+
+                    {centralRecipes.length === 0 && activeStandaloneRecipes.length === 0 && (
+                      <div className="text-[11px] text-amber-800">
+                        {isEn
+                          ? 'No central recipes yet — create one in the Central Recipe tab.'
+                          : 'ยังไม่มีสูตรในคลังสูตรอาหารกลาง — สร้างได้ที่เมนู "คลังสูตรอาหารกลาง"'}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -5414,7 +5557,17 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                 const baseRecipeItemsForPreview = (variantModalState.variant?.recipeItems || []).filter(
                   (it) => !isProteinRecipeItem(it, variantModalState.variant?.proteinType)
                 );
-                const baseRecipeCost = computeBaseRecipeItemsCost(baseRecipeItemsForPreview);
+                const previewCentralInfo = variantModalState.variant?.centralRecipeId
+                  ? computeLinkedCentralRecipeBreakdown(
+                      variantModalState.variant.centralRecipeId,
+                      centralRecipes,
+                      ingredientsMap,
+                      resolveCentralRecipeDefaults(settings)
+                    )
+                  : null;
+                const baseRecipeCost = previewCentralInfo
+                  ? previewCentralInfo.foodCostNoPackaging
+                  : computeBaseRecipeItemsCost(baseRecipeItemsForPreview);
                 const totalFoodCost = meatCost + baseRecipeCost;
                 const sellPrice = Number(variantModalState.variant.sellingPrice) || 0;
                 const taxRate =

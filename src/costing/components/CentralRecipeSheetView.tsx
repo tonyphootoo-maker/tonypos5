@@ -13,14 +13,13 @@ import {
   ChevronRight,
   GripVertical,
   ArrowLeft,
-  ArrowUpDown,
-  Store,
   BookOpen,
+  Package,
 } from 'lucide-react';
 import {
   CentralRecipe,
   CentralRecipeItem,
-  CentralRecipeSalesChannel,
+  CentralRecipeItemKind,
   CentralRecipeTabConfig,
   CentralRecipeType,
   Ingredient,
@@ -33,7 +32,6 @@ import {
   calculateAllCentralRecipes,
   findRecipesReferencing,
   fmtCostPerGram4,
-  fmtPercent1,
   fmtQty,
   fmtThb2,
   fmtWhole,
@@ -73,13 +71,12 @@ function createEmptyCentralRecipe(
     notes: '',
     groups: [...DEFAULT_CENTRAL_RECIPE_GROUPS],
     items: [],
+    sidePackagingItems: [],
     overheadPercent: getDefaultOverheadForType(type, defaults),
     actualYieldGrams: type === 'MENU' ? undefined : 0,
     usagePortionQty: 1000,
     usagePortionUnit: 'g',
     servings: type === 'MENU' ? 1 : undefined,
-    sellingPrice: type === 'MENU' ? 0 : undefined,
-    salesChannels: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -152,7 +149,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
 
   // Search & sorting
   const [searchTerm, setSearchTerm] = useState('');
-  const [fcSortDir, setFcSortDir] = useState<'none' | 'asc' | 'desc'>('none');
 
   // Active editor card state (null = summary table view)
   const [draft, setDraft] = useState<CentralRecipe | null>(null);
@@ -172,6 +168,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
 
   // Searchable source picker modal (Ingredient DB or Sub-Recipe)
   const [pickerRowId, setPickerRowId] = useState<string | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<'MAIN' | 'SIDE_PACKAGING'>('MAIN');
   const [pickerTab, setPickerTab] = useState<'INGREDIENT' | 'RECIPE'>('INGREDIENT');
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerIngCategory, setPickerIngCategory] = useState<string>('ALL');
@@ -219,8 +216,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
   );
 
   const activeFilterKey = activeTabObj?.key || 'ALL';
-  const activeIsMenuView =
-    activeTabObj?.builtInType === 'MENU' || activeTabObj?.defaultCalcMode === 'MENU';
 
   // Tab counts
   const tabCounts = useMemo(() => {
@@ -250,18 +245,10 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       return matchesCategory && matchesQuery;
     });
 
-    if (activeIsMenuView && fcSortDir !== 'none') {
-      return [...filtered].sort((a, b) => {
-        const fcA = computedMap.get(a.id)?.foodCostPercent ?? (fcSortDir === 'asc' ? Infinity : -Infinity);
-        const fcB = computedMap.get(b.id)?.foodCostPercent ?? (fcSortDir === 'asc' ? Infinity : -Infinity);
-        return fcSortDir === 'asc' ? fcA - fcB : fcB - fcA;
-      });
-    }
-
     return [...filtered].sort(
       (a, b) => (Number(a.orderNumber) || 0) - (Number(b.orderNumber) || 0)
     );
-  }, [recipes, activeFilterKey, activeIsMenuView, searchTerm, fcSortDir, computedMap, tabsByKey]);
+  }, [recipes, activeFilterKey, searchTerm, tabsByKey]);
 
   // Tab actions (matching IngredientsView UX + custom tab add/delete)
   const handleMoveTab = (tabId: string, dir: 'left' | 'right') => {
@@ -334,7 +321,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     };
     persistTabs([...tabs, newTab]);
     setActiveTabKey(key);
-    setFcSortDir('none');
     setNewTabLabel('');
     setNewTabCalcMode('PREP');
     setNewTabError(null);
@@ -363,7 +349,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     persistTabs(nextTabs);
     if (activeTabKey === deleteTabTarget.key) {
       setActiveTabKey('ALL');
-      setFcSortDir('none');
     }
     setDeleteTabTarget(null);
   };
@@ -403,12 +388,12 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     updateYieldManualOverride(hasManualDiff);
     setDraft({
       ...structuredClone(recipe),
+      sidePackagingItems: recipe.sidePackagingItems ? structuredClone(recipe.sidePackagingItems) : [],
       actualYieldGrams: initialYield,
       groups:
         recipe.groups && recipe.groups.length > 0
           ? [...recipe.groups]
           : [...DEFAULT_CENTRAL_RECIPE_GROUPS],
-      salesChannels: recipe.salesChannels ? [...recipe.salesChannels] : [],
     });
     setIsNewDraft(false);
     setFormError(null);
@@ -441,7 +426,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       return;
     }
     if (draft.items.some((it) => Number(it.usageQty) < 0)) {
-      setFormError('ปริมาณใช้ของวัตถุดิบต้องไม่ติดลบ');
+      setFormError('ปริมาณใช้ของวัตถุดิบหลักต้องไม่ติดลบ');
+      return;
+    }
+    if ((draft.sidePackagingItems || []).some((it) => Number(it.usageQty) < 0)) {
+      setFormError('ปริมาณใช้ของเครื่องเคียงและบรรจุภัณฑ์ต้องไม่ติดลบ');
       return;
     }
     if (draft.type !== 'MENU' && Number(draft.actualYieldGrams ?? 0) < 0) {
@@ -450,10 +439,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     }
     if (draft.type === 'MENU' && Number(draft.servings ?? 0) < 0) {
       setFormError('จำนวนเสิร์ฟที่ได้ต้องไม่ติดลบ');
-      return;
-    }
-    if (draft.type === 'MENU' && Number(draft.sellingPrice ?? 0) < 0) {
-      setFormError('ราคาขายต้องไม่ติดลบ');
       return;
     }
 
@@ -515,8 +500,10 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
       usageUnit: 'g',
     };
     setDraft((prev) => (prev ? applyItemsUpdate(prev, [...prev.items, newItem]) : prev));
+    setPickerTarget('MAIN');
     setPickerRowId(newItem.id);
     setPickerTab('INGREDIENT');
+    setPickerIngCategory('ALL');
     setPickerSearch('');
   };
 
@@ -536,33 +523,51 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
     });
   };
 
-  // Optional Sales Channels (Phase 2 — NO default commission!)
-  const handleAddSalesChannel = () => {
+  // Side Dishes & Packaging rows (separate card, included in total recipe cost)
+  const handleAddSidePackagingRow = (kind: CentralRecipeItemKind) => {
     if (!draft) return;
-    const ch: CentralRecipeSalesChannel = {
-      id: `ch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: '',
-      sellingPrice: draft.sellingPrice || 0,
-      commissionPercent: 0,
+    const newItem: CentralRecipeItem = {
+      id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      sourceType: 'INGREDIENT',
+      ingredientId: '',
+      groupName: kind === 'PACKAGING' ? 'บรรจุภัณฑ์' : 'เครื่องเคียง',
+      usageQty: kind === 'PACKAGING' ? 1 : 0,
+      usageUnit: kind === 'PACKAGING' ? 'ชิ้น' : 'g',
+      itemKind: kind,
     };
-    setDraft({ ...draft, salesChannels: [...(draft.salesChannels || []), ch] });
+    setDraft((prev) =>
+      prev
+        ? { ...prev, sidePackagingItems: [...(prev.sidePackagingItems || []), newItem] }
+        : prev
+    );
+    setPickerTarget('SIDE_PACKAGING');
+    setPickerRowId(newItem.id);
+    setPickerTab('INGREDIENT');
+    setPickerIngCategory(
+      kind === 'PACKAGING' && ingCategories.includes('บรรจุภัณฑ์') ? 'บรรจุภัณฑ์' : 'ALL'
+    );
+    setPickerSearch('');
   };
 
-  const handleUpdateSalesChannel = (id: string, patch: Partial<CentralRecipeSalesChannel>) => {
-    if (!draft) return;
-    setDraft({
-      ...draft,
-      salesChannels: (draft.salesChannels || []).map((ch) =>
-        ch.id === id ? { ...ch, ...patch } : ch
-      ),
+  const handleUpdateSidePackagingRow = (rowId: string, patch: Partial<CentralRecipeItem>) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        sidePackagingItems: (prev.sidePackagingItems || []).map((it) =>
+          it.id === rowId ? { ...it, ...patch } : it
+        ),
+      };
     });
   };
 
-  const handleRemoveSalesChannel = (id: string) => {
-    if (!draft) return;
-    setDraft({
-      ...draft,
-      salesChannels: (draft.salesChannels || []).filter((ch) => ch.id !== id),
+  const handleDeleteSidePackagingRow = (rowId: string) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        sidePackagingItems: (prev.sidePackagingItems || []).filter((it) => it.id !== rowId),
+      };
     });
   };
 
@@ -730,9 +735,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               <div
                 onClick={() => {
                   setActiveTabKey(tab.key);
-                  const isMenuTab =
-                    tab.builtInType === 'MENU' || tab.defaultCalcMode === 'MENU';
-                  if (!isMenuTab) setFcSortDir('none');
                 }}
                 className={`flex items-center gap-1.5 py-1.5 cursor-pointer ${
                   isSelected
@@ -833,14 +835,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               />
             </div>
 
-            {activeIsMenuView && (
-              <div className="text-[11px] text-amber-900 flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                <span>
-                  เป้า Food Cost: <strong>{defaults.menuTargetFoodCostPercent}%</strong> (ปรับได้ในหน้าตั้งค่า)
-                </span>
-              </div>
-            )}
+            <div className="text-[11px] text-stone-600 flex items-center gap-1.5">
+              <span>
+                ตั้งราคาขายตามประเภทเนื้อสัตว์ได้ที่เมนู <strong>"ต้นทุนอาหาร / เมนู"</strong>
+              </span>
+            </div>
           </div>
 
           {visibleSummaryRecipes.length === 0 ? (
@@ -877,28 +876,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                       <th className="py-2.5 px-2.5 text-right border-r border-white/20">
                         ต้นทุนต่อหน่วยใช้ (บาท)
                       </th>
-                      {activeIsMenuView && (
-                        <>
-                          <th className="py-2.5 px-2.5 text-right border-r border-white/20 bg-emerald-700 text-white">
-                            ราคาขาย
-                          </th>
-                          <th
-                            onClick={() =>
-                              setFcSortDir((d) => (d === 'none' ? 'desc' : d === 'desc' ? 'asc' : 'none'))
-                            }
-                            className="py-2.5 px-2.5 text-right border-r border-white/20 bg-emerald-700 text-white cursor-pointer hover:bg-emerald-600 select-none"
-                            title="คลิกเพื่อเรียงลำดับตาม Food cost %"
-                          >
-                            <span className="inline-flex items-center gap-1">
-                              Food cost %
-                              <ArrowUpDown className="w-3 h-3" />
-                            </span>
-                          </th>
-                          <th className="py-2.5 px-2.5 text-right border-r border-white/20 bg-emerald-700 text-white">
-                            กำไรต่อจาน
-                          </th>
-                        </>
-                      )}
                       <th className="py-2.5 px-2.5 text-center w-24">จัดการ</th>
                     </tr>
                   </thead>
@@ -971,25 +948,6 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                               ? fmtThb2(c?.costPerServing)
                               : fmtThb2(c?.costPerUsagePortion)}
                           </td>
-                          {activeIsMenuView && (
-                            <>
-                              <td className="py-2.5 px-2.5 text-right font-mono font-bold border-r border-stone-200">
-                                {c && c.sellingPrice > 0 ? fmtThb2(c.sellingPrice) : '-'}
-                              </td>
-                              <td
-                                className={`py-2.5 px-2.5 text-right font-mono font-bold border-r border-stone-200 ${
-                                  c?.isFoodCostAboveTarget
-                                    ? 'central-recipe-accent-card bg-orange-600 text-white'
-                                    : 'text-emerald-800'
-                                }`}
-                              >
-                                {fmtPercent1(c?.foodCostPercent)}
-                              </td>
-                              <td className="py-2.5 px-2.5 text-right font-mono font-bold border-r border-stone-200">
-                                {fmtThb2(c?.grossProfitPerDish)}
-                              </td>
-                            </>
-                          )}
                           <td
                             className="py-2.5 px-2 text-center"
                             onClick={(e) => e.stopPropagation()}
@@ -1191,11 +1149,11 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
               </div>
             </div>
 
-            {/* Excel Ingredient Table (2 column groups) */}
+            {/* Excel Ingredient Table — Card 1: วัตถุดิบหลัก */}
             <div className="rounded-xl border border-stone-300 overflow-hidden bg-white shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-stone-100 border-b border-stone-300">
                 <span className="text-xs font-bold text-stone-800">
-                  รายการวัตถุดิบ ({draft.items.length} แถว) — ดึงข้อมูลสดจากฐานข้อมูลวัตถุดิบเดิม / สูตรย่อย
+                  รายการวัตถุดิบหลัก ({draft.items.length} แถว) — ดึงข้อมูลสดจากฐานข้อมูลวัตถุดิบเดิม / สูตรย่อย
                 </span>
                 <button
                   type="button"
@@ -1272,8 +1230,10 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      setPickerTarget('MAIN');
                                       setPickerRowId(item.id);
                                       setPickerTab(item.sourceType);
+                                      setPickerIngCategory('ALL');
                                       setPickerSearch('');
                                     }}
                                     className={`w-full text-left px-2 py-1 rounded border text-xs flex items-center justify-between gap-1.5 cursor-pointer ${
@@ -1360,7 +1320,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                     <tfoot>
                       <tr className="bg-sky-100 border-t-2 border-sky-300 text-xs font-bold text-sky-950">
                         <td colSpan={6} className="py-2 px-3 text-right border-r border-stone-300">
-                          รวมปริมาณใช้
+                          รวมปริมาณใช้ (วัตถุดิบหลัก)
                         </td>
                         <td className="py-2 px-2 text-right font-mono font-black text-sky-950 border-r border-stone-200">
                           {fmtQty(draftTotalUsageQty)}
@@ -1369,7 +1329,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                           {draftUsageUnitsSummary || '-'}
                         </td>
                         <td className="py-2 px-2 text-right font-mono font-black text-stone-900 border-r border-stone-300">
-                          {fmtThb2(draftComputed.ingredientSubtotal)}
+                          {fmtThb2(draftComputed.mainIngredientSubtotal)}
                         </td>
                         <td className="py-2 px-1.5" />
                       </tr>
@@ -1377,42 +1337,277 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                   )}
                 </table>
               </div>
+            </div>
 
-              {/* Totals Strip: รวม (green light) | ค่าโสหุ้ย (purple light) | รวมต้นทุน (pink) */}
-              <div className="border-t-2 border-stone-300 divide-y divide-stone-200 text-xs">
-                <div className="flex items-center justify-between px-4 py-2 bg-emerald-100 text-emerald-950 font-bold">
-                  <span>รวม</span>
-                  <span className="font-mono text-sm">฿{fmtThb2(draftComputed.ingredientSubtotal)}</span>
+            {/* Card 2: เครื่องเคียงและบรรจุภัณฑ์ (Separate card below main ingredients, included in total cost) */}
+            <div className="rounded-xl border border-orange-300 overflow-hidden bg-white shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-orange-50 border-b border-orange-200">
+                <div className="flex items-center gap-2">
+                  <Package className="w-4 h-4 text-[#F27D26] shrink-0" />
+                  <span className="text-xs font-bold text-stone-900">
+                    เครื่องเคียงและบรรจุภัณฑ์ ({(draft.sidePackagingItems || []).length} แถว) — นำไปรวมในต้นทุนรวมของสูตรอัตโนมัติ
+                  </span>
                 </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => handleAddSidePackagingRow('SIDE')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>เพิ่มเครื่องเคียง</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddSidePackagingRow('PACKAGING')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#F27D26] hover:bg-[#d96817] text-stone-950 text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>เพิ่มบรรจุภัณฑ์</span>
+                  </button>
+                </div>
+              </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-purple-100 text-purple-950 font-bold">
-                  <div className="flex items-center gap-2">
-                    <span>ค่าโสหุ้ย</span>
-                    <div className="inline-flex items-center gap-1 bg-white border border-purple-300 rounded-lg px-2 py-0.5">
-                      <NumericInput
-                        type="number"
-                        step="any"
-                        value={draft.overheadPercent}
-                        onValueChange={(val) =>
-                          setDraft({ ...draft, overheadPercent: val })
-                        }
-                        className="w-16 text-right font-mono font-bold text-purple-950 outline-none"
-                      />
-                      <span>%</span>
-                    </div>
-                    {draftComputed.overheadInvalid && (
-                      <span className="text-[10px] text-rose-700 font-bold">
-                        (ห้ามติดลบ)
-                      </span>
+              <div className="overflow-x-auto">
+                <table className="central-recipe-table w-full text-xs border-collapse min-w-[920px]">
+                  <thead>
+                    <tr className="text-[11px] font-bold text-center border-b border-stone-300">
+                      <th rowSpan={2} className="py-2 px-2 bg-stone-200 text-stone-800 border-r border-stone-300 w-28">
+                        ประเภท
+                      </th>
+                      <th rowSpan={2} className="py-2 px-2.5 bg-stone-200 text-stone-800 border-r border-stone-300 text-left min-w-[200px]">
+                        รายการเครื่องเคียง / บรรจุภัณฑ์
+                      </th>
+                      <th colSpan={5} className="py-1.5 px-2 bg-amber-200 text-amber-950 border-r border-stone-300">
+                        ต้นทุนที่ซื้อ
+                      </th>
+                      <th colSpan={3} className="py-1.5 px-2 bg-sky-200 text-sky-950 border-r border-stone-300">
+                        ต้นทุนต่อสูตร
+                      </th>
+                      <th rowSpan={2} className="py-2 px-2 bg-stone-200 text-stone-700 w-10">
+                        ลบ
+                      </th>
+                    </tr>
+                    <tr className="text-[10px] font-bold border-b border-stone-300">
+                      <th className="py-1.5 px-2 bg-amber-100 text-amber-950 border-r border-stone-200 text-right">
+                        ปริมาณซื้อ
+                      </th>
+                      <th className="py-1.5 px-2 bg-amber-100 text-amber-950 border-r border-stone-200 text-center">
+                        หน่วยซื้อ
+                      </th>
+                      <th className="py-1.5 px-2 bg-amber-100 text-amber-950 border-r border-stone-200 text-right">
+                        ราคาซื้อ (บาท)
+                      </th>
+                      <th className="py-1.5 px-2 bg-amber-100 text-amber-950 border-r border-stone-200 text-right">
+                        Yield (%)
+                      </th>
+                      <th className="py-1.5 px-2 bg-amber-100 text-amber-950 border-r border-stone-300 text-right">
+                        ต้นทุนจริง
+                      </th>
+                      <th className="py-1.5 px-2 bg-sky-100 text-sky-950 border-r border-stone-200 text-right">
+                        ปริมาณใช้
+                      </th>
+                      <th className="py-1.5 px-2 bg-sky-100 text-sky-950 border-r border-stone-200 text-center">
+                        หน่วยใช้
+                      </th>
+                      <th className="py-1.5 px-2 bg-sky-100 text-sky-950 border-r border-stone-300 text-right">
+                        ต้นทุน (บาท)
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(draft.sidePackagingItems || []).length === 0 ? (
+                      <tr>
+                        <td colSpan={11} className="py-6 text-center text-stone-400">
+                          ยังไม่มีเครื่องเคียงหรือบรรจุภัณฑ์ — กดปุ่ม "+ เพิ่มเครื่องเคียง" หรือ "+ เพิ่มบรรจุภัณฑ์" ด้านบน
+                        </td>
+                      </tr>
+                    ) : (
+                      (draft.sidePackagingItems || []).map((item) => {
+                        const rowCalc = draftComputed.sidePackagingRows.find((r) => r.id === item.id);
+                        const isPkg = item.itemKind === 'PACKAGING';
+                        return (
+                          <tr
+                            key={item.id}
+                            className={`border-b border-stone-200 ${
+                              rowCalc && !rowCalc.isValid ? 'bg-rose-50/70' : 'hover:bg-stone-50'
+                            }`}
+                          >
+                            <td className="py-1.5 px-2 border-r border-stone-200 text-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateSidePackagingRow(item.id, {
+                                    itemKind: isPkg ? 'SIDE' : 'PACKAGING',
+                                    groupName: isPkg ? 'เครื่องเคียง' : 'บรรจุภัณฑ์',
+                                  })
+                                }
+                                title="คลิกเพื่อสลับประเภท"
+                                className={`px-2 py-1 rounded-md border text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                                  isPkg
+                                    ? 'bg-orange-100 border-orange-300 text-orange-950'
+                                    : 'bg-teal-100 border-teal-300 text-teal-950'
+                                }`}
+                              >
+                                {isPkg ? 'บรรจุภัณฑ์' : 'เครื่องเคียง'}
+                              </button>
+                            </td>
+                            <td className="py-1.5 px-2 border-r border-stone-200">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPickerTarget('SIDE_PACKAGING');
+                                  setPickerRowId(item.id);
+                                  setPickerTab(item.sourceType);
+                                  setPickerIngCategory(
+                                    isPkg && ingCategories.includes('บรรจุภัณฑ์') ? 'บรรจุภัณฑ์' : 'ALL'
+                                  );
+                                  setPickerSearch('');
+                                }}
+                                className={`w-full text-left px-2 py-1 rounded border text-xs flex items-center justify-between gap-1.5 cursor-pointer ${
+                                  rowCalc && !rowCalc.isValid
+                                    ? 'border-rose-400 bg-rose-50 text-rose-900'
+                                    : 'border-stone-300 bg-white hover:border-[#F27D26] text-stone-900'
+                                }`}
+                              >
+                                <span className="truncate font-semibold">
+                                  {rowCalc?.displayName || 'เลือกรายการ...'}
+                                </span>
+                                {item.sourceType === 'RECIPE' && (
+                                  <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800">
+                                    สูตรย่อย
+                                  </span>
+                                )}
+                              </button>
+                              {rowCalc && !rowCalc.isValid && rowCalc.warningText && (
+                                <div className="mt-1 flex items-center gap-1 text-[10px] font-bold text-rose-700">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>{rowCalc.warningText}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-2 text-right font-mono text-stone-700 border-r border-stone-200">
+                              {rowCalc ? fmtQty(rowCalc.purchaseQty) : '-'}
+                            </td>
+                            <td className="py-1.5 px-2 text-center text-stone-600 border-r border-stone-200">
+                              {rowCalc?.purchaseUnit || '-'}
+                            </td>
+                            <td className="py-1.5 px-2 text-right font-mono text-stone-700 border-r border-stone-200">
+                              {rowCalc ? fmtThb2(rowCalc.purchaseCost) : '-'}
+                            </td>
+                            <td
+                              className={`py-1.5 px-2 text-right font-mono border-r border-stone-200 ${
+                                rowCalc?.warnings.includes('INVALID_YIELD')
+                                  ? 'text-rose-700 font-bold bg-rose-100'
+                                  : 'text-stone-700'
+                              }`}
+                            >
+                              {rowCalc ? `${rowCalc.yieldPercent}%` : '-'}
+                            </td>
+                            <td className="py-1.5 px-2 text-right font-mono font-bold text-stone-900 border-r border-stone-300">
+                              {rowCalc ? fmtThb2(rowCalc.actualCost) : '-'}
+                            </td>
+                            <td className="py-1 px-1.5 bg-sky-100 border-r border-stone-200">
+                              <NumericInput
+                                type="number"
+                                step="any"
+                                value={item.usageQty}
+                                onValueChange={(val) =>
+                                  handleUpdateSidePackagingRow(item.id, { usageQty: val })
+                                }
+                                className="w-20 px-2 py-1 bg-sky-50 border border-sky-300 rounded text-right font-mono font-bold text-sky-950 outline-none focus:border-sky-600"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-center text-stone-700 border-r border-stone-200">
+                              {rowCalc?.usageUnit || item.usageUnit || '-'}
+                            </td>
+                            <td className="py-1.5 px-2 text-right font-mono font-bold text-stone-900 border-r border-stone-300">
+                              {rowCalc ? fmtThb2(rowCalc.serveCost) : '-'}
+                            </td>
+                            <td className="py-1.5 px-1.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSidePackagingRow(item.id)}
+                                className="p-1 text-stone-400 hover:text-rose-600 cursor-pointer"
+                                title="ลบแถว"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
-                  </div>
-                  <span className="font-mono text-sm">฿{fmtThb2(draftComputed.overheadAmount)}</span>
-                </div>
+                  </tbody>
+                  {(draft.sidePackagingItems || []).length > 0 && (
+                    <tfoot>
+                      <tr className="bg-orange-100 border-t-2 border-orange-300 text-xs font-bold text-orange-950">
+                        <td colSpan={9} className="py-2 px-3 text-right border-r border-stone-300">
+                          รวมเครื่องเคียงและบรรจุภัณฑ์
+                          <span className="ml-2 font-normal text-[11px] text-orange-900">
+                            (เครื่องเคียง ฿{fmtThb2(draftComputed.sideSubtotal)} · บรรจุภัณฑ์ ฿{fmtThb2(draftComputed.packagingSubtotal)})
+                          </span>
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono font-black text-stone-900 border-r border-stone-300">
+                          {fmtThb2(draftComputed.sidePackagingSubtotal)}
+                        </td>
+                        <td className="py-2 px-1.5" />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
 
-                <div className="flex items-center justify-between px-4 py-2.5 bg-pink-100 text-pink-950 font-black text-sm border-t border-pink-300">
-                  <span>รวมต้นทุน</span>
-                  <span className="font-mono text-base">฿{fmtThb2(draftComputed.totalCost)}</span>
+            {/* Combined Totals Strip: วัตถุดิบหลัก + เครื่องเคียงและบรรจุภัณฑ์ -> โสหุ้ย -> รวมต้นทุนทั้งหมด */}
+            <div className="rounded-xl border-2 border-stone-300 overflow-hidden shadow-sm divide-y divide-stone-200 text-xs">
+              <div className="flex items-center justify-between px-4 py-2 bg-stone-50 text-stone-800 font-semibold">
+                <span>รวมวัตถุดิบหลัก</span>
+                <span className="font-mono font-bold">฿{fmtThb2(draftComputed.mainIngredientSubtotal)}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2 bg-orange-50 text-orange-950 font-semibold">
+                <span>
+                  รวมเครื่องเคียงและบรรจุภัณฑ์
+                  {(draft.sidePackagingItems || []).length > 0 && (
+                    <span className="ml-1.5 font-normal text-[11px] text-orange-800">
+                      (เครื่องเคียง ฿{fmtThb2(draftComputed.sideSubtotal)} + บรรจุภัณฑ์ ฿{fmtThb2(draftComputed.packagingSubtotal)})
+                    </span>
+                  )}
+                </span>
+                <span className="font-mono font-bold">฿{fmtThb2(draftComputed.sidePackagingSubtotal)}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2 bg-emerald-100 text-emerald-950 font-bold">
+                <span>รวม (วัตถุดิบหลัก + เครื่องเคียงและบรรจุภัณฑ์)</span>
+                <span className="font-mono text-sm">฿{fmtThb2(draftComputed.ingredientSubtotal)}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-purple-100 text-purple-950 font-bold">
+                <div className="flex items-center gap-2">
+                  <span>ค่าโสหุ้ย</span>
+                  <div className="inline-flex items-center gap-1 bg-white border border-purple-300 rounded-lg px-2 py-0.5">
+                    <NumericInput
+                      type="number"
+                      step="any"
+                      value={draft.overheadPercent}
+                      onValueChange={(val) =>
+                        setDraft({ ...draft, overheadPercent: val })
+                      }
+                      className="w-16 text-right font-mono font-bold text-purple-950 outline-none"
+                    />
+                    <span>%</span>
+                  </div>
+                  {draftComputed.overheadInvalid && (
+                    <span className="text-[10px] text-rose-700 font-bold">
+                      (ห้ามติดลบ)
+                    </span>
+                  )}
                 </div>
+                <span className="font-mono text-sm">฿{fmtThb2(draftComputed.overheadAmount)}</span>
+              </div>
+
+              <div className="flex items-center justify-between px-4 py-2.5 bg-pink-100 text-pink-950 font-black text-sm border-t border-pink-300">
+                <span>รวมต้นทุนทั้งหมด</span>
+                <span className="font-mono text-base">฿{fmtThb2(draftComputed.totalCost)}</span>
               </div>
             </div>
 
@@ -1507,8 +1702,8 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-stretch">
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
                   <div className="p-3 rounded-xl bg-sky-100 border border-sky-300">
                     <div className="text-[10px] font-bold text-sky-900">จำนวนเสิร์ฟที่ได้ *</div>
                     <NumericInput
@@ -1532,42 +1727,9 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-sky-100 border border-sky-300">
-                    <div className="text-[10px] font-bold text-sky-900">ราคาขาย (บาท)</div>
-                    <NumericInput
-                      type="number"
-                      step="any"
-                      value={draft.sellingPrice ?? 0}
-                      onValueChange={(val) => setDraft({ ...draft, sellingPrice: val })}
-                      className="w-full mt-1 px-2.5 py-1.5 bg-white border border-sky-400 rounded-lg text-right font-mono font-bold text-base text-sky-950 outline-none"
-                    />
-                  </div>
-
-                  <div
-                    className={`p-3 rounded-xl border flex flex-col justify-between ${
-                      draftComputed.isFoodCostAboveTarget
-                        ? 'central-recipe-accent-card bg-orange-600 text-white border-orange-700'
-                        : 'bg-emerald-50 text-emerald-950 border-emerald-300'
-                    }`}
-                  >
-                    <div className="text-[10px] font-bold opacity-95">
-                      Food cost % (เป้า {defaults.menuTargetFoodCostPercent}%)
-                    </div>
-                    <div className="text-xl font-mono font-black mt-1">
-                      {fmtPercent1(draftComputed.foodCostPercent)}
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-stone-100 border border-stone-300 flex flex-col justify-between">
-                    <div className="text-[10px] font-bold text-stone-700">กำไรขั้นต้นต่อจาน</div>
-                    <div className="text-xl font-mono font-black text-stone-900 mt-1">
-                      {fmtThb2(draftComputed.grossProfitPerDish)}
-                    </div>
-                  </div>
-
                   <div className="central-recipe-accent-card p-3 rounded-xl bg-emerald-700 text-white border border-emerald-800 flex flex-col justify-between shadow-lg">
                     <div className="text-[10px] font-bold text-emerald-100">
-                      ราคาแนะนำ (เป้า {defaults.menuTargetFoodCostPercent}% ปัด {defaults.menuPriceRoundingStep})
+                      ราคาแนะนำเบื้องต้น (เป้า {defaults.menuTargetFoodCostPercent}% ปัด {defaults.menuPriceRoundingStep})
                     </div>
                     <div className="text-2xl font-mono font-black text-white mt-1">
                       {draftComputed.suggestedPrice !== null
@@ -1576,104 +1738,8 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                     </div>
                   </div>
                 </div>
-
-                {/* Optional Sales Channels Section (Phase 2 — NO default commission!) */}
-                <div className="rounded-xl border border-stone-300 bg-white p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-bold text-stone-800">
-                      <Store className="w-4 h-4 text-[#F27D26]" />
-                      <span>ช่องทางขาย (ไม่บังคับ) — กรอกค่าคอมมิชชั่นเอง ไม่มีค่าเริ่มต้น</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddSalesChannel}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 border border-stone-300 text-stone-800 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>เพิ่มช่องทางขาย</span>
-                    </button>
-                  </div>
-
-                  {(draft.salesChannels || []).length > 0 && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs border-collapse min-w-[600px]">
-                        <thead>
-                          <tr className="bg-stone-100 text-stone-700 text-[10px] font-bold border-b border-stone-300">
-                            <th className="py-1.5 px-2 text-left">ชื่อช่องทาง (เช่น หน้าร้าน, GrabFood)</th>
-                            <th className="py-1.5 px-2 text-right">ราคาขาย (บาท)</th>
-                            <th className="py-1.5 px-2 text-right">ค่าคอมมิชชั่น (%)</th>
-                            <th className="py-1.5 px-2 text-right">รายรับสุทธิ (บาท)</th>
-                            <th className="py-1.5 px-2 text-right">กำไรต่อจาน (บาท)</th>
-                            <th className="py-1.5 px-2 text-center w-10">ลบ</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-stone-200">
-                          {(draft.salesChannels || []).map((ch) => {
-                            const cc = draftComputed.channels.find((x) => x.id === ch.id);
-                            return (
-                              <tr key={ch.id}>
-                                <td className="py-1.5 px-2">
-                                  <input
-                                    type="text"
-                                    value={ch.name}
-                                    onChange={(e) =>
-                                      handleUpdateSalesChannel(ch.id, { name: e.target.value })
-                                    }
-                                    placeholder="เช่น หน้าร้าน, GrabFood"
-                                    className="w-full px-2 py-1 bg-white border border-stone-300 rounded text-xs text-stone-900"
-                                  />
-                                </td>
-                                <td className="py-1.5 px-2 bg-sky-50">
-                                  <NumericInput
-                                    type="number"
-                                    step="any"
-                                    value={ch.sellingPrice}
-                                    onValueChange={(val) =>
-                                      handleUpdateSalesChannel(ch.id, { sellingPrice: val })
-                                    }
-                                    className="w-24 ml-auto block px-2 py-1 bg-white border border-sky-300 rounded text-right font-mono font-bold text-sky-950"
-                                  />
-                                </td>
-                                <td className="py-1.5 px-2 bg-sky-50">
-                                  <NumericInput
-                                    type="number"
-                                    step="any"
-                                    value={ch.commissionPercent}
-                                    onValueChange={(val) =>
-                                      handleUpdateSalesChannel(ch.id, { commissionPercent: val })
-                                    }
-                                    placeholder="0"
-                                    className="w-20 ml-auto block px-2 py-1 bg-white border border-sky-300 rounded text-right font-mono font-bold text-sky-950"
-                                  />
-                                </td>
-                                <td className="py-1.5 px-2 text-right font-mono font-bold text-stone-900">
-                                  {fmtThb2(cc?.netRevenue)}
-                                </td>
-                                <td
-                                  className={`py-1.5 px-2 text-right font-mono font-bold ${
-                                    cc?.profitPerDish !== null && cc?.profitPerDish !== undefined && cc.profitPerDish < 0
-                                      ? 'text-rose-700'
-                                      : 'text-emerald-800'
-                                  }`}
-                                >
-                                  {fmtThb2(cc?.profitPerDish)}
-                                </td>
-                                <td className="py-1.5 px-2 text-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveSalesChannel(ch.id)}
-                                    className="p-1 text-stone-400 hover:text-rose-600 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                <div className="px-3 py-2 rounded-xl bg-stone-100 border border-stone-200 text-[11px] text-stone-700">
+                  ราคาขายตามประเภทเนื้อสัตว์และการคำนวณกำไรแต่ละช่องทาง จะตั้งค่าที่เมนู <strong>"ต้นทุนอาหาร / เมนู"</strong>
                 </div>
               </div>
             )}
@@ -1763,13 +1829,24 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                       key={ing.id}
                       type="button"
                       onClick={() => {
-                        handleUpdateRow(pickerRowId, {
+                        const patch: Partial<CentralRecipeItem> = {
                           sourceType: 'INGREDIENT',
                           ingredientId: ing.id,
                           subRecipeId: undefined,
                           usageUnit: ing.usageUnit || ing.baseUnit || 'g',
                           labelSnapshot: ing.thaiName || ing.name,
-                        });
+                        };
+                        if (pickerTarget === 'SIDE_PACKAGING') {
+                          const inferredKind: CentralRecipeItemKind =
+                            ing.category === 'บรรจุภัณฑ์' ? 'PACKAGING' : 'SIDE';
+                          handleUpdateSidePackagingRow(pickerRowId, {
+                            ...patch,
+                            itemKind: inferredKind,
+                            groupName: inferredKind === 'PACKAGING' ? 'บรรจุภัณฑ์' : 'เครื่องเคียง',
+                          });
+                        } else {
+                          handleUpdateRow(pickerRowId, patch);
+                        }
                         setPickerRowId(null);
                       }}
                       className="w-full px-4 py-2.5 text-left hover:bg-orange-50 flex items-center justify-between gap-2 cursor-pointer"
@@ -1803,13 +1880,18 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                       disabled={isBlocked}
                       onClick={() => {
                         if (isBlocked) return;
-                        handleUpdateRow(pickerRowId, {
+                        const patch: Partial<CentralRecipeItem> = {
                           sourceType: 'RECIPE',
                           subRecipeId: sr.id,
                           ingredientId: undefined,
                           usageUnit: 'g',
                           labelSnapshot: sr.thaiName,
-                        });
+                        };
+                        if (pickerTarget === 'SIDE_PACKAGING') {
+                          handleUpdateSidePackagingRow(pickerRowId, patch);
+                        } else {
+                          handleUpdateRow(pickerRowId, patch);
+                        }
                         setPickerRowId(null);
                       }}
                       className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-2 ${
@@ -1940,7 +2022,7 @@ export const CentralRecipeSheetView: React.FC<CentralRecipeSheetViewProps> = ({
                 >
                   <option value="PREP">เตรียม (คำนวณต้นทุนต่อกรัม + โดยประมาณ)</option>
                   <option value="SAUCE">ซอสหลัก (คำนวณต้นทุนต่อกรัม + โดยประมาณ)</option>
-                  <option value="MENU">เมนูขาย (คำนวณต่อเสิร์ฟ + ราคาขาย + Food cost %)</option>
+                  <option value="MENU">เมนูขาย (คำนวณต้นทุนต่อเสิร์ฟ — ตั้งราคาขายใน ต้นทุนอาหาร / เมนู)</option>
                 </select>
               </div>
             </div>

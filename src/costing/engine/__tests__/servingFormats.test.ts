@@ -3,7 +3,7 @@ import {
   calculateVariantForFormat,
   SERVING_FORMATS_META,
 } from '../servingFormats';
-import { Ingredient, MenuItem, MenuVariant, RestaurantSettings, Sauce } from '../../types';
+import { CentralRecipe, Ingredient, MenuItem, MenuVariant, RestaurantSettings, Sauce } from '../../types';
 
 const makeSettings = (overrides?: Partial<RestaurantSettings>): RestaurantSettings => ({
   restaurantName: 'Test Kitchen',
@@ -298,5 +298,103 @@ describe('calculateVariantForFormat (7 serving formats)', () => {
     expect(alaSpec.shrimpQty).toBe(8);
     expect(alaSpec.squidQty).toBe(80);
     expect(alaSpec.proteinCost).toBeCloseTo(88, 2);
+  });
+
+  it('pulls live cost, side dishes, excludeRice, and packaging from linked CentralRecipe', () => {
+    const ingMap = makeIngredientsMap();
+    ingMap.set('ing_side_chili', {
+      id: 'ing_side_chili',
+      name: 'พริกน้ำปลา',
+      category: 'ผักและสมุนไพร',
+      purchaseQuantity: 1000,
+      purchaseUnit: 'g',
+      purchasePrice: 100,
+      yieldPercent: 100,
+      usageUnit: 'g',
+      baseUnit: 'g',
+      costPerBaseUnit: 0.1,
+    } as unknown as Ingredient);
+    ingMap.set('ing_box_kraft', {
+      id: 'ing_box_kraft',
+      name: 'กล่องคราฟท์',
+      category: 'บรรจุภัณฑ์',
+      purchaseQuantity: 1,
+      purchaseUnit: 'ชิ้น',
+      purchasePrice: 6,
+      yieldPercent: 100,
+      usageUnit: 'ชิ้น',
+      baseUnit: 'ชิ้น',
+      costPerBaseUnit: 6,
+    } as unknown as Ingredient);
+
+    const centralKaprow: CentralRecipe = {
+      id: 'cr_kaprow_base',
+      orderNumber: 1,
+      type: 'MENU',
+      thaiName: 'ข้าวราดผัดกะเพรา (สูตรกลาง)',
+      date: '2026-12-31',
+      items: [
+        { id: 'c1', sourceType: 'INGREDIENT', ingredientId: 'ing_cooked_rice', groupName: 'ข้าว', usageQty: 200 }, // 8.00
+        { id: 'c2', sourceType: 'INGREDIENT', ingredientId: 'ing_basil', groupName: 'ผัก', usageQty: 30 }, // 3.00
+      ],
+      sidePackagingItems: [
+        { id: 'sp1', sourceType: 'INGREDIENT', ingredientId: 'ing_side_chili', groupName: 'เครื่องเคียง', usageQty: 20, itemKind: 'SIDE' }, // 2.00
+        { id: 'sp2', sourceType: 'INGREDIENT', ingredientId: 'ing_box_kraft', groupName: 'บรรจุภัณฑ์', usageQty: 1, usageUnit: 'ชิ้น', itemKind: 'PACKAGING' }, // 6.00
+      ],
+      overheadPercent: 0,
+      servings: 1,
+      createdAt: '2026-12-31T00:00:00.000Z',
+      updatedAt: '2026-12-31T00:00:00.000Z',
+    };
+
+    const { menu, variant } = makePorkMenu();
+    const linkedVariant: MenuVariant = {
+      ...variant,
+      centralRecipeId: centralKaprow.id,
+      packagingCost: 0,
+    };
+    const settings = makeSettings();
+    const saucesMap = new Map<string, Sauce>();
+
+    // RICE_REGULAR: protein 9.6 + central (rice 8 + basil 3 + side 2 = 13) = 22.6; no box packaging
+    const riceReg = calculateVariantForFormat({
+      menu,
+      variant: linkedVariant,
+      formatKey: 'RICE_REGULAR',
+      ingredientsMap: ingMap,
+      saucesMap,
+      centralRecipes: [centralKaprow],
+      settings,
+    });
+    expect(riceReg.linkedCentralRecipeName).toBe('ข้าวราดผัดกะเพรา (สูตรกลาง)');
+    expect(riceReg.centralCost).toBeCloseTo(13, 2);
+    expect(riceReg.linkedCentralRecipeSideCost).toBeCloseTo(2, 2);
+    expect(riceReg.packagingCost).toBe(0);
+    expect(riceReg.totalCostWithPackaging).toBeCloseTo(22.6, 2);
+
+    // ALACARTE_REGULAR: excludeRice removes 8 -> (basil 3 + side 2 = 5) * 1.5 = 7.5
+    const alaReg = calculateVariantForFormat({
+      menu,
+      variant: linkedVariant,
+      formatKey: 'ALACARTE_REGULAR',
+      ingredientsMap: ingMap,
+      saucesMap,
+      centralRecipes: [centralKaprow],
+      settings,
+    });
+    expect(alaReg.centralCost).toBeCloseTo(7.5, 2);
+
+    // BOX_REGULAR: derives packaging cost (6.00) from central recipe packaging item
+    const boxReg = calculateVariantForFormat({
+      menu,
+      variant: linkedVariant,
+      formatKey: 'BOX_REGULAR',
+      ingredientsMap: ingMap,
+      saucesMap,
+      centralRecipes: [centralKaprow],
+      settings,
+    });
+    expect(boxReg.packagingCost).toBeCloseTo(6, 2);
+    expect(boxReg.totalCostWithPackaging).toBeCloseTo(28.6, 2);
   });
 });
