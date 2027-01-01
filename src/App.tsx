@@ -24,6 +24,8 @@ import {
   subscribeTables,
   subscribeTranslationGlossary,
   saveTranslationGlossaryToCloud,
+  connectCustomersCloudSync,
+  disconnectCustomersCloudSync,
   getImageDoc,
   firebaseInitError,
 } from './data/db';
@@ -601,6 +603,7 @@ export default function App() {
         setLocalSyncScope(ownerUser.uid);
         startLocalSyncScheduler();
         setLocalCustomersScope(ownerUser.uid);
+        connectCustomersCloudSync(ownerUser.uid);
         unsubSettings = subscribeSettings(
           (loadedSettings) => {
             if (!isMounted) return;
@@ -858,8 +861,11 @@ export default function App() {
           }
         );
       } else {
+        disconnectCustomersCloudSync();
         stopLocalSyncScheduler();
         setLocalSyncScope(null);
+        setLocalCustomersScope(null);
+        setCustomers([]);
         setSettings(null);
         setActiveShift(null);
         setOnlineOrders([]);
@@ -873,6 +879,7 @@ export default function App() {
     return () => {
       isMounted = false;
       clearTimeout(timer);
+      disconnectCustomersCloudSync();
       stopLocalSyncScheduler();
       cleanupDataSubs();
       unsubscribe();

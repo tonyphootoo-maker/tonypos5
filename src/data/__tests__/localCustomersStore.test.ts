@@ -6,8 +6,11 @@ import {
   deleteLocalCustomer,
   formatLocalCustomerError,
   loadLocalCustomers,
+  markCustomerIdsSynced,
+  mergeCloudCustomers,
   saveLocalCustomer,
   saveLocalCustomersBatch,
+  setCustomersCloudBridge,
   setLocalCustomersScope,
   subscribeLocalCustomers,
 } from '../localCustomersStore';
@@ -29,6 +32,7 @@ const makeCustomer = (overrides: Partial<CustomerDoc> = {}): CustomerDoc => ({
 
 describe('localCustomersStore', () => {
   beforeEach(() => {
+    setCustomersCloudBridge(null);
     setLocalCustomersScope('test_scope');
     for (const c of loadLocalCustomers()) {
       deleteLocalCustomer(c.id);
@@ -139,5 +143,41 @@ describe('localCustomersStore', () => {
     const unsub = subscribeLocalCustomers(spy);
     expect(spy).toHaveBeenCalledTimes(1);
     unsub();
+  });
+
+  it('dispatches save, batch, and delete mutations to the cloud bridge and merges cloud updates safely', () => {
+    const upsertCustomer = vi.fn();
+    const upsertCustomersBatch = vi.fn();
+    const deleteCustomer = vi.fn();
+    setCustomersCloudBridge({ upsertCustomer, upsertCustomersBatch, deleteCustomer });
+
+    const created = saveLocalCustomer(
+      makeCustomer({ id: 'local_new', name: 'ลูกค้าใหม่', updatedAt: '2026-12-20T10:00:00.000Z' })
+    );
+    expect(upsertCustomer).toHaveBeenCalledWith(expect.objectContaining({ id: created.id }));
+
+    saveLocalCustomersBatch([
+      makeCustomer({ id: 'synced_deleted', name: 'ลบจากเครื่องอื่น', updatedAt: '2026-12-19T10:00:00.000Z' }),
+      makeCustomer({ id: 'both_id', name: 'เวอร์ชันเก่า', updatedAt: '2026-12-19T08:00:00.000Z', version: 1 }),
+    ]);
+    expect(upsertCustomersBatch).toHaveBeenCalledTimes(1);
+
+    markCustomerIdsSynced(['synced_deleted', 'both_id']);
+
+    const { merged, localOnlyToPush, removedIds } = mergeCloudCustomers([
+      makeCustomer({ id: 'both_id', name: 'เวอร์ชันใหม่จากคลาวด์', updatedAt: '2026-12-21T08:00:00.000Z', version: 2 }),
+      makeCustomer({ id: 'cloud_only', name: 'เพิ่มจากอีกเครื่อง', updatedAt: '2026-12-21T09:00:00.000Z' }),
+    ]);
+
+    expect(removedIds).toEqual(['synced_deleted']);
+    expect(localOnlyToPush.map((c) => c.id)).toEqual(['local_new']);
+    expect(merged.find((c) => c.id === 'both_id')?.name).toBe('เวอร์ชันใหม่จากคลาวด์');
+    expect(merged.find((c) => c.id === 'cloud_only')?.name).toBe('เพิ่มจากอีกเครื่อง');
+    expect(merged.find((c) => c.id === 'local_new')?.name).toBe('ลูกค้าใหม่');
+    expect(merged.find((c) => c.id === 'synced_deleted')).toBeUndefined();
+
+    expect(deleteLocalCustomer('cloud_only')).toBe(true);
+    expect(deleteCustomer).toHaveBeenCalledWith('cloud_only');
+    setCustomersCloudBridge(null);
   });
 });

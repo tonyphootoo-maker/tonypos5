@@ -50,6 +50,7 @@ import {
   EmployeeDoc,
   ShiftDoc,
   MemberDoc,
+  CustomerDoc,
   ImageDoc,
   DailySummaryDoc,
   SyncStatus,
@@ -79,7 +80,10 @@ import {
 } from './firestoreReadCache';
 import {
   loadLocalCustomers,
+  markCustomerIdsSynced,
+  mergeCloudCustomers,
   saveLocalCustomersBatch,
+  setCustomersCloudBridge,
 } from './localCustomersStore';
 import {
   applyPendingOpsToCollection,
@@ -3365,7 +3369,19 @@ export async function exportFullDatabase(): Promise<Record<string, unknown>> {
     const docs = await fetchCollection<unknown>(colName);
     backupData[colName] = docs;
   }
-  backupData.customers = loadLocalCustomers();
+  try {
+    const cloudCustomers = await fetchCollection<CustomerDoc>('customers');
+    const byId = new Map<string, CustomerDoc>();
+    for (const c of cloudCustomers) {
+      if (c?.id) byId.set(String(c.id), c);
+    }
+    for (const c of loadLocalCustomers()) {
+      if (c?.id && !byId.has(String(c.id))) byId.set(String(c.id), c);
+    }
+    backupData.customers = Array.from(byId.values());
+  } catch {
+    backupData.customers = loadLocalCustomers();
+  }
 
   return backupData;
 }
@@ -3843,3 +3859,238 @@ registerLocalSyncHandlers({
 // Keep unused reference silenced safely
 void getSharedLiveValue;
 
+// ==========================================
+// Unified Customer Database Cloud Sync (POS <-> Address / GF)
+// ==========================================
+let customersSyncInFlight: Promise<CustomerDoc[]> | null = null;
+
+function sanitizeCustomerForCloud(customer: CustomerDoc): Record<string, any> {
+  return stripUndefined({
+    id: String(customer.id).trim(),
+    name: String(customer.name || '').trim(),
+    phone: String(customer.phone || '').trim(),
+    address: String(customer.address || '').trim(),
+    houseNumber: customer.houseNumber?.trim() || undefined,
+    villageName: customer.villageName?.trim() || undefined,
+    notes: customer.notes?.trim() || undefined,
+    printCount: typeof customer.printCount === 'number' ? customer.printCount : 0,
+    lastPrintedAt: customer.lastPrintedAt ?? null,
+    createdAt: customer.createdAt || new Date().toISOString(),
+    updatedAt: customer.updatedAt || new Date().toISOString(),
+    version: Math.max(1, Number(customer.version) || 1),
+  });
+}
+
+async function writeCustomerDocToCloud(uid: string, customer: CustomerDoc): Promise<void> {
+  if (!db) return;
+  const id = String(customer.id || '').trim();
+  if (!id) return;
+  const payload = sanitizeCustomerForCloud(customer);
+  const path = `users/${uid}/customers/${id}`;
+
+  const enqueueFallback = () => {
+    upsertLocalDocSnapshot('customers', id, payload, false);
+    enqueueLocalOp({
+      kind: 'upsert',
+      collection: 'customers',
+      docId: id,
+      data: payload,
+      merge: false,
+    });
+  };
+
+  if (isQuotaModeActive()) {
+    enqueueFallback();
+    return;
+  }
+
+  try {
+    await withWriteTimeout(setDoc(doc(db, path), payload));
+    upsertLocalDocSnapshot('customers', id, payload, false);
+    upsertCachedCollectionDoc(`users/${uid}/customers`, payload as CustomerDoc);
+    markCustomerIdsSynced([id], uid);
+    broadcastLocalCollectionChange(uid, 'customers', id);
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+      enqueueFallback();
+      return;
+    }
+    if (isOfflineOrTransientNetworkError(err)) {
+      enqueueFallback();
+      return;
+    }
+    console.warn('Customer cloud upsert error:', err);
+    enqueueFallback();
+  }
+}
+
+async function writeCustomersBatchToCloud(uid: string, customers: CustomerDoc[]): Promise<void> {
+  if (!db || customers.length === 0) return;
+  const colPath = `users/${uid}/customers`;
+
+  const enqueueAll = () => {
+    for (const cust of customers) {
+      const id = String(cust.id || '').trim();
+      if (!id) continue;
+      const payload = sanitizeCustomerForCloud(cust);
+      upsertLocalDocSnapshot('customers', id, payload, false);
+      enqueueLocalOp({
+        kind: 'upsert',
+        collection: 'customers',
+        docId: id,
+        data: payload,
+        merge: false,
+      });
+    }
+  };
+
+  if (isQuotaModeActive()) {
+    enqueueAll();
+    return;
+  }
+
+  const syncedIds: string[] = [];
+  try {
+    for (let i = 0; i < customers.length; i += 400) {
+      const chunk = customers.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const cust of chunk) {
+        const id = String(cust.id || '').trim();
+        if (!id) continue;
+        const payload = sanitizeCustomerForCloud(cust);
+        batch.set(doc(db, `${colPath}/${id}`), payload);
+        upsertLocalDocSnapshot('customers', id, payload, false);
+        upsertCachedCollectionDoc(colPath, payload as CustomerDoc);
+        syncedIds.push(id);
+      }
+      await withWriteTimeout(batch.commit());
+    }
+    markCustomerIdsSynced(syncedIds, uid);
+    broadcastLocalCollectionChange(uid, 'customers');
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+      enqueueAll();
+      return;
+    }
+    if (isOfflineOrTransientNetworkError(err)) {
+      enqueueAll();
+      return;
+    }
+    console.warn('Customer cloud batch upsert error:', err);
+    enqueueAll();
+  }
+}
+
+async function deleteCustomerDocFromCloud(uid: string, id: string): Promise<void> {
+  if (!db) return;
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return;
+  const colPath = `users/${uid}/customers`;
+  const path = `${colPath}/${cleanId}`;
+
+  const enqueueFallback = () => {
+    deleteLocalDocSnapshot('customers', cleanId);
+    removeCachedCollectionDoc(colPath, cleanId);
+    enqueueLocalOp({
+      kind: 'delete',
+      collection: 'customers',
+      docId: cleanId,
+    });
+  };
+
+  if (isQuotaModeActive()) {
+    enqueueFallback();
+    return;
+  }
+
+  try {
+    await withWriteTimeout(deleteDoc(doc(db, path)));
+    deleteLocalDocSnapshot('customers', cleanId);
+    removeCachedCollectionDoc(colPath, cleanId);
+    broadcastLocalCollectionChange(uid, 'customers', cleanId);
+  } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      markQuotaExceeded(err);
+      enqueueFallback();
+      return;
+    }
+    if (isOfflineOrTransientNetworkError(err)) {
+      enqueueFallback();
+      return;
+    }
+    console.warn('Customer cloud delete error:', err);
+    enqueueFallback();
+  }
+}
+
+/**
+ * Fetches `users/{uid}/customers` once from Firestore, merges safely with
+ * device-local customers (uploading unsynced local-only records), and updates
+ * the unified local store used by both POS and Address/GF views.
+ */
+export async function syncCustomersFromCloud(): Promise<CustomerDoc[]> {
+  if (!auth?.currentUser || !db) {
+    return loadLocalCustomers();
+  }
+  const uid = auth.currentUser.uid;
+  if (isQuotaModeActive()) {
+    return loadLocalCustomers();
+  }
+  if (customersSyncInFlight) {
+    return customersSyncInFlight;
+  }
+
+  const colPath = `users/${uid}/customers`;
+  customersSyncInFlight = (async () => {
+    try {
+      const snap = await getDocs(collection(db, colPath));
+      const cloudItems = snap.docs.map((d) => ({
+        ...(d.data() as CustomerDoc),
+        id: d.id,
+      }));
+      const withPending = applyPendingOpsToCollection<CustomerDoc>('customers', cloudItems);
+      const { merged, localOnlyToPush } = mergeCloudCustomers(withPending);
+      saveLocalCollectionSnapshot('customers', merged as any[]);
+
+      if (localOnlyToPush.length > 0) {
+        await writeCustomersBatchToCloud(uid, localOnlyToPush);
+      }
+      return merged;
+    } catch (err) {
+      if (isFirestoreQuotaExceededError(err)) {
+        markQuotaExceeded(err);
+        return loadLocalCustomers();
+      }
+      if (!isOfflineOrTransientNetworkError(err)) {
+        console.warn('Customer cloud sync failed (using local cache):', err);
+      }
+      return loadLocalCustomers();
+    } finally {
+      customersSyncInFlight = null;
+    }
+  })();
+
+  return customersSyncInFlight;
+}
+
+export function connectCustomersCloudSync(uid: string): void {
+  if (!uid) return;
+  setCustomersCloudBridge({
+    upsertCustomer: (customer) => {
+      void writeCustomerDocToCloud(uid, customer);
+    },
+    upsertCustomersBatch: (customers) => {
+      void writeCustomersBatchToCloud(uid, customers);
+    },
+    deleteCustomer: (id) => {
+      void deleteCustomerDocFromCloud(uid, id);
+    },
+  });
+  void syncCustomersFromCloud();
+}
+
+export function disconnectCustomersCloudSync(): void {
+  setCustomersCloudBridge(null);
+}

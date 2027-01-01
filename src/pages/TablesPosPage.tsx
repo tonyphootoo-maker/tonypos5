@@ -4782,16 +4782,18 @@ export const TablesPosPage: React.FC<Props> = ({
                 const attachedSplit = splitCustomerAddress({
                   houseNumber: existingCust?.houseNumber,
                   villageName: existingCust?.villageName,
-                  address: attachedCustomer.deliveryAddress || existingCust?.address || '',
+                  address: existingCust?.address || attachedCustomer.deliveryAddress || '',
                 });
                 const displayHouseNo = attachedSplit.houseNumber
                   ? formatHouseNumberLabel(attachedSplit.houseNumber).replace(/^บ้าน\s*-\s*/, '')
                   : '';
                 const displayProjectName =
                   attachedSplit.villageName ||
-                  (!displayHouseNo ? attachedCustomer.deliveryAddress?.trim() || '' : '');
-                const displayCustomerName = attachedCustomer.customerName || existingCust?.name || '';
-                const displayPhone = attachedCustomer.customerPhone || existingCust?.phone || '';
+                  (!displayHouseNo
+                    ? (existingCust?.address || attachedCustomer.deliveryAddress || '').trim()
+                    : '');
+                const displayCustomerName = existingCust?.name || attachedCustomer.customerName || '';
+                const displayPhone = existingCust?.phone || attachedCustomer.customerPhone || '';
                 return (
                 <div className="p-2.5 bg-white rounded-xl border border-orange-200">
                   <div className="flex items-start justify-between gap-2">
@@ -4835,7 +4837,7 @@ export const TablesPosPage: React.FC<Props> = ({
                         onClick={() => {
                           setCustomerModalEditTarget(
                             existingCust || {
-                              id: `cust_${Date.now()}`,
+                              id: attachedCustomer.customerId || `cust_${Date.now()}`,
                               name: attachedCustomer.customerName,
                               phone: attachedCustomer.customerPhone,
                               address: attachedCustomer.deliveryAddress,

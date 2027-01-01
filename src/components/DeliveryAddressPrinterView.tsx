@@ -14,6 +14,7 @@ import {
   MessageSquarePlus,
   Phone,
   Printer,
+  RefreshCw,
   Search,
   Settings2,
   Sparkles,
@@ -31,6 +32,7 @@ import {
   saveLocalCustomer,
   saveLocalCustomersBatch,
 } from '../data/localCustomersStore';
+import { syncCustomersFromCloud } from '../data/db';
 import { searchCustomers } from '../engine/customers';
 import {
   buildDeliveryCustomersCsvBackup,
@@ -138,6 +140,7 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
     totalInFile: number;
   } | null>(null);
   const [isApplyingImport, setIsApplyingImport] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const grabInputRef = useRef<HTMLInputElement>(null);
@@ -430,7 +433,12 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
       setEditingCustomer(null);
       setSelectedCustomerId(saved.id);
       if (house) setSearchQuery(house);
-      showToast('ok', isTh ? 'บันทึกข้อมูลลูกค้าในเครื่องแล้ว' : 'Customer saved on this device.');
+      showToast(
+        'ok',
+        isTh
+          ? 'บันทึกข้อมูลลูกค้าแล้ว (เชื่อมกับฐานข้อมูลลูกค้า POS)'
+          : 'Customer saved & synced with POS.'
+      );
       if (andPrint) {
         await handlePrintCustomerAddress(saved);
       }
@@ -491,8 +499,8 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
         showToast(
           'err',
           isTh
-            ? 'ไม่พบข้อมูลลูกค้ารายนี้ในเครื่อง (รายการอาจถูกลบไปแล้ว)'
-            : 'Customer record was not found on this device.'
+            ? 'ไม่พบข้อมูลลูกค้ารายนี้ในระบบ (รายการอาจถูกลบไปแล้ว)'
+            : 'Customer record was not found.'
         );
       }
     } catch (err) {
@@ -510,6 +518,23 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
       showToast('err', formatLocalCustomerError(err, lang));
     } finally {
       setIsImportingSample(false);
+    }
+  };
+
+  const handleSyncCustomers = async () => {
+    setIsSyncingCloud(true);
+    try {
+      const merged = await syncCustomersFromCloud();
+      showToast(
+        'ok',
+        isTh
+          ? `ซิงค์ฐานข้อมูลลูกค้าแล้ว (${merged.length.toLocaleString()} ราย)`
+          : `Synced ${merged.length.toLocaleString()} customer(s).`
+      );
+    } catch (err) {
+      showToast('err', formatLocalCustomerError(err, lang));
+    } finally {
+      setIsSyncingCloud(false);
     }
   };
 
@@ -649,6 +674,21 @@ export const DeliveryAddressPrinterView: React.FC<Props> = ({
                 ? `เครื่องพิมพ์ (${printer.config.paperWidth})`
                 : `Printer (${printer.config.paperWidth})`}
             </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isSyncingCloud}
+            onClick={() => void handleSyncCustomers()}
+            title={
+              isTh
+                ? 'ซิงค์ฐานข้อมูลลูกค้าให้ตรงกันกับระบบ POS และทุกเครื่อง'
+                : 'Sync unified customer database across POS & devices'
+            }
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 text-orange-600 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+            <span>{isTh ? 'ซิงค์ข้อมูล' : 'Sync'}</span>
           </button>
 
           <button

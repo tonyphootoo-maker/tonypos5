@@ -5,6 +5,7 @@ import {
   formatLocalCustomerError,
   saveLocalCustomer,
 } from '../data/localCustomersStore';
+import { syncCustomersFromCloud } from '../data/db';
 import { extractHouseNumber, searchCustomers } from '../engine/customers';
 import {
   combineCustomerAddress,
@@ -25,6 +26,7 @@ import {
   AlertCircle,
   AlertTriangle,
   FileText,
+  RefreshCw,
 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -85,6 +87,19 @@ export const CustomerManagerModal: React.FC<Props> = ({
   const [listError, setListError] = useState<string | null>(null);
   const [pendingDeleteCustomer, setPendingDeleteCustomer] = useState<CustomerDoc | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const handleSyncCloud = async () => {
+    setListError(null);
+    setIsSyncing(true);
+    try {
+      await syncCustomersFromCloud();
+    } catch (err) {
+      setListError(formatLocalCustomerError(err, lang));
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const filteredCustomers = useMemo(
     () => searchCustomers(customers, searchQuery),
@@ -195,8 +210,8 @@ export const CustomerManagerModal: React.FC<Props> = ({
       if (!removed) {
         setListError(
           lang === 'th'
-            ? 'ไม่พบข้อมูลลูกค้ารายนี้ในเครื่อง (อาจถูกลบไปแล้ว)'
-            : 'Customer record was not found on this device.'
+            ? 'ไม่พบข้อมูลลูกค้ารายนี้ในระบบ (อาจถูกลบไปแล้ว)'
+            : 'Customer record was not found.'
         );
       }
     } catch (err) {
@@ -231,18 +246,32 @@ export const CustomerManagerModal: React.FC<Props> = ({
               </h3>
               <p className="text-[11px] text-orange-100">
                 {lang === 'th'
-                  ? `ทั้งหมด ${customers.length} ราย • ข้อมูลเชื่อมกับหน้า ที่อยู่ / GF อัตโนมัติ`
-                  : `${customers.length} saved • Synced directly with Address / GF`}
+                  ? `ทั้งหมด ${customers.length} ราย • ใช้ฐานข้อมูลเดียวกันกับหน้า ที่อยู่ / GF`
+                  : `${customers.length} saved • Shared database with Address / GF`}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {!isFormOpen && (
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={() => void handleSyncCloud()}
+                title={lang === 'th' ? 'ซิงค์ข้อมูลล่าสุดกับทุกเครื่อง' : 'Sync latest customers across devices'}
+                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{lang === 'th' ? 'ซิงค์' : 'Sync'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {isFormOpen ? (
@@ -588,8 +617,8 @@ export const CustomerManagerModal: React.FC<Props> = ({
               ? `ยืนยันลบข้อมูล "${
                   splitCustomerAddress(pendingDeleteCustomer).houseNumber ||
                   pendingDeleteCustomer.name
-                }" ออกจากเครื่องนี้?`
-              : `Delete "${pendingDeleteCustomer.name}" from this device?`
+                }" ออกจากฐานข้อมูลลูกค้า?`
+              : `Delete "${pendingDeleteCustomer.name}" from the customer database?`
           }
           confirmLabel={lang === 'th' ? 'ลบถาวร' : 'Delete'}
           cancelLabel={lang === 'th' ? 'ยกเลิก' : 'Cancel'}
