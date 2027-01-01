@@ -42,7 +42,6 @@ import {
   ChevronDown,
   Package,
   Soup,
-  RotateCcw,
 } from 'lucide-react';
 import { NumericInput } from './common/NumericInput';
 import { getLocalizedText, localizeUnit } from '../../utils/thaiToEnglish';
@@ -248,45 +247,6 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
     emitSaveMenu({
       ...menu,
       formatDefaults: nextDefaults,
-      updatedAt: new Date().toISOString(),
-    });
-  };
-
-  // Apply protein multiplier cleanly to all rows (clears per-row proteinQty overrides for this format)
-  const handleApplyProteinMultiplierToAll = (formatKey: ServingFormatKey) => {
-    if (formatKey === 'RICE_REGULAR') return;
-    setLocalEdits((prev) => {
-      const next: typeof prev = {};
-      for (const [k, entry] of Object.entries(prev)) {
-        if (k.endsWith(`__${formatKey}`)) {
-          const { proteinQty: _p, secondaryProteinQty: _s, ...rest } = entry;
-          void _p;
-          void _s;
-          next[k] = rest;
-        } else {
-          next[k] = entry;
-        }
-      }
-      return next;
-    });
-
-    const updatedVariants = menu.variants.map((v) => {
-      const currentFmt = v.formatOverrides?.[formatKey];
-      if (!currentFmt) return v;
-      const { proteinQty: _p, secondaryProteinQty: _s, ...rest } = currentFmt;
-      void _p;
-      void _s;
-      return {
-        ...v,
-        formatOverrides: {
-          ...(v.formatOverrides || {}),
-          [formatKey]: rest,
-        },
-      };
-    });
-    emitSaveMenu({
-      ...menu,
-      variants: updatedVariants,
       updatedAt: new Date().toISOString(),
     });
   };
@@ -809,57 +769,6 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
               />
             </label>
 
-            {activeFormatKey !== 'RICE_REGULAR' && (
-              <div className="flex items-center gap-1 bg-white border border-stone-300 rounded-lg px-2 py-1">
-                <span className="text-[11px] font-bold text-stone-700">
-                  {isEn ? 'Protein ×' : 'ตัวคูณเนื้อ ×'}
-                </span>
-                <NumericInput
-                  min="0"
-                  step="0.1"
-                  value={activeFormatDefaults.proteinMultiplier}
-                  onValueChange={(val) =>
-                    handleUpdateFormatDefault(activeFormatKey, {
-                      proteinMultiplier: Math.max(0, val),
-                    })
-                  }
-                  className="w-12 text-center font-mono font-bold text-stone-900 bg-blue-50 border border-blue-300 rounded px-1 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleApplyProteinMultiplierToAll(activeFormatKey)}
-                  className="ml-0.5 px-1.5 py-0.5 rounded bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[10px] flex items-center gap-0.5 cursor-pointer transition-colors"
-                  title={
-                    isEn
-                      ? 'Reset all rows in this format to Regular × this ratio'
-                      : 'รีเซ็ตปริมาณเนื้อทุกแถวให้คำนวณจาก ราดข้าว(ธรรมดา) × อัตรานี้'
-                  }
-                >
-                  <RotateCcw className="w-2.5 h-2.5" />
-                  <span>{isEn ? 'Apply All' : 'ใช้ทุกแถว'}</span>
-                </button>
-              </div>
-            )}
-
-            {activeFormatMeta.hasPackaging && (
-              <label className="flex items-center gap-1.5 bg-white border border-orange-300 rounded-lg px-2 py-1">
-                <span className="text-[11px] font-bold text-orange-900">
-                  {isEn ? 'Box/Pkg (฿)' : 'ค่ากล่อง/บรรจุภัณฑ์ (฿)'}
-                </span>
-                <NumericInput
-                  min="0"
-                  step="0.5"
-                  value={activeFormatDefaults.packagingCost}
-                  onValueChange={(val) =>
-                    handleUpdateFormatDefault(activeFormatKey, {
-                      packagingCost: Math.max(0, val),
-                    })
-                  }
-                  className="w-12 text-center font-mono font-bold text-stone-900 bg-orange-50 border border-orange-300 rounded px-1 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-orange-500"
-                />
-              </label>
-            )}
-
             <label className="flex items-center gap-1.5 bg-white border border-stone-300 rounded-lg px-2 py-1 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -871,6 +780,22 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
               />
               <span className="text-[11px] font-bold text-stone-700">
                 {isEn ? 'Exclude Rice' : 'ไม่รวมข้าวสวย'}
+              </span>
+            </label>
+
+            <label className="flex items-center gap-1.5 bg-white border border-orange-300 rounded-lg px-2 py-1 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={activeFormatDefaults.includePackaging}
+                onChange={(e) =>
+                  handleUpdateFormatDefault(activeFormatKey, {
+                    includePackaging: e.target.checked,
+                  })
+                }
+                className="accent-orange-600 w-3.5 h-3.5 cursor-pointer"
+              />
+              <span className="text-[11px] font-bold text-orange-900">
+                {isEn ? 'Include Packaging' : 'รวมค่าบรรจุภัณฑ์'}
               </span>
             </label>
           </div>
@@ -889,7 +814,7 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                     {isEn ? 'Menu Info' : 'ข้อมูลเมนู'}
                   </th>
                   <th
-                    colSpan={activeFormatMeta.hasPackaging ? 9 : 8}
+                    colSpan={activeFormatDefaults.includePackaging ? 9 : 8}
                     className="bg-[#FFF9C4] text-stone-950 font-black border-r border-black py-1"
                   >
                     {isEn
@@ -1005,10 +930,10 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                     <div>{isEn ? 'Overhead' : 'ต้นทุนแฝง'}</div>
                     <div className="text-[10px] text-stone-600">{isEn ? '(฿)' : '(บาท)'}</div>
                   </th>
-                  {activeFormatMeta.hasPackaging && (
-                    <th className="py-2.5 px-2 bg-orange-100 text-stone-900 border-r border-black min-w-[70px]">
-                      <div>{isEn ? 'Box/Pkg' : 'ค่ากล่อง'}</div>
-                      <div className="text-[10px] text-stone-700">{isEn ? '(฿) ✏️' : '(บาท) ✏️'}</div>
+                  {activeFormatDefaults.includePackaging && (
+                    <th className="py-2.5 px-2 bg-orange-100 text-stone-900 border-r border-black min-w-[74px]">
+                      <div>{isEn ? 'Packaging' : 'บรรจุภัณฑ์'}</div>
+                      <div className="text-[10px] text-stone-700">{isEn ? '(฿)' : '(บาท)'}</div>
                     </th>
                   )}
                   <th className="py-2.5 px-2 bg-[#FFF59D] text-stone-900 border-r border-black min-w-[72px]">
@@ -1037,9 +962,17 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                     <div>{isEn ? 'Protein Qty' : 'ปริมาณเนื้อสัตว์'}</div>
                     <div className="text-[10px] text-stone-700">{isEn ? '(g / pc) ✏️' : '(กรัม / ตัว) ✏️'}</div>
                   </th>
-                  <th className="py-2.5 px-2 bg-orange-100 text-stone-900 border-r border-black min-w-[68px]">
-                    <div>{isEn ? 'Box/Pkg' : 'ค่ากล่อง'}</div>
-                    <div className="text-[10px] text-stone-700">{isEn ? '(฿) ✏️' : '(บาท) ✏️'}</div>
+                  <th className="py-2.5 px-2 bg-orange-100 text-stone-900 border-r border-black min-w-[72px]">
+                    <div>{isEn ? 'Packaging' : 'บรรจุภัณฑ์'}</div>
+                    <div className="text-[10px] text-stone-700">
+                      {activeFormatDefaults.includePackaging
+                        ? isEn
+                          ? '(Incl.)'
+                          : '(รวม)'
+                        : isEn
+                        ? '(Excl.)'
+                        : '(ไม่รวม)'}
+                    </div>
                   </th>
                   <th className="py-2.5 px-2 bg-[#FFF59D] text-stone-900 border-r border-black min-w-[72px]">
                     <div>{isEn ? 'Total Cost' : 'ต้นทุนรวม'}</div>
@@ -1317,17 +1250,28 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                         {calc.overheadCost.toFixed(2)}
                       </td>
 
-                      {activeFormatMeta.hasPackaging && (
+                      {activeFormatDefaults.includePackaging && (
                         <td className="p-1 bg-orange-50 border-r border-black">
-                          <NumericInput
-                            min="0"
-                            step="0.5"
-                            value={calc.packagingCost}
-                            onValueChange={(val) =>
-                              handleFormatFieldChange(v.id, activeFormatKey, 'packagingCost', val)
-                            }
-                            className="w-14 px-1 py-0.5 text-center font-bold text-stone-900 bg-white border border-orange-400 rounded focus:outline-none focus:ring-1 focus:ring-orange-600 text-xs font-mono"
-                          />
+                          {calc.linkedCentralRecipeName !== undefined ? (
+                            <div className="py-1 px-1 text-center">
+                              <div className="font-mono font-bold text-orange-950 text-xs">
+                                {calc.packagingCost.toFixed(2)}
+                              </div>
+                              <div className="text-[9px] text-orange-700 font-semibold leading-tight">
+                                {isEn ? 'Central' : 'สูตรกลาง'}
+                              </div>
+                            </div>
+                          ) : (
+                            <NumericInput
+                              min="0"
+                              step="0.5"
+                              value={calc.packagingCost}
+                              onValueChange={(val) =>
+                                handleFormatFieldChange(v.id, activeFormatKey, 'packagingCost', val)
+                              }
+                              className="w-14 px-1 py-0.5 text-center font-bold text-stone-900 bg-white border border-orange-400 rounded focus:outline-none focus:ring-1 focus:ring-orange-600 text-xs font-mono"
+                            />
+                          )}
                         </td>
                       )}
 
@@ -1375,15 +1319,30 @@ export const MenuPricingSpreadsheetTable: React.FC<MenuPricingSpreadsheetTablePr
                         {renderProteinWeightCell(v, 'GRAB_FOOD', calc, false)}
                       </td>
                       <td className="p-1 bg-orange-50 border-r border-black">
-                        <NumericInput
-                          min="0"
-                          step="0.5"
-                          value={calc.packagingCost}
-                          onValueChange={(val) =>
-                            handleFormatFieldChange(v.id, 'GRAB_FOOD', 'packagingCost', val)
-                          }
-                          className="w-14 px-1 py-0.5 text-center font-bold text-stone-900 bg-white border border-orange-400 rounded focus:outline-none focus:ring-1 focus:ring-orange-600 text-xs font-mono"
-                        />
+                        {!activeFormatDefaults.includePackaging ? (
+                          <div className="py-1 px-1 text-center text-stone-400 font-mono text-xs">
+                            0.00
+                          </div>
+                        ) : calc.linkedCentralRecipeName !== undefined ? (
+                          <div className="py-1 px-1 text-center">
+                            <div className="font-mono font-bold text-orange-950 text-xs">
+                              {calc.packagingCost.toFixed(2)}
+                            </div>
+                            <div className="text-[9px] text-orange-700 font-semibold leading-tight">
+                              {isEn ? 'Central' : 'สูตรกลาง'}
+                            </div>
+                          </div>
+                        ) : (
+                          <NumericInput
+                            min="0"
+                            step="0.5"
+                            value={calc.packagingCost}
+                            onValueChange={(val) =>
+                              handleFormatFieldChange(v.id, 'GRAB_FOOD', 'packagingCost', val)
+                            }
+                            className="w-14 px-1 py-0.5 text-center font-bold text-stone-900 bg-white border border-orange-400 rounded focus:outline-none focus:ring-1 focus:ring-orange-600 text-xs font-mono"
+                          />
+                        )}
                       </td>
                       <td className="py-2 px-2 bg-white text-stone-900 font-bold border-r border-black">
                         {calc.totalCostWithPackaging.toFixed(2)}

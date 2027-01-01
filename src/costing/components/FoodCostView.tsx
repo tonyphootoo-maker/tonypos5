@@ -1554,21 +1554,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
         v.centralRecipeId ? centralRecipes.find((r) => r.id === v.centralRecipeId) : undefined
       )
       .find((r): r is CentralRecipe => Boolean(r));
-    const siblingLinkedBase = !siblingLinkedCentral
-      ? (menu.variants || [])
-          .map((v) =>
-            v.baseRecipeId
-              ? baseRecipes.find((r) => r.id === v.baseRecipeId && r.active !== false)
-              : undefined
-          )
-          .find((r): r is CentralBaseRecipe => Boolean(r))
-      : undefined;
-    const defaultBaseItems = siblingLinkedBase
-      ? (siblingLinkedBase.items || []).map((it) => ({ ...it }))
-      : [];
-    const siblingPkgInfo = siblingLinkedBase
-      ? derivePackagingFromBaseRecipe(siblingLinkedBase)
-      : { packagingCost: 9.0, packagingItems: [] };
 
     if (initialUnit && !portionUnits.includes(initialUnit)) {
       const nextUnits = [...portionUnits, initialUnit];
@@ -1606,14 +1591,9 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       deliveryPrice: Math.round(baseTakeaway * grabMultiplier),
       grabPrice: Math.round(baseTakeaway * grabMultiplier),
       overheadCost: 6.0,
-      packagingCost:
-        siblingPkgInfo.packagingItems.length > 0 ? siblingPkgInfo.packagingCost : 9.0,
-      ...(siblingPkgInfo.packagingItems.length > 0
-        ? { packagingItems: siblingPkgInfo.packagingItems }
-        : {}),
+      packagingCost: 9.0,
       centralRecipeId: siblingLinkedCentral?.id,
-      baseRecipeId: siblingLinkedCentral ? undefined : siblingLinkedBase?.id,
-      recipeItems: [...proteinItems, ...defaultBaseItems],
+      recipeItems: [...proteinItems],
       active: true,
     };
 
@@ -1636,11 +1616,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       seafoodShrimpQty: 4,
       seafoodSquidQty: 40,
       isEnglishManuallyEdited: false,
-      selectedBaseRecipeMenuId: siblingLinkedCentral
-        ? `cr:${siblingLinkedCentral.id}`
-        : siblingLinkedBase
-        ? `base:${siblingLinkedBase.id}`
-        : '',
+      selectedBaseRecipeMenuId: siblingLinkedCentral ? `cr:${siblingLinkedCentral.id}` : '',
     };
     variantModalSnapshotRef.current = serializeVariantModalDraft({
       mode: 'ADD',
@@ -1791,23 +1767,8 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
       centralRecipes.some((r) => r.id === clonedVariant.centralRecipeId)
     ) {
       initialBaseRecipeId = `cr:${clonedVariant.centralRecipeId}`;
-    } else if (
-      clonedVariant.baseRecipeId &&
-      baseRecipes.some((r) => r.id === clonedVariant.baseRecipeId && r.active !== false)
-    ) {
-      initialBaseRecipeId = `base:${clonedVariant.baseRecipeId}`;
     } else if (existingNonProteins.length > 0) {
-      const sig = (list: RecipeItem[]) => list.map((x) => `${x.ingredientId}:${x.name}:${x.quantity}`).sort().join('|');
-      const currentSig = sig(existingNonProteins);
-      const matchedStandalone = baseRecipes.find(
-        (r) => r.active !== false && sig(r.items || []) === currentSig
-      );
-      if (matchedStandalone) {
-        initialBaseRecipeId = `base:${matchedStandalone.id}`;
-        clonedVariant.baseRecipeId = matchedStandalone.id;
-      } else {
-        initialBaseRecipeId = '__custom__';
-      }
+      initialBaseRecipeId = '__custom__';
     }
 
     setIsAddingCustomUnit(false);
@@ -5097,7 +5058,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                   ? linkedCrBreakdown.foodCostNoPackaging
                   : computeBaseRecipeItemsCost(currentNonProteinItems);
                 const selectedBaseId = variantModalState.selectedBaseRecipeMenuId || '';
-                const activeStandaloneRecipes = baseRecipes.filter((r) => r.active !== false);
 
                 return (
                   <div className="p-3 bg-emerald-50/50 border border-emerald-200 rounded-2xl space-y-2">
@@ -5123,7 +5083,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                       onChange={(e) => {
                         const chosenValue = e.target.value;
                         if (chosenValue === '__custom__') return;
-                        if (!chosenValue || chosenValue.startsWith('base:')) {
+                        if (!chosenValue) {
                           setApplyCentralToAllVariants(false);
                         }
                         setVariantModalState((prev) => {
@@ -5160,30 +5120,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                                 recipeItems: existingProteins,
                                 ...(crInfo && crInfo.packagingCost > 0
                                   ? { packagingCost: Number(crInfo.packagingCost.toFixed(2)) }
-                                  : {}),
-                              },
-                            };
-                          }
-                          if (chosenValue.startsWith('base:')) {
-                            const recipeId = chosenValue.slice(5);
-                            const matchedBase = baseRecipes.find((r) => r.id === recipeId);
-                            const clonedBase = (matchedBase?.items || []).map((it) => ({ ...it }));
-                            const pkgInfo = matchedBase
-                              ? derivePackagingFromBaseRecipe(matchedBase)
-                              : { packagingCost: 0, packagingItems: [] };
-                            return {
-                              ...prev,
-                              selectedBaseRecipeMenuId: chosenValue,
-                              variant: {
-                                ...prev.variant,
-                                centralRecipeId: undefined,
-                                baseRecipeId: recipeId,
-                                recipeItems: [...existingProteins, ...clonedBase],
-                                ...(pkgInfo.packagingItems.length > 0
-                                  ? {
-                                      packagingCost: pkgInfo.packagingCost,
-                                      packagingItems: pkgInfo.packagingItems,
-                                    }
                                   : {}),
                               },
                             };
@@ -5233,19 +5169,6 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                           })}
                         </optgroup>
                       )}
-                      {activeStandaloneRecipes.length > 0 && (
-                        <optgroup label={isEn ? 'Legacy Base Recipes' : 'สูตรกลางแบบเดิม'}>
-                          {activeStandaloneRecipes.map((recipe) => {
-                            const itemCount = (recipe.items || []).length;
-                            const recipeCost = computeBaseRecipeItemsCost(recipe.items || []);
-                            return (
-                              <option key={recipe.id} value={`base:${recipe.id}`}>
-                                {getLocalizedText(lang, recipe.thaiName || recipe.name, recipe.englishName)} ({itemCount} {isEn ? 'items' : 'รายการ'} · ฿{recipeCost.toFixed(2)})
-                              </option>
-                            );
-                          })}
-                        </optgroup>
-                      )}
                     </select>
 
                     {linkedCrBreakdown && variantModalState.menu && variantModalState.menu.variants.length > 1 && (
@@ -5264,7 +5187,7 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                       </label>
                     )}
 
-                    {centralRecipes.length === 0 && activeStandaloneRecipes.length === 0 && (
+                    {centralRecipes.length === 0 && (
                       <div className="text-[11px] text-amber-800">
                         {isEn
                           ? 'No central recipes yet — create one in the Central Recipe tab.'
@@ -5275,107 +5198,10 @@ export const FoodCostView: React.FC<FoodCostViewProps> = ({
                 );
               })()}
 
-              {/* 4. ราคาขายแต่ละช่องทาง */}
-              <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-2xl space-y-3">
-                <div className="font-black text-stone-900 text-xs">
-                  {isEn ? 'Channel Selling Prices (THB)' : 'การตั้งราคาขายแต่ละช่องทาง (บาท)'}
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-stone-700 mb-1 font-bold text-[11px]">
-                      {isEn ? 'Dine-in Price' : 'ราคาหน้าร้าน (Dine-in)'} <span className="text-rose-500">*</span>
-                    </label>
-                    <NumericInput
-                      min="0"
-                      value={variantModalState.variant.sellingPrice}
-                      onValueChange={(price) => {
-                        setVariantModalState((prev) => {
-                          if (!prev.variant) return prev;
-                          const prevSell = Number(prev.variant.sellingPrice) || 0;
-                          const prevTakeaway = Number(prev.variant.takeawayPrice) || 0;
-                          const boxMarkup =
-                            prevSell > 0 && prev.variant.takeawayPrice !== undefined && prevTakeaway >= prevSell
-                              ? prevTakeaway - prevSell
-                              : 5;
-                          const nextTakeaway = price > 0 ? price + boxMarkup : 0;
-                          const multiplied = calculateMultipliedChannelPrices(nextTakeaway, settings);
-                          return {
-                            ...prev,
-                            variant: {
-                              ...prev.variant,
-                              sellingPrice: price,
-                              takeawayPrice: nextTakeaway,
-                              deliveryPrice: multiplied.grabPrice,
-                              grabPrice: multiplied.grabPrice,
-                              linemanPrice: multiplied.linemanPrice,
-                              robinhoodPrice: multiplied.robinhoodPrice,
-                            },
-                          };
-                        });
-                      }}
-                      className="w-full p-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-bold font-mono focus:outline-none focus:border-[#F27D26]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-stone-700 mb-1 font-bold text-[11px]">
-                      {isEn ? 'Takeaway Price' : 'ราคาใส่กล่อง (Takeaway)'}
-                    </label>
-                    <NumericInput
-                      min="0"
-                      value={variantModalState.variant.takeawayPrice}
-                      onValueChange={(val) => {
-                        const multiplied = calculateMultipliedChannelPrices(val, settings);
-                        setVariantModalState((prev) => ({
-                          ...prev,
-                          variant: {
-                            ...prev.variant,
-                            takeawayPrice: val,
-                            deliveryPrice: multiplied.grabPrice,
-                            grabPrice: multiplied.grabPrice,
-                            linemanPrice: multiplied.linemanPrice,
-                            robinhoodPrice: multiplied.robinhoodPrice,
-                          },
-                        }));
-                      }}
-                      className="w-full p-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-bold font-mono focus:outline-none focus:border-[#F27D26]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-stone-700 mb-1 font-bold text-[11px]">
-                      {isEn ? `GrabFood (${grabMultiplier}x)` : `ราคา GrabFood (${grabMultiplier}x)`}
-                    </label>
-                    <NumericInput
-                      min="0"
-                      value={variantModalState.variant.grabPrice}
-                      onValueChange={(val) =>
-                        setVariantModalState((prev) => ({
-                          ...prev,
-                          variant: { ...prev.variant, grabPrice: val, deliveryPrice: val },
-                        }))
-                      }
-                      className="w-full p-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-bold font-mono focus:outline-none focus:border-[#F27D26]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-stone-700 mb-1 font-bold text-[11px]">
-                      {isEn ? 'Box / Packaging Cost (THB)' : 'ค่ากล่อง/แพ็กเกจจิ้ง (บาท)'}
-                    </label>
-                    <NumericInput
-                      min="0"
-                      value={variantModalState.variant.packagingCost}
-                      onValueChange={(val) =>
-                        setVariantModalState((prev) => ({
-                          ...prev,
-                          variant: { ...prev.variant, packagingCost: val },
-                        }))
-                      }
-                      className="w-full p-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs font-bold font-mono focus:outline-none focus:border-[#F27D26]"
-                    />
-                  </div>
-                </div>
+              <div className="px-3.5 py-2.5 bg-amber-50/70 border border-amber-200 rounded-2xl text-[11px] text-amber-900 font-semibold leading-relaxed">
+                {isEn
+                  ? 'Selling prices and packaging toggle are configured separately per serving format tab (On Rice, A La Carte, Takeaway Box, Grab Food) in the menu table.'
+                  : 'ราคาขายและตัวเลือกรวมค่าบรรจุภัณฑ์จะตั้งค่าแยกอย่างชัดเจนตามแต่ละหัวข้อ (ราดข้าว, กับข้าว, ใส่กล่องกลับบ้าน, Grab Food) ในหน้าตารางเมนู'}
               </div>
 
               {/* POS Integration: Code / SKU & Out-of-Stock Status */}

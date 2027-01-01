@@ -394,7 +394,56 @@ describe('calculateVariantForFormat (7 serving formats)', () => {
       centralRecipes: [centralKaprow],
       settings,
     });
+    expect(boxReg.includePackaging).toBe(true);
     expect(boxReg.packagingCost).toBeCloseTo(6, 2);
     expect(boxReg.totalCostWithPackaging).toBeCloseTo(28.6, 2);
+
+    // Explicitly enable includePackaging on RICE_REGULAR -> pulls 6.00 from central recipe
+    const menuWithRicePkg: MenuItem = {
+      ...menu,
+      formatDefaults: {
+        RICE_REGULAR: { includePackaging: true },
+        BOX_REGULAR: { includePackaging: false },
+        GRAB_FOOD: { includePackaging: false },
+      },
+    };
+    const riceWithPkg = calculateVariantForFormat({
+      menu: menuWithRicePkg,
+      variant: linkedVariant,
+      formatKey: 'RICE_REGULAR',
+      ingredientsMap: ingMap,
+      saucesMap,
+      centralRecipes: [centralKaprow],
+      settings,
+    });
+    expect(riceWithPkg.includePackaging).toBe(true);
+    expect(riceWithPkg.packagingCost).toBeCloseTo(6, 2);
+    expect(riceWithPkg.totalCostWithPackaging).toBeCloseTo(28.6, 2);
+
+    // Explicitly disable includePackaging on BOX_REGULAR and GRAB_FOOD -> packaging cost becomes 0
+    const boxNoPkg = calculateVariantForFormat({
+      menu: menuWithRicePkg,
+      variant: linkedVariant,
+      formatKey: 'BOX_REGULAR',
+      ingredientsMap: ingMap,
+      saucesMap,
+      centralRecipes: [centralKaprow],
+      settings,
+    });
+    expect(boxNoPkg.includePackaging).toBe(false);
+    expect(boxNoPkg.packagingCost).toBe(0);
+    expect(boxNoPkg.totalCostWithPackaging).toBeCloseTo(22.6, 2);
+
+    const grabNoPkg = calculateVariantForFormat({
+      menu: menuWithRicePkg,
+      variant: linkedVariant,
+      formatKey: 'GRAB_FOOD',
+      ingredientsMap: ingMap,
+      saucesMap,
+      centralRecipes: [centralKaprow],
+      settings,
+    });
+    expect(grabNoPkg.includePackaging).toBe(false);
+    expect(grabNoPkg.packagingCost).toBe(0);
   });
 });

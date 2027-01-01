@@ -247,6 +247,8 @@ export interface MenuFormatDefaultConfig {
   proteinMultiplier?: number;
   /** Whether rice items should be excluded from base ingredient cost (default true for ALACARTE) */
   excludeRice?: boolean;
+  /** Whether to include packaging cost from linked CentralRecipe (default true for BOX / GRAB) */
+  includePackaging?: boolean;
   /** Default packaging cost (฿) for BOX / GRAB formats */
   packagingCost?: number;
   /** Optional default price addon (฿) relative to base price */

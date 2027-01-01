@@ -212,6 +212,8 @@ export function resolveFormatDefaultConfig(
         : meta.defaultProteinMultiplier,
     excludeRice:
       typeof saved?.excludeRice === 'boolean' ? saved.excludeRice : meta.defaultExcludeRice,
+    includePackaging:
+      typeof saved?.includePackaging === 'boolean' ? saved.includePackaging : meta.hasPackaging,
     packagingCost:
       typeof saved?.packagingCost === 'number' && saved.packagingCost >= 0
         ? saved.packagingCost
@@ -256,6 +258,7 @@ export interface VariantFormatCalculation {
   extraCost: number;
   totalRawMaterialCost: number;
   overheadCost: number;
+  includePackaging: boolean;
   packagingCost: number;
   /** Food + Overhead (excl. packaging) */
   foodAndOverheadCost: number;
@@ -688,16 +691,17 @@ export function calculateVariantForFormat(params: {
   );
   const overheadCostNum = bd.overheadCost || 0;
 
-  // Packaging cost strictly separated from food cost (pulls live packaging from linked CentralRecipe when present)
-  const packagingCostNum = meta.hasPackaging
-    ? localOverride?.packagingCost !== undefined
+  // Packaging cost strictly separated from food cost, gated by per-format includePackaging toggle.
+  // When enabled and linked to a CentralRecipe, always pull live packaging cost from that CentralRecipe.
+  const packagingCostNum = cfg.includePackaging
+    ? linkedCentral
+      ? linkedCentral.packagingCost
+      : localOverride?.packagingCost !== undefined
       ? Math.max(0, localOverride.packagingCost)
       : typeof savedOverride?.packagingCost === 'number' && savedOverride.packagingCost >= 0
       ? savedOverride.packagingCost
       : typeof menu.formatDefaults?.[formatKey]?.packagingCost === 'number'
       ? Math.max(0, menu.formatDefaults[formatKey]!.packagingCost!)
-      : linkedCentral && linkedCentral.packagingCost > 0
-      ? linkedCentral.packagingCost
       : (v.packagingCost || 0) > 0
       ? (v.packagingCost || 0)
       : cfg.packagingCost
@@ -766,6 +770,7 @@ export function calculateVariantForFormat(params: {
     extraCost: Number(extraCostNum.toFixed(2)),
     totalRawMaterialCost: Number(totalRawMaterialCostNum.toFixed(2)),
     overheadCost: Number(overheadCostNum.toFixed(2)),
+    includePackaging: cfg.includePackaging,
     packagingCost: Number(packagingCostNum.toFixed(2)),
     foodAndOverheadCost: Number(foodAndOverheadCostNum.toFixed(2)),
     totalCostWithPackaging: Number(totalCostWithPackagingNum.toFixed(2)),
